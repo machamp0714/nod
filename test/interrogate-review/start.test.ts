@@ -98,7 +98,9 @@ describe("起動", () => {
     const sums = readFileSync(join(dir, "harness.sha256"), "utf8");
     const expected = listed.map((path) => `${sha256(readFileSync(join(harness, path)))}  ${path}`).join("\n") + "\n";
     expect(sums).toBe(expected);
-    expect(runJson(dir).harness!.version).toBe(sha256(sums));
+    // ハーネスの版は、実行ごとのオーバーレイ config.yml（実行の置き場のパスを持つ）の行を除いた一覧の sha256（再開で実行どうしを比べる）
+    const withoutConfig = sums.split("\n").filter((line) => line !== "" && !line.endsWith("  config.yml")).join("\n") + "\n";
+    expect(runJson(dir).harness!.version).toBe(sha256(withoutConfig));
 
     // ファイルもディレクトリも書き込みの許可が無い
     for (const path of listed) expect(statSync(join(harness, path)).mode & 0o222).toBe(0);

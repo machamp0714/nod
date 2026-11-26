@@ -1,17 +1,21 @@
-// start: レビューの1回を、別の omp プロセスの親（Claude Opus 5.5、high）で動かす。
+// start: レビューの1回を、別の omp プロセスの親（Claude Opus 5.5、high）で動かす。resume: 止まった（中断を含む）前の実行を、同じ対象で新しい実行として再開する。
 // 1. 確かめる: 生成済みの pstack のスキルの manifest の pin が固定の記録と一致し、OMP の版が固定の記録の版であること。範囲に差分があること。
 //    置き場の根が nod のデータ置き場・対象のリポジトリの外にあること。どれかが違えば置き場を作らずに止める。
 // 2. 実行ごとの置き場を作り、harness（版管理の写し・生成済みのスキル・verify スキル・オーバーレイ config.yml、書き込み不可、sha256 の一覧）、
 //    禁止操作の止め方の記録（guardrails.ts。nod の拡張を harness の写しから読み込んで確かめる）、入力（意図の材料）、
 //    担当ごとの seats/<名前>/ と親の rerun/（clone・データの置き場・ポート・環境）、担当の割り当て、親への依頼（brief）を作り、
 //    起動の直前に harness の sha256 を一覧と比べる。ここで止まったら run.json に not-started と理由を残し、omp を起動しない。
+//    resume では、担当の置き場を作る前に、前の実行と対象のコミット・ハーネスの版・依頼の入力を比べ、使い直す担当・起動する担当・人が外した担当を
+//    決める（resume.ts）。担当の置き場は起動する担当だけに作り、使い直す担当の最終返答は brief で親に渡す。
 // 3. 親を起動する: omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/harness/config.yml
 //    --no-extensions -e <harness/omp/content> -e <harness/omp/review/guard.ts>（オーバーレイの extensions と同じ。利用者の拡張の自動の探索を止める）
 //    --cwd <run>/parent（リポジトリの外の空のディレクトリ）--no-context-files --no-rules --session-dir <run>/sessions
 //    --append-system-prompt <harness の親の手順の本文> <brief>。brief の最初の文で、harness の親の手順のファイルを read させる（読んだ証拠が
 //    セッション記録に残る）。親のセッションの環境（PI_SESSION_*・OMPCODE・CLAUDECODE・ORCA_*・NOD_*・VERIFY_* など）は渡さない。
 // 4. 仕上げ: 親の終了（中断を含む）の後に、harness の sha256 を取り直し、担当と親の照合（check-seats と同じ）、親の手順を読んだか、時間とトークン、
-//    報告・指摘の一覧・nod の予定のファイルの有無を run.json に書き、標準出力に結果の場所を出す。Issue のないレビューは nod に書かない
+//    報告・指摘の一覧・nod の予定のファイルの有無、担当の結果（再開で使い直すもの）を run.json に書き、標準出力に結果の場所を出す。
+//    使えなかった担当があれば、代わりのモデルや別の担当で補わずに止まったとして、使えなかった担当・理由・回復の見込み時刻と再開のコマンドを
+//    記録して出す（outcome.ts）。人が選んだ外の構成の回は、担当ごとの指定と実際・欠けた担当・理由・認めた人を出す。Issue のないレビューは nod に書かない
 //    （nod の予定のファイルを記録として残す）。Issue のあるレビューの nod への書き込みは、まだ行わない（その旨を記録に書く）。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -22,22 +26,36 @@ import { generatedDir, readManifest, samePin } from "../pstack-omp/generate";
 import { agentSettings } from "../pstack-omp/places";
 import { guardrailsText, loadGuardrails } from "./guardrails";
 import { copySources, HARNESS, recheck, seal } from "./harness";
+import { fillActual, seatResults, stopRecord } from "./outcome";
 import { checkRoot, loadPlaces, newRunId, type Places, ReviewError } from "./places";
-import { PARENT_MODEL, PARENT_THINKING, type Place, type RunRecord, SEAT_NAMES, type SeatRecord, type Target, writeRecord } from "./record";
+import {
+  type LaunchArgs,
+  PARENT_MODEL,
+  PARENT_THINKING,
+  type Place,
+  type RunRecord,
+  readRecord,
+  recordPath,
+  SEAT_NAMES,
+  type SeatRecord,
+  type SeatSpec,
+  type Target,
+  writeRecord,
+} from "./record";
+import { inputSums, OUTSIDE_LABEL, type OutsideChoice, planSeats } from "./resume";
 import { freePorts, makePlace, planDeps, prepareVerifySkills, seatRecord, withScratch } from "./seats";
 import { procedureRead, runCheckSeats } from "./sessions";
 import { readPullRequest, resolveTarget, writeInputs } from "./target";
 
-export interface StartArgs {
-  repo: string;
-  base: string | null;
-  head: string | null;
-  pr: number | null;
-  issue: string | null;
+export interface StartArgs extends LaunchArgs {
   request: string | null;
   requestFile: string | null;
-  verifySkills: string[];
-  deps: "auto" | "none";
+}
+
+// resume の前の実行と、人が選んだ外の構成
+interface Resuming {
+  previous: RunRecord;
+  outside: OutsideChoice | null;
 }
 
 // 親のプロセスに渡さない環境変数: 親のセッション（OMP の PI_SESSION_*・PI_TOOL_CALL_ID・PI_TERMINAL_*）、nod の書き手の判定（OMPCODE・CLAUDECODE・
@@ -45,7 +63,7 @@ export interface StartArgs {
 const PARENT_ENV_DROP = /^(PI_SESSION|PI_TOOL_CALL|PI_TERMINAL|OMPCODE$|CLAUDECODE$|CLAUDE_CODE_|CODEX_THREAD_ID$|ORCA_|NOD_|VERIFY_)/;
 
 // harness のエージェント定義から、担当の指定（モデル1つと effort）を読む
-function seatAgent(harness: string, name: string): { name: string; model: string; effort: string } {
+function seatAgent(harness: string, name: string): SeatSpec {
   const agent = `interrogate-${name}`;
   const path = join(harness, HARNESS.content, "agents", `${agent}.md`);
   let frontmatter: Record<string, unknown>;
@@ -59,11 +77,11 @@ function seatAgent(harness: string, name: string): { name: string; model: string
   if (settings.models?.length !== 1 || settings.effort === undefined) {
     throw new ReviewError(`harness の担当の定義 ${path} が、モデル1つと effort（thinking-level）を持っていません`);
   }
-  return { name: agent, model: settings.models[0]!, effort: settings.effort };
+  return { name, agent, model: settings.models[0]!, effort: settings.effort };
 }
 
-// オーバーレイ: 雛形（harness の写し）に、harness の中のパスの extensions・skills を足したもの
-function overlay(harness: string, manifestNames: string[], verifyNames: string[]): string {
+// オーバーレイ: 雛形（harness の写し）に、harness の中のパスの extensions・skills と、人が選んだ代わりのモデル（task.agentModelOverrides）を足したもの
+function overlay(harness: string, manifestNames: string[], verifyNames: string[], overrides: Record<string, string>): string {
   const templatePath = join(harness, HARNESS.review, "overlay.yml");
   let template: Record<string, unknown>;
   try {
@@ -75,6 +93,7 @@ function overlay(harness: string, manifestNames: string[], verifyNames: string[]
   const extra = Array.isArray(template.extensions) ? template.extensions.filter((e): e is string => typeof e === "string") : [];
   const skills = typeof template.skills === "object" && template.skills !== null ? template.skills : {};
   const names = [...manifestNames, "interrogate-review", ...verifyNames];
+  const task = typeof template.task === "object" && template.task !== null ? template.task : {};
   const config = {
     ...template,
     extensions: [join(harness, HARNESS.content), ...extra.map((e) => resolve(harness, HARNESS.review, e))],
@@ -84,8 +103,59 @@ function overlay(harness: string, manifestNames: string[], verifyNames: string[]
       manualSkills: names,
       includeSkills: names,
     },
+    ...(Object.keys(overrides).length === 0 ? {} : { task: { ...task, agentModelOverrides: overrides } }),
   };
   return `# interrogate-review の実行ごとのオーバーレイ（launcher が harness の omp/review/overlay.yml から作った。omp --config で渡す）\n${Bun.YAML.stringify(config, null, 2)}`;
+}
+
+// 再開と外の構成の節（無ければ空）
+function resumeText(run: RunRecord): string[] {
+  const out: string[] = [];
+  const r = run.resume;
+  if (r !== null) {
+    const c = r.compared;
+    out.push(
+      "## Resume",
+      "",
+      `This run resumes run \`${r.from.runId}\` (\`${r.from.runDir}\`). Decision: \`${r.decision}\`: ${r.reason}.`,
+      "",
+      `- Head: previous \`${c.head.previous}\`, now \`${c.head.current}\` (${c.head.same ? "same" : "changed"})`,
+      `- Merge base: previous \`${c.mergeBase.previous}\`, now \`${c.mergeBase.current}\` (${c.mergeBase.same ? "same" : "changed"})`,
+      `- Harness version: previous \`${c.harness.previous ?? "none"}\`, now \`${c.harness.current}\` (${c.harness.same ? "same" : "changed"})`,
+      `- Inputs: ${c.inputs.same ? "same" : `changed (${c.inputs.changed.join(", ")})`}`,
+      "",
+    );
+  }
+  if (run.reused.length > 0) {
+    out.push(
+      "## Reused seats",
+      "",
+      "These seats completed in the previous run with a usable model check. Do not start them. Read each result file in full and treat it as that seat's report.",
+      "",
+      "| seat | agent | model | effort | result file | from run |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...run.reused.map((s) => `| ${s.name} | \`${s.agent}\` | \`${s.model}\` | ${s.effort} | \`${s.reply}\` | \`${s.result.runId}\` |`),
+      "",
+    );
+  }
+  const o = run.outsideConfig;
+  if (o !== null) {
+    out.push(
+      "## Outside the acceptance-evaluated configuration",
+      "",
+      `A person explicitly chose to continue with the seats below: a substitute model where "this run" differs from the definition, and without the missing seats. This run is ${OUTSIDE_LABEL}. Copy this section into the report.`,
+      "",
+      `- Approved by: ${o.approvedBy}`,
+      `- Reason: ${o.reason}`,
+      `- Missing seats: ${o.missing.length === 0 ? "none" : o.missing.join(", ")}`,
+      "",
+      "| seat | agent | specified (definition) | this run | plan |",
+      "| --- | --- | --- | --- | --- |",
+      ...o.seats.map((s) => `| ${s.name} | \`${s.agent}\` | \`${s.specified.model}\` ${s.specified.effort} | ${s.run === null ? "omitted" : `\`${s.run.model}\` ${s.run.effort}`} | ${s.plan} |`),
+      "",
+    );
+  }
+  return out;
 }
 
 function brief(run: RunRecord, procedure: string, checkCommand: string): string {
@@ -93,6 +163,16 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
   const seat = (s: SeatRecord) => `| ${s.name} | \`${s.agent}\` | \`${s.assignment}\` | \`${s.repo}\` | \`${s.data}\` | ${s.port} |`;
   const rerun = run.rerun!;
   const inputs = run.inputs.map((path) => `- \`${path}\``);
+  const seats =
+    run.seats.length === 0
+      ? ["- none: every seat's result is reused or the seat is omitted. Do not call `task`."]
+      : [
+          "Start exactly these seats, each once, in one `task` call.",
+          "",
+          "| seat | agent | assignment file | clone | data directory | port |",
+          "| --- | --- | --- | --- | --- | --- |",
+          ...run.seats.map(seat),
+        ];
   return [
     `Read \`${procedure}\` with the \`read\` tool now, before anything else, and follow it. It is the review procedure that is also appended to your system prompt.`,
     "",
@@ -117,12 +197,11 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
     "",
     ...inputs,
     "",
-    "## Seats",
+    "## Seats to start",
     "",
-    "| seat | agent | assignment file | clone | data directory | port |",
-    "| --- | --- | --- | --- | --- | --- |",
-    ...run.seats.map(seat),
+    ...seats,
     "",
+    ...resumeText(run),
     "## Rerun workspace (yours, for verifying findings)",
     "",
     `- Clone: \`${rerun.repo}\``,
@@ -188,6 +267,15 @@ function finish(run: RunRecord, places: { sums: string }): number {
     if (v.verdict === "unusable") problems.push(`使えなかった担当: ${v.name}（${v.reasons.join("; ")}）`);
     if (v.assignmentDelivered === false) problems.push(`担当 ${v.name} の依頼文に、割り当てのファイルがそのまま入っていません`);
   }
+  run.results = seatResults(run, check);
+  run.stop = stopRecord(run, check, run.results);
+  const outside = run.outsideConfig;
+  if (outside !== null) {
+    fillActual(outside, check);
+    if (run.outputs.present.report && !readFileSync(run.outputs.report, "utf8").toLowerCase().includes(OUTSIDE_LABEL)) {
+      problems.push(`報告 ${run.outputs.report} に「${OUTSIDE_LABEL}」と書かれていません`);
+    }
+  }
   run.problems = problems;
   writeRecord(run);
 
@@ -203,12 +291,58 @@ function finish(run: RunRecord, places: { sums: string }): number {
     `禁止操作: 仕組みで止めるもの（bash の deny ${run.guardrails!.enforced.bashDeny.length} 件、ツールの deny ${run.guardrails!.enforced.toolDeny.join("・")}、nod の拡張）と、止めず依頼文と専用の置き場に頼るもの ${run.guardrails!.notEnforced.length} 件（run.json の guardrails）`,
     "このレビューは受入評価の前で、採用されていません。",
   ];
+  const r = run.resume;
+  if (r !== null) {
+    if (r.decision === "retake-all") out.push(`前の実行 ${r.from.runId} と比べて変わったので、3体とも取り直しました: ${r.reason}`);
+    else if (r.reused.length > 0) out.push(`前の実行の結果を使い直しました: ${r.reused.join("、")}（前の実行 ${r.from.runId} と head・merge-base・ハーネスの版・入力が同じ）。この回に起動した担当: ${r.started.join("、") || "なし"}`);
+    else out.push(`前の実行 ${r.from.runId} と同じ対象ですが、使い直せる結果はありませんでした。この回に起動した担当: ${r.started.join("、") || "なし"}`);
+  }
+  if (outside !== null) {
+    out.push(
+      `受入評価の外の構成（${OUTSIDE_LABEL}）: 人が選んだ回です。認めた人: ${outside.approvedBy}、理由: ${outside.reason}`,
+      ...outside.seats.map(
+        (s) =>
+          `  ${s.name}: 指定 ${s.specified.model} ${s.specified.effort}、この回 ${s.run === null ? "外した" : `${s.run.model} ${s.run.effort}`}${s.actual === null ? "" : `、実際 ${s.actual.models.join(", ") || "-"} ${s.actual.efforts.join(", ") || "-"}`}${s.plan === "reuse" ? "（前の実行の結果を使い直し）" : ""}`,
+      ),
+      `欠けた担当: ${outside.missing.join("、") || "なし"}`,
+    );
+  }
+  const stop = run.stop;
+  if (stop !== null) {
+    out.push(
+      "止まりました（代わりのモデルには替えていません）。使えなかった担当:",
+      ...stop.unusable.map((u) => `  - ${u.name}: ${u.reasons.join("; ")}。回復の見込み: ${u.recovery.at ?? `不明（${u.recovery.detail}）`}`),
+      `結果を残した担当: ${stop.completed.join("、") || "なし"}（同じ対象・ハーネス・入力で再開すれば使い直します）`,
+      `再開: ${stop.resume}`,
+      `人が代わりのモデルか残りの2体で続けると選んだときだけ: ${stop.resume} --substitute <担当>=<provider/model>[:<effort>] か --without <担当> と、--approved-by <認めた人> --reason <理由>（受入評価の外の構成として記録します）`,
+    );
+  }
   console.log(out.join("\n"));
   if (problems.length > 0) console.log(["人が見るべきこと:", ...problems.map((p) => `  - ${p}`)].join("\n"));
   return problems.length === 0 ? 0 : 1;
 }
 
 export async function start(args: StartArgs): Promise<number> {
+  return launch(args, null);
+}
+
+// resume: 前の実行の記録から同じ引数と依頼文で取り直し、対象のコミット・ハーネスの版・依頼の入力を比べて、使い直す担当と起動する担当を決める
+export async function resume(previousDir: string, outside: OutsideChoice | null): Promise<number> {
+  let previous: RunRecord;
+  try {
+    previous = readRecord(previousDir);
+  } catch (e) {
+    throw new ReviewError(`前の実行の記録 ${recordPath(previousDir)} を読めません: ${(e as Error).message}`);
+  }
+  if (previous.status === "preparing" || previous.status === "running") {
+    throw new ReviewError(`前の実行 ${previousDir} は ${previous.status} のままです（launcher が動いているか、途中で落ちました）。終わった実行だけを再開できます`);
+  }
+  if (previous.args === undefined) throw new ReviewError(`前の実行の記録 ${recordPath(previousDir)} に起動の引数（args）がありません。この版より前の実行は再開できません`);
+  const request = join(previousDir, "inputs", "request.md");
+  return launch({ ...previous.args, request: null, requestFile: existsSync(request) ? request : null }, { previous, outside });
+}
+
+async function launch(args: StartArgs, resuming: Resuming | null): Promise<number> {
   const startedAt = new Date().toISOString();
   const places: Places = loadPlaces();
   const ctx = loadContext();
@@ -244,12 +378,20 @@ export async function start(args: StartArgs): Promise<number> {
     verifySkills: [],
     deps: null,
     seats: [],
+    reused: [],
+    omitted: [],
     rerun: null,
     inputs: [],
+    inputSums: {},
+    args: { repo: args.repo, base: args.base, head: args.head, pr: args.pr, issue: args.issue, verifySkills: args.verifySkills, deps: args.deps },
+    resume: null,
+    outsideConfig: null,
     parent: null,
     outputs: { report: join(out, "report.md"), findings: join(out, "findings.md"), outbox: join(out, "nod-outbox.md"), checks: join(out, "seat-check.json"), present: null },
     check: null,
     procedureRead: null,
+    results: [],
+    stop: null,
     nod:
       target.issue === null
         ? "Issue のないレビューなので nod には書かず、このファイルを記録として残します"
@@ -264,23 +406,38 @@ export async function start(args: StartArgs): Promise<number> {
   try {
     mkdirSync(harness);
     copySources(harness, generated);
+    const definitions = SEAT_NAMES.map((name) => seatAgent(harness, name));
+    // 人が選んだ代わりのモデルは、その担当だけにオーバーレイの task.agentModelOverrides で効かせる（定義のファイルは版管理の写しのまま）
+    const overrides = Object.fromEntries(
+      (resuming?.outside?.substitutes ?? []).map((sub) => {
+        const def = definitions.find((d) => d.name === sub.name)!;
+        return [def.agent, `${sub.model}:${sub.effort ?? def.effort}`];
+      }),
+    );
     run.verifySkills = withScratch(runDir, (scratch) => prepareVerifySkills(target, harness, args.verifySkills, scratch));
-    writeFileSync(join(harness, HARNESS.config), overlay(harness, manifest.names, run.verifySkills.map((s) => s.name)));
+    writeFileSync(join(harness, HARNESS.config), overlay(harness, manifest.names, run.verifySkills.map((s) => s.name), overrides));
     const sealed = seal(harness, sumsPath);
     run.harness = { dir: harness, sums: sumsPath, version: sealed.version, files: sealed.files, pin: { ...manifest.pin }, ompVersion, afterRun: null };
     run.guardrails = await loadGuardrails(harness);
     procedure = join(harness, HARNESS.review, "parent.md");
-    const agents = SEAT_NAMES.map((name) => seatAgent(harness, name));
     const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
 
     run.inputs = writeInputs(join(runDir, "inputs"), target, args, pr, places);
+    run.inputSums = inputSums(run.inputs);
+    const plan = planSeats(run, definitions, resuming?.previous ?? null, resuming?.outside ?? null);
+    run.reused = plan.reused;
+    run.omitted = plan.omitted;
+    run.resume = plan.resume;
+    run.outsideConfig = plan.outsideConfig;
     const deps = planDeps(target, args.deps);
     run.deps = deps;
-    const ports = freePorts(SEAT_NAMES.length + 1);
-    const seatPlaces: Place[] = SEAT_NAMES.map((name, i) => makePlace(join(runDir, "seats", name), name, runId, ports[i]!, target, run.verifySkills, deps));
-    run.rerun = makePlace(join(runDir, "rerun"), "rerun", runId, ports[SEAT_NAMES.length]!, target, run.verifySkills, deps);
+    const ports = freePorts(plan.start.length + 1);
+    const seatPlaces: Place[] = plan.start.map((spec, i) => makePlace(join(runDir, "seats", spec.name), spec.name, runId, ports[i]!, target, run.verifySkills, deps));
+    run.rerun = makePlace(join(runDir, "rerun"), "rerun", runId, ports[plan.start.length]!, target, run.verifySkills, deps);
     deps.prepared = deps.command !== null;
-    run.seats = SEAT_NAMES.map((name, i) => seatRecord(name, agents[i]!, seatPlaces[i]!, template, { runId, target, skills: run.verifySkills, deps }));
+    run.seats = plan.start.map((spec, i) =>
+      seatRecord(spec.name, { name: spec.agent, model: spec.model, effort: spec.effort }, seatPlaces[i]!, template, { runId, target, skills: run.verifySkills, deps }),
+    );
 
     mkdirSync(out);
     mkdirSync(join(runDir, "parent"));

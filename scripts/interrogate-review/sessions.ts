@@ -1,11 +1,14 @@
 // レビューの1回のセッション記録（<実行の置き場>/sessions）から、親と3体の実際のモデル・effort・途中の切り替えを読み、指定と照合する（check-seats）。
 // 親が3体の終了後に harness の launcher の写しから実行し、launcher の仕上げも同じ照合をする。
 // 記録の形は OMP 19.2.1: 親のセッションは <sessions>/<stem>.jsonl、子は <sessions>/<stem>/<名前>.jsonl。子の session_init に agent・resolvedModel・task、
-// どのセッションにも model_change（model・resolvedModelIsFallback）・thinking_level_change（thinkingLevel）と assistant のメッセージ（provider・model・usage）がある。
-// 照合: 指定と違う（mismatch）、途中で替わった（changed）、確かめる情報がない（missing）、代わりのモデルの印（fallback）のどれかがあれば unusable。
+// どのセッションにも model_change（model・resolvedModelIsFallback）・thinking_level_change（thinkingLevel）と assistant のメッセージ（provider・model・usage・
+// stopReason・errorMessage）がある。
+// 照合: 指定と違う（mismatch）、途中で替わった（changed）、確かめる情報がない（missing）、代わりのモデルの印（fallback）、回復しなかった失敗で終わった（error）、
+// 最後まで終わらなかった（incomplete）、1回の実行で起動し直された（restarted）のどれかがあれば unusable（使えなかった担当）。
+// 再開で使い直した担当は前の実行の照合を持ち（reusedFrom）、人が残りの2体で続けると選んで外した担当は omitted。
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ProcedureRead, RunRecord, SeatCheck, Verdict } from "./record";
+import { type ProcedureRead, type RunRecord, type SeatCheck, SEAT_NAMES, type Verdict } from "./record";
 
 interface Observation {
   file: string;
@@ -20,6 +23,9 @@ interface Observation {
   task: string | null;
   toolCalls: { id: string; name: string; path: string | null }[];
   results: Map<string, { isError: boolean; text: string }>;
+  // 最後の assistant のメッセージの stopReason・errorMessage・時刻と、本文（担当の最終返答）
+  ended: { stopReason: string | null; error: string | null; at: string | null } | null;
+  lastText: string;
 }
 
 // OMP が resolvedModel に付けることのある effort の接尾辞
@@ -34,7 +40,21 @@ function text(value: unknown): string | null {
 }
 
 function observe(file: string): Observation {
-  const seen: Observation = { file, session: false, agent: null, resolvedModels: [], modelChanges: [], efforts: [], assistantModels: [], tokens: 0, task: null, toolCalls: [], results: new Map() };
+  const seen: Observation = {
+    file,
+    session: false,
+    agent: null,
+    resolvedModels: [],
+    modelChanges: [],
+    efforts: [],
+    assistantModels: [],
+    tokens: 0,
+    task: null,
+    toolCalls: [],
+    results: new Map(),
+    ended: null,
+    lastText: "",
+  };
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (line.trim() === "") continue;
     let entry: Record<string, unknown>;
@@ -61,6 +81,12 @@ function observe(file: string): Observation {
         seen.assistantModels.push(`${text(message.provider) ?? ""}/${text(message.model) ?? ""}`);
         const tokens = record(message.usage).totalTokens;
         if (typeof tokens === "number") seen.tokens += tokens;
+        const at = text(entry.timestamp) ?? (typeof message.timestamp === "number" ? new Date(message.timestamp).toISOString() : null);
+        seen.ended = { stopReason: text(message.stopReason), error: text(message.errorMessage), at };
+        seen.lastText = content
+          .filter((c) => c.type === "text")
+          .map((c) => text(c.text) ?? "")
+          .join("\n");
         for (const item of content.filter((c) => c.type === "toolCall")) {
           seen.toolCalls.push({ id: text(item.id) ?? "", name: text(item.name) ?? "", path: text(record(item.arguments).path) });
         }
@@ -119,6 +145,8 @@ function judge(name: string, expected: { model: string; effort: string }, seen: 
   const reasons: string[] = [];
   let changed = false;
   if (seen.length === 0) reasons.push("missing: no session record");
+  // 担当は1回の実行で1回だけ起動する（親の手順）。親が起動し直した担当の結果は使わない
+  if (seat !== null && seen.length > 1) reasons.push(`restarted: started ${seen.length} times in this run; the procedure allows one start per seat`);
   for (const obs of seen) {
     const prefix = seen.length > 1 ? `${obs.file}: ` : "";
     const own: string[] = [];
@@ -132,6 +160,9 @@ function judge(name: string, expected: { model: string; effort: string }, seen: 
     if (obs.assistantModels.length === 0) own.push("missing: no assistant message");
     for (const model of foreign) own.push(`changed: assistant message from ${model}`);
     if (foreign.length > 0) changed = true;
+    // OMP の同じモデルの再試行とアカウントの切り替えでも回復しなかった失敗は、最後の応答が stopReason error で残る（回復すれば後に stop の応答が続く）
+    if (obs.ended?.stopReason === "error") own.push(`error: ${obs.ended.error ?? "(no errorMessage recorded)"}`);
+    else if (obs.ended !== null && obs.ended.stopReason !== "stop") own.push(`incomplete: the last assistant message ended with stop reason ${obs.ended.stopReason ?? "(none)"}`);
     reasons.push(...own.map((reason) => prefix + reason));
   }
   let delivered: boolean | null = null;
@@ -153,6 +184,8 @@ function judge(name: string, expected: { model: string; effort: string }, seen: 
     },
     changedMidRun: changed,
     assignmentDelivered: delivered,
+    ended: seen.at(-1)?.ended ?? null,
+    reusedFrom: null,
     verdict: reasons.length === 0 ? "usable" : "unusable",
     reasons,
     tokens: seen.reduce((sum, obs) => sum + obs.tokens, 0),
@@ -165,12 +198,36 @@ export function checkSeats(run: RunRecord): SeatCheck {
   const parentSeen = parents.map(observe).filter((obs) => obs.session);
   const childSeen = children.map(observe).filter((obs) => obs.session);
   const parent = judge("parent", { model: run.parent?.model ?? "", effort: run.parent?.thinking ?? "" }, parentSeen, null);
-  const seats = run.seats.map((seat) =>
+  const started = run.seats.map((seat) =>
     judge(seat.name, { model: seat.model, effort: seat.effort }, childSeen.filter((obs) => obs.agent === seat.agent), seat),
   );
-  const agents = new Set(run.seats.map((seat) => seat.agent));
+  // 使い直した担当は前の実行の照合をそのまま持つ。この実行で起動されていれば、使い直した結果と混ざるので使えない
+  const reused = run.reused.map((seat): Verdict => {
+    const again = childSeen.filter((obs) => obs.agent === seat.agent);
+    const reasons = again.length > 0 ? [...seat.verdict.reasons, `restarted: started ${again.length} times in this run although its result is reused`] : seat.verdict.reasons;
+    return { ...seat.verdict, reusedFrom: seat.from.runId, verdict: reasons.length === 0 ? "usable" : "unusable", reasons };
+  });
+  const omitted = run.omitted.map(
+    (seat): Verdict => ({
+      name: seat.name,
+      agent: seat.agent,
+      expected: { model: seat.model, effort: seat.effort },
+      observed: { sessions: [], resolvedModels: [], models: [], efforts: [], assistantModels: [], fallback: [] },
+      changedMidRun: false,
+      assignmentDelivered: null,
+      ended: null,
+      reusedFrom: null,
+      verdict: "omitted",
+      reasons: [`omitted: ${seat.reason}`],
+      tokens: 0,
+    }),
+  );
+  const order: readonly string[] = SEAT_NAMES;
+  const seats = [...started, ...reused, ...omitted].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const agents = new Set([...run.seats, ...run.reused, ...run.omitted].map((seat) => seat.agent));
   const others = childSeen.filter((obs) => obs.agent === null || !agents.has(obs.agent)).map((obs) => ({ file: obs.file, agent: obs.agent, tokens: obs.tokens }));
-  const seatTokens = seats.reduce((sum, seat) => sum + seat.tokens, 0);
+  // トークンはこの実行のセッションだけを数える（使い直した担当の分は前の実行の記録にある）
+  const seatTokens = started.reduce((sum, seat) => sum + seat.tokens, 0);
   const otherTokens = others.reduce((sum, other) => sum + other.tokens, 0);
   return {
     checkedAt: new Date().toISOString(),
@@ -179,6 +236,14 @@ export function checkSeats(run: RunRecord): SeatCheck {
     others,
     tokens: { parent: parent.tokens, seats: seatTokens, others: otherTokens, total: parent.tokens + seatTokens + otherTokens },
   };
+}
+
+// 担当の最終返答（最後のセッションの最後の assistant のメッセージが stopReason stop で終わったときの本文）。無ければ null
+export function finalReply(sessions: string[]): string | null {
+  const last = sessions.at(-1);
+  if (last === undefined) return null;
+  const seen = observe(last);
+  return seen.ended?.stopReason === "stop" && seen.lastText.trim() !== "" ? seen.lastText : null;
 }
 
 // 親が親の手順（harness の写し）を read で読み、エラーなく本文を受け取ったか
@@ -215,7 +280,7 @@ export function checkTable(check: SeatCheck): string {
       v.observed.fallback.map(String).join(", ") || "-",
       v.changedMidRun ? "yes" : "no",
       v.assignmentDelivered === null ? "-" : v.assignmentDelivered ? "yes" : "no",
-      v.verdict,
+      v.reusedFrom === null ? v.verdict : `${v.verdict} (reused from ${v.reusedFrom})`,
       v.reasons.join("; ") || "-",
     ]
       .map(cell)

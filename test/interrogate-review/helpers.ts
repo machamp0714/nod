@@ -90,6 +90,8 @@ export interface Sandbox {
   gh(responses: Record<string, string>): void;
   nod(responses: Record<string, string>): void;
   start(args?: string[], options?: { scenario?: Scenario; env?: Record<string, string | undefined>; cwd?: string }): Promise<Run>;
+  // resume <前の実行の置き場> [引数]（前の実行を再開する）
+  resume(runDir: string, args?: string[], options?: { scenario?: Scenario; env?: Record<string, string | undefined> }): Promise<Run>;
   checkSeats(runDir: string): Promise<Run>;
   // 実行ごとの置き場（根の下のディレクトリ）
   runDirs(): string[];
@@ -222,6 +224,9 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
     start(args = [], { scenario, env = {}, cwd = repo } = {}) {
       return spawn([process.execPath, cli, "start", ...args], cwd, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
     },
+    resume(runDir, args = [], { scenario, env = {} } = {}) {
+      return spawn([process.execPath, cli, "resume", runDir, ...args], repo, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
+    },
     checkSeats(runDir) {
       return spawn([process.execPath, cli, "check-seats", runDir], root, {});
     },
@@ -243,6 +248,8 @@ export interface Overlay {
   extensions: string[];
   skills: { customDirectories: string[]; manualSkills: string[]; includeSkills: string[] };
   retry: { modelFallback: boolean };
+  // 人が代わりのモデルで続けると選んだ回だけ
+  task?: { agentModelOverrides?: Record<string, string> };
   tools: { approval: Record<string, string> };
   bash: { patterns: { match: string; approval: string }[] };
 }

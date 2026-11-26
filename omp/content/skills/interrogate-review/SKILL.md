@@ -41,3 +41,10 @@ When the launcher ends, read its standard output. It prints the run directory an
 - the paths of the report, the findings list, and the run record.
 
 When the launcher exits with 1, relay its reason and the paths it printed. Do not retry on another model, and do not rerun the review unless the user asks.
+
+## 5. When the review stopped
+
+When the output says the review stopped (止まりました), a seat could not be used, and the launcher did not switch to another model. Give the user each unusable seat, its reason, the expected recovery time (or that it is unknown, and why), the seats whose results were kept, and the resume command it printed. Then wait for the user to choose. Do not choose for them.
+
+- Resume as is, after the seat recovers: run the printed command, `bun <launcher> resume <run directory>`, the same way as `start` (background job, no time limit). When the target commit, the harness version, and the inputs are unchanged, the kept results are reused and only the missing seats run; otherwise all three seats run again.
+- Continue on a substitute model, or with the remaining two seats: only when the user explicitly chooses it. Add `--substitute <seat>=<provider/model>[:<effort>]` or `--without <seat>`, with `--approved-by <the user's name>` and `--reason <the user's reason, in their words>`. That run is outside the acceptance-evaluated configuration; say so when you report it.

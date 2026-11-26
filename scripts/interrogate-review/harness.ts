@@ -62,7 +62,20 @@ export function sums(harness: string): string {
     .concat("\n");
 }
 
-// sha256 の一覧を sumsPath に書き、harness を書き込み不可にして、読み直した一覧が同じかを確かめる。ハーネスの版（一覧の sha256）とファイルの数を返す
+// ハーネスの版: sha256 の一覧から、実行ごとのオーバーレイ（config.yml）の行を除いたものの sha256。config.yml は版管理の雛形（omp/review/overlay.yml）と
+// harness の中身（生成済みのスキルの manifest、verify スキル）から作り、違うのは実行の置き場のパスと人が選んだ外の構成（run.json の outsideConfig）だけなので、
+// 版から除くと、同じ版管理の写しと生成物の harness は実行ごとに同じ版になる（再開で比べる）。改変の確かめは config.yml を含む一覧の全体で行う
+export function harnessVersion(list: string): string {
+  return sha256(
+    list
+      .split("\n")
+      .filter((line) => line !== "" && line.slice(66) !== HARNESS.config)
+      .join("\n")
+      .concat("\n"),
+  );
+}
+
+// sha256 の一覧を sumsPath に書き、harness を書き込み不可にして、読み直した一覧が同じかを確かめる。ハーネスの版とファイルの数を返す
 export function seal(harness: string, sumsPath: string): { version: string; files: number } {
   let list: string;
   try {
@@ -79,7 +92,7 @@ export function seal(harness: string, sumsPath: string): { version: string; file
     throw new ReviewError(`書き込み不可にした harness を読めません（${harness}）: ${(e as Error).message}`);
   }
   if (again !== list) throw new ReviewError(`書き込み不可にした harness の sha256 が写した直後と違います（${harness}）`);
-  return { version: sha256(list), files: list.split("\n").filter(Boolean).length };
+  return { version: harnessVersion(list), files: list.split("\n").filter(Boolean).length };
 }
 
 function readOnly(path: string): void {

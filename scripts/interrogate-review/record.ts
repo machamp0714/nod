@@ -69,7 +69,7 @@ export interface Target {
 
 export interface HarnessRecord {
   dir: string;
-  // sha256 の一覧（harness の外）とその sha256（ハーネスの版）
+  // sha256 の一覧（harness の外）と、ハーネスの版（一覧から実行ごとのオーバーレイ config.yml の行を除いたものの sha256。harness.ts の seal）
   sums: string;
   version: string;
   files: number;
@@ -113,6 +113,14 @@ export interface ParentLaunch {
   stderr: string;
 }
 
+// 担当の指定（この実行で照合に使うモデルと effort）。人が代わりのモデルで続けると選んだ回は、その担当だけ代わりのモデル
+export interface SeatSpec {
+  name: string;
+  agent: string;
+  model: string;
+  effort: string;
+}
+
 export interface Verdict {
   name: string;
   agent: string | null;
@@ -121,9 +129,120 @@ export interface Verdict {
   changedMidRun: boolean;
   // 担当の依頼文に割り当てのファイルがそのまま入っていたか（親は null）
   assignmentDelivered: boolean | null;
-  verdict: "usable" | "unusable";
+  // 最後のセッションの最後の assistant のメッセージ（stopReason・errorMessage・時刻）。セッション記録が無ければ null
+  ended: { stopReason: string | null; error: string | null; at: string | null } | null;
+  // 使い直した担当は、照合した前の実行の ID（この実行では起動していない）
+  reusedFrom: string | null;
+  // omitted: 人が残りの2体で続けると選んで外した担当
+  verdict: "usable" | "unusable" | "omitted";
   reasons: string[];
   tokens: number;
+}
+
+// 担当の結果（再開で使い直すもの）。この実行で起動した担当は仕上げで、使い直した担当は前の実行から写して記録する
+export interface SeatResult extends SeatSpec {
+  // 結果を作った実行
+  runId: string;
+  // 最後の応答が stopReason stop で終わり、最終返答がある
+  completed: boolean;
+  // 照合で usable
+  usable: boolean;
+  // 最終返答のファイル（<実行の置き場>/seats/<名前>/result.md）とその sha256
+  reply: string | null;
+  replySha256: string | null;
+  // 担当のセッション記録とその sha256
+  sessions: { path: string; sha256: string }[];
+}
+
+// 再開で使い直した担当
+export interface ReusedSeat extends SeatSpec {
+  // 再開した前の実行
+  from: { runId: string; runDir: string };
+  // 前の実行が記録していた結果（作った実行の ID・セッション記録とその sha256。最終返答は写す前のファイル）
+  result: SeatResult;
+  // この実行の置き場に写した最終返答（seats/<名前>/result.md）
+  reply: string;
+  replySha256: string;
+  // 前の実行の照合
+  verdict: Verdict;
+}
+
+// 人が残りの2体で続けると選んで外した担当
+export interface OmittedSeat extends SeatSpec {
+  reason: string;
+}
+
+// 担当が使えなかったので止まった（代わりのモデルや別の担当で補わない）
+export interface StopRecord {
+  unusable: {
+    name: string;
+    agent: string | null;
+    reasons: string[];
+    // 最後の応答の失敗の文言（errorMessage）
+    error: string | null;
+    // 回復の見込み時刻（ISO）。分からなければ at は null で、detail が unknown: とその理由
+    recovery: { at: string | null; detail: string };
+  }[];
+  // 結果を残した（再開で使い直せる）担当
+  completed: string[];
+  // 再開のコマンド
+  resume: string;
+}
+
+export interface Compared {
+  previous: string | null;
+  current: string;
+  same: boolean;
+}
+
+// 再開: 前の実行と、対象のコミット・ハーネスの版・依頼の入力を比べた値と判断
+export interface ResumeRecord {
+  from: { runId: string; runDir: string };
+  compared: {
+    head: Compared;
+    mergeBase: Compared;
+    harness: Compared;
+    // 入力のファイルの名前 → sha256
+    inputs: { previous: Record<string, string> | null; current: Record<string, string>; same: boolean; changed: string[] };
+  };
+  // reuse: 完了済みの担当の結果を使い直し、欠けた担当だけを起動する。retake-all: 3体とも取り直す
+  decision: "reuse" | "retake-all";
+  reason: string;
+  reused: string[];
+  started: string[];
+  omitted: string[];
+}
+
+// 人が代わりのモデルか残りの2体で続けると選んだ回（受入評価の外の構成）
+export interface OutsideConfig {
+  label: "outside the acceptance-evaluated configuration";
+  approvedBy: string;
+  reason: string;
+  decidedAt: string;
+  seats: {
+    name: string;
+    agent: string;
+    // 定義の指定
+    specified: { model: string; effort: string };
+    // この回の指定（外した担当は null）
+    run: { model: string; effort: string } | null;
+    plan: "start" | "reuse" | "omit";
+    // 照合で見た実際（仕上げで埋める。外した担当は null）
+    actual: { models: string[]; efforts: string[] } | null;
+  }[];
+  // 欠けた担当
+  missing: string[];
+}
+
+// start の引数（resume が同じ対象を取り直すために残す。依頼文は inputs/request.md）
+export interface LaunchArgs {
+  repo: string;
+  base: string | null;
+  head: string | null;
+  pr: number | null;
+  issue: string | null;
+  verifySkills: string[];
+  deps: "auto" | "none";
 }
 
 export interface SeatCheck {
@@ -158,13 +277,25 @@ export interface RunRecord {
   guardrails: Guardrails | null;
   verifySkills: VerifySkill[];
   deps: Deps | null;
+  // この実行で起動する担当（使い直す担当と外した担当は入らない）
   seats: SeatRecord[];
+  reused: ReusedSeat[];
+  omitted: OmittedSeat[];
   rerun: Place | null;
   inputs: string[];
+  // 入力のファイルの名前 → sha256（再開で比べる）
+  inputSums: Record<string, string>;
+  args: LaunchArgs;
+  resume: ResumeRecord | null;
+  outsideConfig: OutsideConfig | null;
   parent: ParentLaunch | null;
   outputs: { report: string; findings: string; outbox: string; checks: string; present: { report: boolean; findings: boolean; outbox: boolean } | null };
   check: SeatCheck | null;
   procedureRead: ProcedureRead | null;
+  // 担当の結果（仕上げで書く）
+  results: SeatResult[];
+  // 担当が使えなかったので止まった（仕上げで書く。止まらなければ null）
+  stop: StopRecord | null;
   // nod への書き込みの扱い
   nod: string;
   logs: { parentStdout: string; parentStderr: string; sessions: string };
