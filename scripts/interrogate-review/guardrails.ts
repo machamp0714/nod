@@ -16,6 +16,7 @@ export const NOT_ENFORCED = [
   "Writes outside the run directory: the target repository, another seat's directories, and the user's files stay writable for the user's account. The harness is read-only, but its mode can be changed; the launcher detects harness changes with its sha256 list after the run.",
   "Reads: the `read` tool can read any file of the user and fetch URLs.",
   "Other subagents and MCP servers: the user's global agent definitions stay available to `task`, and the user's MCP servers still start. The guard limits any other subagent to the seat tool list and blocks MCP calls by name, but only the rules keep the parent from starting another subagent.",
+  "Security exploitation: reproducing or exploiting a security vulnerability, writing an exploit or a proof-of-concept attack, and running an attack workflow, also inside the isolated clones and data directories. Nothing in the harness detects or stops them; only the rules keep the parent and the seats from them.",
 ];
 
 function record(value: unknown): Record<string, unknown> {

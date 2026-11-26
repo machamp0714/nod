@@ -362,6 +362,11 @@ describe("親の予定から nod への書き込み", () => {
     expect(record.nod.operations[1]!.body).toBe(readFileSync(record.outputs.findings, "utf8").slice(`# ${TITLE}\n\n`.length));
     expect(record.nod.operations[2]!.argv.join(" ")).toContain("Round 1.");
     expect(existsSync(record.outputs.prReport)).toBe(true);
+    // 書かなかった Document と前回レビューした版を、作れなかった・進めたと伝えない
+    expect(run.stdout).toContain(`指摘の一覧: ${record.outputs.findings}（nod の Document には書いていません）`);
+    expect(run.stdout).not.toContain("作れませんでした");
+    expect(run.stdout).not.toContain("前回レビューした版をこの回の head に進めました");
+    expect(run.stdout).toContain("この回は揃いましたが、nod に書かないので、指摘の一覧と前回レビューした版を変えていません。");
   });
 
   test.each([

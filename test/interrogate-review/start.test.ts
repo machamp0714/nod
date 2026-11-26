@@ -186,6 +186,37 @@ describe("起動", () => {
     for (const item of guardrails.notEnforced) expect(notBlocked).toContain(item);
   });
 
+  test("親の手順・各担当の割り当て・依頼の仕組みでは止めない操作に、脆弱性の再現・悪用、exploit、攻撃のワークフローをしない規則を入れる", async () => {
+    const sb = sandbox();
+    await sb.start();
+    const dir = onlyRun(sb.runDirs());
+    const record = runJson(dir);
+    const between = (text: string, start: string, end: string) => {
+      const from = text.indexOf(start);
+      expect(from).toBeGreaterThanOrEqual(0);
+      return text.slice(from, text.indexOf(end, from));
+    };
+    const rule = (forbidden: string) => {
+      expect(forbidden).toContain("Never reproduce or exploit a security vulnerability, never write an exploit or a proof-of-concept attack, and never run an attack workflow");
+      expect(forbidden).toContain("put it under Unverified with the reason");
+      expect(forbidden).toContain("Normal functional checks and defensive checks");
+    };
+
+    // 親: 親のプロセスが読む harness の写しの Forbidden operations の「For you and every seat」の一覧
+    const procedure = readFileSync(join(dir, "harness/omp/review/parent.md"), "utf8");
+    rule(between(procedure, "For you and every seat:", "The brief's Guardrails section"));
+    expect(sb.record()!.argv).toContain(procedure);
+    // 各担当: 親が逐語で渡し、check-seats が照合する割り当てのファイルの Forbidden operations
+    for (const seat of record.seats) rule(between(readFileSync(seat.assignment, "utf8"), "Forbidden operations.", "The harness blocks some of these"));
+    // 仕組みでは止めない操作として、記録と brief の Not blocked に載る
+    const notEnforced = record.guardrails!.notEnforced.filter((item) => item.includes("proof-of-concept attack"));
+    expect(notEnforced).toHaveLength(1);
+    expect(notEnforced[0]).toContain("only the rules keep the parent and the seats from them");
+    const brief = readFileSync(join(dir, "inputs/brief.md"), "utf8");
+    expect(brief.slice(brief.indexOf("### Not blocked by the harness"))).toContain(notEnforced[0]!);
+    expect(between(brief, "### Blocked by the harness", "### Not blocked by the harness")).not.toContain("proof-of-concept");
+  });
+
   test("3体に、head を持つ独立した clone・データの置き場・ポートを別々に用意し、割り当てのファイルに書く", async () => {
     const sb = sandbox();
     await sb.start();
