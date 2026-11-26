@@ -175,17 +175,19 @@ bun scripts/interrogate-review/cli.ts check-seats <実行の置き場>   # そ�
 | --- | --- |
 | `harness/` | 版管理の写し（`omp/content` の3体の定義と入口、`omp/review` の親の手順・担当の割り当ての雛形・オーバーレイの雛形・nod の拡張 `guard.ts`、launcher）、生成済みの pstack のスキル、verify スキル、実行ごとのオーバーレイ `config.yml`。書き込み不可 |
 | `harness.sha256` | harness の全ファイルの sha256。起動の直前と終了後に取り直し、起動の直前に合わなければ起動せず、終了後の改変の有無を記録します。ハーネスの版は、この一覧から `config.yml` の行を除いたものの sha256 です（`config.yml` だけが実行の置き場のパスと人が選んだ外の構成を持つので、同じ版管理の写しと生成物なら実行ごとに同じ版になり、再開で比べられます） |
-| `harness/config.yml` | `omp --config` で親のプロセスだけに渡すオーバーレイ（`extensions`・`skills.customDirectories`・`skills.manualSkills`・`skills.includeSkills` を harness の写しに差し替え、`retry.modelFallback: false`、禁止操作の deny。人が代わりのモデルで続けると選んだ回だけ `task.agentModelOverrides`）。利用者の設定は変えません |
+| `harness/config.yml` | `omp --config` で親のプロセスだけに渡すオーバーレイ（`extensions`・`skills.customDirectories`・`skills.manualSkills`・`skills.includeSkills` を harness の写しに差し替え、`retry.modelFallback: false`、禁止操作の deny。人が代わりのモデルで続けると選んだ回だけ `task.agentModelOverrides`。検査の実行（`--fault`）だけ障害の注入）。利用者の設定は変えません |
 | `inputs/` | 意図の材料（依頼文、コミット、差分の統計、PR の説明、Issue と spec・plan）と、親への依頼 `brief.md` |
 | `seats/<fable\|opus\|astra>/`、`rerun/` | 担当ごと（`rerun/` は親が指摘を再実行する置き場）の専用の clone（head だけを取った独立の clone。remote なし）、データの置き場、ポート、環境のファイル `env.sh`、担当の割り当て `assignment.md`、担当の最終返答 `result.md`（再開で使い直すもの）。再開で使い直す担当は `result.md` だけを持ちます |
 | `parent/` | 親の作業ディレクトリ（リポジトリの外の空のディレクトリ） |
 | `sessions/`、`logs/` | 親と3体のセッション記録、親の出力（`--mode json`）と標準エラー |
 | `out/` | 報告 `report.md`、指摘の一覧 `findings.md`、nod の予定 `nod-outbox.md`、照合の結果 `seat-check.json` |
-| `run.json` | 実行の記録（範囲、起動の引数 `args`、ハーネスの版、入力の sha256 `inputSums`、禁止操作の止め方 `guardrails`、各担当の照合、担当の結果 `results`、止まったときの記録 `stop`、再開の比較と判断 `resume`、使い直した担当 `reused`、人が選んだ外の構成 `outsideConfig`、親の手順を読んだか、時間とトークン、報告と指摘の一覧とログの場所、人が見るべきこと） |
+| `run.json` | 実行の記録（範囲、起動の引数 `args`、ハーネスの版、入力の sha256 `inputSums`、禁止操作の止め方 `guardrails`、各担当の照合、担当の結果 `results`、止まったときの記録 `stop`、再開の比較と判断 `resume`、使い直した担当 `reused`、人が選んだ外の構成 `outsideConfig`、検査の実行の障害の注入 `fault`、親の手順を読んだか、時間とトークン、報告と指摘の一覧とログの場所、人が見るべきこと） |
 
 担当が使えなかったとき（照合で、指定と違う、途中で替わった・代わりのモデルの印がある、確かめる情報がない、同じモデルの再試行とアカウントの切り替えでも回復しない失敗で終わった、最後まで終わらなかった、1回の実行で起動し直された）は、代わりのモデルや別の担当で補わずに止まります（`retry.modelFallback: false` のまま。止まり方・再開・結果の採否の決まりは親の手順 `omp/review/parent.md`）。launcher は `run.json` の `stop` に、使えなかった担当、理由、失敗の文言、回復の見込み時刻（失敗の文言にある時刻・epoch 秒・待つ時間から読む。読めなければ不明とその理由）、結果を残した担当、再開のコマンドを書き、標準出力にも出して 1 で終わります。
 
 `resume <前の実行の置き場>` は、前の実行と同じ引数と依頼文で新しい実行を作り、対象のコミット（head・merge-base）、ハーネスの版、依頼の入力（入力のファイルの sha256）を前の実行と比べます。全部同じなら、前の実行で完了して照合が usable だった担当の最終返答を写して使い直し、欠けた担当だけを起動します。どれかが違えば3体とも取り直します。比べた値と判断は `run.json` の `resume` に残ります。人が「代わりのモデルで続ける」（`--substitute`）か「残りの2体で続ける」（`--without`）と選んだときだけ、認めた人（`--approved-by`）と理由（`--reason`）を付けて再開します。その回は受入評価の外の構成（outside the acceptance-evaluated configuration）として、担当ごとの指定と実際のモデル・effort、欠けた担当、理由、認めた人が `run.json` の `outsideConfig`・標準出力・報告に残ります。この指定なしに代わりのモデルや2体で続けることはありません。
+
+止まり方は、検査の実行で障害を注入して確かめます（入口のスキルは使いません）。`start` に `--fault <名前>` を足すと、版管理の `omp/review/fault/<名前>.yml`（オーバーレイに重ねる設定と、足す検査用の拡張）を、その実行の harness の `omp/review/fault/` に写してオーバーレイに重ね、拡張を `extensions` と `-e` の一覧の後ろに足します。通常の実行は `omp/review/fault/` を harness に写さず、オーバーレイにも何も足しません。`run.json` の `fault` と標準出力に注入の名前が残り、`resume` は同じ注入で取り直します。`no-credentials` は `interrogate-astra` の provider（`openai-codex`）のアカウントプールを空にします（資格情報の無いモデル）。`usage-limit` は検査用の拡張 `usage-limit.ts` で `openai-codex` の応答の生成を差し替え、`interrogate-astra` の正常な応答の後から、そのモデルの要求に利用枠の上限のエラー（HTTP 429）を返し続けます（実行中に利用枠が尽きたモデル。OMP は利用者の資格情報の記録にも数分の利用枠の印を付けうる）。確かめた記録は `~/.local/share/nod/review-evaluation/pstack-research/probe-nod125/task5-fault/` にあります。
 
 対象のリポジトリの head に verify スキル（`.omp/skills/verify-*` など。nod なら `verify-nod`）があれば harness に写し、担当の割り当てで名指して読ませます。禁止操作（push、外部への書き込み、本番や利用者の nod への接続、担当の置き場の外への書き込み）の決まりが verify スキルより優先します。依存は、head の根に bun の lockfile があれば、各 clone に bun の手元の cache だけから入れます（`bun install --frozen-lockfile --ignore-scripts --offline`。ネットワークに頼らず、どの担当にも同じ依存が揃うため。入れられなければ起動しません。`--deps none` で入れずに起動します）。生成物の pin が `scripts/pstack-omp/pin.json` と違う、OMP の版が違う、harness を作れない、範囲に差分が無いときは起動しません。Issue のないレビューは nod に書かず、`out/` のファイルを記録として残します。harness は書き込み不可なので、要らなくなった実行の置き場は `chmod -R u+w <置き場> && rm -rf <置き場>` で消してください。
 

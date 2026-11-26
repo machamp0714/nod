@@ -3,13 +3,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RunRecord } from "../../scripts/interrogate-review/record";
+import type { RunRecord, SeatCheck } from "../../scripts/interrogate-review/record";
 import { type Scenario, SEAT_REPLY_AT } from "./fixture";
 import { overlay, REPO, releaseSandboxes, runJson, type Sandbox, sandbox, sha256 } from "./helpers";
 
 afterAll(releaseSandboxes);
 
 const QUOTA = "429 usage_limit_reached: You have hit your usage limit. Try again in 90 minutes.";
+const NO_KEY =
+  "MissingApiKeyError: No API key for provider: openai-codex (session 01aaaaaa-0000-7000-8000-00000000000a is restricted to its OAuth account pool and none of those accounts is available)";
 const ASTRA = { model: "openai-codex/gpt-6.2-astra", effort: "xhigh" };
 const FABLE = { model: "anthropic/claude-fable-5-2", effort: "high" };
 const OPUS = { model: "anthropic/claude-opus-5-5", effort: "high" };
@@ -116,6 +118,43 @@ describe("止まる", () => {
 
     expect(record.stop!.unusable.map((u) => u.name)).toEqual(["fable"]);
     expect(record.stop!.unusable[0]!.reasons).toContain("restarted: started 2 times in this run; the procedure allows one start per seat");
+  });
+
+  // 実 OMP（probe-nod125/task5-fault）: 空のアカウントプールの担当は、応答を1つも残さず task の失敗（MissingApiKeyError）で終わり、
+  // 親は3体の後に、自分のセッションが続いている途中で check-seats を呼ぶ
+  test("起動の直後に失敗した担当（応答の無い担当）は、親のセッションにある task の失敗の文言を理由と失敗の文言に残して止まる", async () => {
+    const sb = sandbox();
+    const run = await sb.start([], { scenario: { seats: { astra: { launchError: NO_KEY } } } });
+    const record = runJson(onlyRun(sb.runDirs()));
+
+    expect(run.exitCode).toBe(1);
+    expect(record.stop!.unusable).toEqual([
+      {
+        name: "astra",
+        agent: "interrogate-astra",
+        reasons: ["missing: no assistant message", `error: ${NO_KEY}`],
+        error: NO_KEY,
+        recovery: { at: null, detail: `unknown: the error message gives no reset time (${NO_KEY})` },
+      },
+    ]);
+    expect(record.stop!.completed).toEqual(["fable", "opus"]);
+    expect(run.stdout).toContain(NO_KEY);
+  });
+
+  test("親が自分のセッションの途中で照合しても、照合を呼んだ途中の応答を理由に親を使えないとしない。終わった親の途中の応答は使えない", async () => {
+    const sb = sandbox();
+    await sb.start([], { scenario: { parent: { end: "running" } } });
+    const dir = onlyRun(sb.runDirs());
+    const check = await sb.checkSeats(dir);
+
+    expect(check.exitCode).toBe(0);
+    // check-seats は out/seat-check.json に書く（親が実行の途中で呼ぶもの）
+    const inRun = JSON.parse(readFileSync(join(dir, "out/seat-check.json"), "utf8")) as SeatCheck;
+    expect(inRun.parent).toMatchObject({ verdict: "usable", reasons: [] });
+
+    const ended = sandbox();
+    await ended.start([], { scenario: { parent: { end: "cut" } } });
+    expect(runJson(onlyRun(ended.runDirs())).check!.parent.reasons).toEqual(["incomplete: the last assistant message ended with stop reason toolUse"]);
   });
 });
 

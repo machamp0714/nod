@@ -28,10 +28,12 @@ export interface SeatScenario {
   reply?: string;
   // 親が同じ担当を起動し直した回数（その数だけセッション記録が増える）
   restarts?: number;
+  // 起動の直後に、この文言で失敗した（応答を1つも残さず、親が task の失敗として受け取った。空のアカウントプールの MissingApiKeyError など）
+  launchError?: string;
 }
 
 export interface Scenario {
-  parent?: { model?: string; effort?: string; tokens?: number; readProcedure?: boolean };
+  parent?: { model?: string; effort?: string; tokens?: number; readProcedure?: boolean; end?: "running" | "cut" };
   seats?: Record<string, SeatScenario>;
   // 親が報告・指摘の一覧・nod の予定のファイルを書く（既定 true）
   outputs?: boolean;
@@ -94,7 +96,34 @@ export function writeSessions(sessionsDir: string, run: RunJson, scenario: Scena
       { type: "message", message: { role: "toolResult", toolCallId: "call-procedure", toolName: "read", isError: false, content: [{ type: "text", text: `${first}\n…` }] } },
     );
   }
-  parent.push(assistant(...split(parentModel), scenario.parent?.tokens ?? 1000));
+  // 起動の直後に失敗した担当（応答を残さない）は、親が wait で受け取った task の失敗として親のセッションに残る（OMP 19.2.1 の実物の形）
+  for (const seat of run.seats) {
+    const error = scenario.seats?.[seat.name]?.launchError;
+    if (error === undefined) continue;
+    const title = seat.name[0]!.toUpperCase() + seat.name.slice(1);
+    const result = `<task-result id="Seat${title}" agent="${seat.agent}" status="failed (exit 1)" duration="209ms">\n\n<output>\n${error}\n    at #d (/$bunfs/root/chunks/packages/coding-agent/src/cli.js:1:1)\n</output>\n</task-result>`;
+    parent.push(
+      assistant(...split(parentModel), 10, [{ type: "toolCall", id: `call-wait-${seat.name}`, name: "wait", arguments: {} }], "toolUse"),
+      {
+        type: "message",
+        timestamp: SEAT_REPLY_AT,
+        message: {
+          role: "toolResult",
+          toolCallId: `call-wait-${seat.name}`,
+          toolName: "wait",
+          isError: false,
+          content: [{ type: "text", text: `## Completed (1)\n\n### Seat${title} [task] — failed\nError: ${result}` }],
+          details: { op: "wait", jobs: [{ id: `Seat${title}`, type: "task", status: "failed", errorText: result }] },
+        },
+      },
+    );
+  }
+  // 親の終わり方: 既定は最後の応答が stop で、セッションを閉じた印（session_exit）がある。running は check-seats を呼んだ途中（閉じていない）、
+  // cut は途中の応答のまま閉じた
+  const end = scenario.parent?.end;
+  if (end === undefined) parent.push(assistant(...split(parentModel), scenario.parent?.tokens ?? 1000));
+  else parent.push(assistant(...split(parentModel), scenario.parent?.tokens ?? 1000, [{ type: "toolCall", id: "call-check", name: "bash", arguments: { command: "check-seats" } }], "toolUse"));
+  if (end !== "running") parent.push({ type: "custom", customType: "session_exit", data: {} });
   writeFileSync(join(sessionsDir, `${stem}.jsonl`), parent.map(line).join(""));
   // OMP がセッションの横に置くロックのファイルと、子の変更の記録（どちらもセッション記録ではない）
   writeFileSync(join(sessionsDir, `.${stem}.jsonl.lock.os`), "");
@@ -115,13 +144,14 @@ export function writeSessions(sessionsDir: string, run: RunJson, scenario: Scena
       { type: "thinking_level_change", thinkingLevel: effort },
       { type: "session_init", agent: seat.agent, resolvedModel: s.resolvedModel ?? model, task, systemPrompt: ["…"] },
     ];
+    // launchError の担当は応答を1つも残さない
     if (s.error !== undefined) {
       records.push(
         assistant(...split(model), s.tokens ?? 500, [{ type: "toolCall", id: `call-${seat.name}`, name: "bash", arguments: { command: "true" } }], "toolUse"),
         { type: "message", message: { role: "toolResult", toolCallId: `call-${seat.name}`, toolName: "bash", isError: false, content: [{ type: "text", text: "" }] } },
         assistant(...split(model), 0, [], "error", s.error),
       );
-    } else {
+    } else if (s.launchError === undefined) {
       records.push(assistant(...split(model), s.tokens ?? 500, [{ type: "text", text: s.reply ?? `${seat.name} report: no findings.` }]));
     }
     if (s.changeTo !== undefined) {

@@ -42,14 +42,14 @@ Run the Fan out section of `skill://interrogate`, with these changes.
 
 ## 3. Check the seats
 
-When every seat you started has finished, run the check command from the brief. It reads the session records of this run and compares each seat's actual model, effort, and fallback flag with what this run specified, and does the same for you. It also reports whether each seat received its assignment file, how each seat's last response ended, and, for reused seats, the check from the run that produced the result. Copy its table into the report.
+When every seat you started has finished, run the check command from the brief. It reads the session records of this run and compares each seat's actual model, effort, and fallback flag with what this run specified, and does the same for you. It also reports whether each seat received its assignment file, how each seat's last response ended, and, for reused seats, the check from the run that produced the result. Your own session is still running when you run it, so your row does not judge how your session ends; the launcher checks that after you exit. Copy its table into the report.
 
 A seat whose verdict is `unusable` could not be used. The reasons say why:
 
 - `mismatch`: its model or effort differs from what this run specified.
 - `changed` or `fallback`: its model or effort changed during the run, or OMP marked a fallback model.
-- `missing`: the records cannot confirm its model or effort, or the seat left no session record.
-- `error`: its last response failed and OMP's own retries and account switches did not recover it, for example a usage limit or a missing credential. The reason carries the error text.
+- `missing`: the records cannot confirm its model or effort, the seat left no session record, or it left no response.
+- `error`: its last response failed and OMP's own retries and account switches did not recover it, for example a usage limit or a missing credential. The reason carries the error text. For a seat that failed before its first response, the error text comes from the failed `task` result you received.
 - `incomplete`: its last response ended without finishing.
 - `restarted`: it was started more than once in this run.
 

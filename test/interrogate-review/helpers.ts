@@ -248,8 +248,8 @@ export interface Overlay {
   extensions: string[];
   skills: { customDirectories: string[]; manualSkills: string[]; includeSkills: string[] };
   retry: { modelFallback: boolean };
-  // 人が代わりのモデルで続けると選んだ回だけ
-  task?: { agentModelOverrides?: Record<string, string> };
+  // 人が代わりのモデルで続けると選んだ回（agentModelOverrides）と、検査の実行の注入（start --fault。agentAccountPools など）だけ
+  task?: { agentModelOverrides?: Record<string, string>; agentAccountPools?: Record<string, Record<string, string[]>> };
   tools: { approval: Record<string, string> };
   bash: { patterns: { match: string; approval: string }[] };
 }

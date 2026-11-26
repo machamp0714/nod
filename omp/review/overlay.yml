@@ -8,6 +8,8 @@
 #   skills.includeSkills: manualSkills と同じ名前（利用者の global のスキル、~/.agents/skills などを読み込まない）
 #   task.agentModelOverrides: 人が止まった実行を「代わりのモデルで続ける」と選び、resume --substitute に認めた人と理由を渡した回だけ、その担当の
 #               定義の名前に代わりのモデル（provider/model:effort）を足す。受入評価の外の構成として run.json の outsideConfig に残る
+#   検査の実行（start --fault <名前>）だけ: omp/review/fault/<名前>.yml の設定を重ね、その検査用の拡張を extensions の後ろに足す（fault.ts）。
+#               通常の実行には何も足さず、omp/review/fault/ を harness に写さない
 # 配列は上位の層が丸ごと置き換えるので、利用者の global の extensions・skills はレビューのプロセスでは使われない。bash.patterns だけは、
 # この雛形の項目が利用者の global の項目の前に足される（omp://settings.md の Merge rules）。利用者の global の設定とほかのセッションには効かない。
 extensions:

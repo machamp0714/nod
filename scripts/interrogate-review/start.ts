@@ -7,6 +7,7 @@
 //    起動の直前に harness の sha256 を一覧と比べる。ここで止まったら run.json に not-started と理由を残し、omp を起動しない。
 //    resume では、担当の置き場を作る前に、前の実行と対象のコミット・ハーネスの版・依頼の入力を比べ、使い直す担当・起動する担当・人が外した担当を
 //    決める（resume.ts）。担当の置き場は起動する担当だけに作り、使い直す担当の最終返答は brief で親に渡す。
+//    検査の実行（--fault <名前>）だけ、障害の注入の設定と検査用の拡張を harness に写してオーバーレイに足す（fault.ts）。通常の実行には入らない。
 // 3. 親を起動する: omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/harness/config.yml
 //    --no-extensions -e <harness/omp/content> -e <harness/omp/review/guard.ts>（オーバーレイの extensions と同じ。利用者の拡張の自動の探索を止める）
 //    --cwd <run>/parent（リポジトリの外の空のディレクトリ）--no-context-files --no-rules --session-dir <run>/sessions
@@ -24,11 +25,13 @@ import { checkOmpVersion, loadContext } from "../pstack-omp/context";
 import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { generatedDir, readManifest, samePin } from "../pstack-omp/generate";
 import { agentSettings } from "../pstack-omp/places";
+import { applyFault, copyFault } from "./fault";
 import { guardrailsText, loadGuardrails } from "./guardrails";
 import { copySources, HARNESS, recheck, seal } from "./harness";
 import { fillActual, seatResults, stopRecord } from "./outcome";
 import { checkRoot, loadPlaces, newRunId, type Places, ReviewError } from "./places";
 import {
+  type FaultRecord,
   type LaunchArgs,
   PARENT_MODEL,
   PARENT_THINKING,
@@ -80,8 +83,9 @@ function seatAgent(harness: string, name: string): SeatSpec {
   return { name, agent, model: settings.models[0]!, effort: settings.effort };
 }
 
-// オーバーレイ: 雛形（harness の写し）に、harness の中のパスの extensions・skills と、人が選んだ代わりのモデル（task.agentModelOverrides）を足したもの
-function overlay(harness: string, manifestNames: string[], verifyNames: string[], overrides: Record<string, string>): string {
+// オーバーレイ: 雛形（harness の写し）に、harness の中のパスの extensions・skills と、人が選んだ代わりのモデル（task.agentModelOverrides）を足し、
+// 検査の実行なら障害の注入（fault.ts）を重ねたもの
+function overlay(harness: string, manifestNames: string[], verifyNames: string[], overrides: Record<string, string>, fault: FaultRecord | null): string {
   const templatePath = join(harness, HARNESS.review, "overlay.yml");
   let template: Record<string, unknown>;
   try {
@@ -105,7 +109,7 @@ function overlay(harness: string, manifestNames: string[], verifyNames: string[]
     },
     ...(Object.keys(overrides).length === 0 ? {} : { task: { ...task, agentModelOverrides: overrides } }),
   };
-  return `# interrogate-review の実行ごとのオーバーレイ（launcher が harness の omp/review/overlay.yml から作った。omp --config で渡す）\n${Bun.YAML.stringify(config, null, 2)}`;
+  return `# interrogate-review の実行ごとのオーバーレイ（launcher が harness の omp/review/overlay.yml から作った。omp --config で渡す）\n${Bun.YAML.stringify(applyFault(config, fault), null, 2)}`;
 }
 
 // 再開と外の構成の節（無ければ空）
@@ -291,6 +295,7 @@ function finish(run: RunRecord, places: { sums: string }): number {
     `禁止操作: 仕組みで止めるもの（bash の deny ${run.guardrails!.enforced.bashDeny.length} 件、ツールの deny ${run.guardrails!.enforced.toolDeny.join("・")}、nod の拡張）と、止めず依頼文と専用の置き場に頼るもの ${run.guardrails!.notEnforced.length} 件（run.json の guardrails）`,
     "このレビューは受入評価の前で、採用されていません。",
   ];
+  if (run.fault !== null) out.push(`検査の実行です（障害の注入 ${run.fault.name}: ${run.fault.fragment}）。レビューの結果としては使いません。`);
   const r = run.resume;
   if (r !== null) {
     if (r.decision === "retake-all") out.push(`前の実行 ${r.from.runId} と比べて変わったので、3体とも取り直しました: ${r.reason}`);
@@ -383,9 +388,11 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     rerun: null,
     inputs: [],
     inputSums: {},
-    args: { repo: args.repo, base: args.base, head: args.head, pr: args.pr, issue: args.issue, verifySkills: args.verifySkills, deps: args.deps },
+    // 前の版の記録の args には fault が無い（通常の実行として取り直す）
+    args: { repo: args.repo, base: args.base, head: args.head, pr: args.pr, issue: args.issue, fault: args.fault ?? null, verifySkills: args.verifySkills, deps: args.deps },
     resume: null,
     outsideConfig: null,
+    fault: null,
     parent: null,
     outputs: { report: join(out, "report.md"), findings: join(out, "findings.md"), outbox: join(out, "nod-outbox.md"), checks: join(out, "seat-check.json"), present: null },
     check: null,
@@ -406,6 +413,8 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   try {
     mkdirSync(harness);
     copySources(harness, generated);
+    // 検査の実行だけ、障害の注入の設定と拡張を harness に写す（通常の実行は omp/review/fault を写さない）
+    if (run.args.fault !== null) run.fault = copyFault(harness, run.args.fault);
     const definitions = SEAT_NAMES.map((name) => seatAgent(harness, name));
     // 人が選んだ代わりのモデルは、その担当だけにオーバーレイの task.agentModelOverrides で効かせる（定義のファイルは版管理の写しのまま）
     const overrides = Object.fromEntries(
@@ -415,7 +424,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
       }),
     );
     run.verifySkills = withScratch(runDir, (scratch) => prepareVerifySkills(target, harness, args.verifySkills, scratch));
-    writeFileSync(join(harness, HARNESS.config), overlay(harness, manifest.names, run.verifySkills.map((s) => s.name), overrides));
+    writeFileSync(join(harness, HARNESS.config), overlay(harness, manifest.names, run.verifySkills.map((s) => s.name), overrides, run.fault));
     const sealed = seal(harness, sumsPath);
     run.harness = { dir: harness, sums: sumsPath, version: sealed.version, files: sealed.files, pin: { ...manifest.pin }, ompVersion, afterRun: null };
     run.guardrails = await loadGuardrails(harness);

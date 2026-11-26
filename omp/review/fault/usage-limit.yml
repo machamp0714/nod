@@ -1,0 +1,8 @@
+# 障害の注入 usage-limit（検査の実行だけ。bun scripts/interrogate-review/cli.ts start --fault usage-limit。NOD-125 Task 5）。
+# 実行中に利用枠が尽きたモデル: 検査用の拡張 usage-limit.ts が provider（openai-codex）の応答の生成を差し替え、対象の担当（interrogate-astra）の
+# 正常な応答の後から、そのモデルの要求に利用枠の上限のエラー（HTTP 429、Codex の usage limit の文言）を返し続ける。同じモデルの再試行と
+# アカウントの切り替えでも回復しない。親は照合（check-seats）で、回復しない失敗（error）として検出して止まる。
+# launcher はこのファイルと extensions の拡張を実行の harness の omp/review/fault/ に写し、拡張を実行ごとのオーバーレイの extensions と
+# -e の一覧の後ろに足す（fault.ts）。
+extensions:
+  - usage-limit.ts

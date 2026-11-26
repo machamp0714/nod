@@ -3,7 +3,7 @@
 // 全ファイルの sha256 の一覧（ハーネスの版）を harness の外に書いてから、書き込み不可にする。写せない・読めないときは ReviewError で止める
 // （レビューを起動しない）。起動の直前と終了後に sha256 を取り直して、改変の有無を返す。
 import { chmodSync, cpSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { ReviewError, sha256 } from "./places";
 
 // nod のリポジトリ
@@ -20,21 +20,28 @@ export const HARNESS = {
   launcher: "launcher",
 } as const;
 
-// 版管理の写しと生成済みのスキルを harness に写す（verify スキルは呼び出し側が harness/verify-skills に写す）
+// 版管理の写しと生成済みのスキルを harness に写す（verify スキルは呼び出し側が harness/verify-skills に写す）。omp/review の検査用の注入
+// （omp/review/fault）は写さない（検査の実行だけが、使う注入を fault.ts の copyFault で写す）
 export function copySources(harness: string, generated: string): void {
-  const sources: [string, string][] = [
+  const sources: [string, string, string?][] = [
     [join(NOD_REPO, "omp/content"), HARNESS.content],
-    [join(NOD_REPO, "omp/review"), HARNESS.review],
+    [join(NOD_REPO, "omp/review"), HARNESS.review, join(NOD_REPO, HARNESS.review, "fault")],
     [generated, HARNESS.pstack],
     [import.meta.dir, HARNESS.launcher],
   ];
-  for (const [from, to] of sources) copy(from, join(harness, to));
+  for (const [from, to, skip] of sources) copy(from, join(harness, to), skip);
 }
 
-// ディレクトリを丸ごと写す。リンクは指す先の中身で写す（harness の外を指したままにしない）
-export function copy(from: string, to: string): void {
+// ディレクトリ（かファイル）を丸ごと写す。skip のディレクトリは写さない。リンクは指す先の中身で写す（harness の外を指したままにしない）
+export function copy(from: string, to: string, skip?: string): void {
   try {
-    cpSync(from, to, { recursive: true, dereference: true, errorOnExist: true, force: false });
+    cpSync(from, to, {
+      recursive: true,
+      dereference: true,
+      errorOnExist: true,
+      force: false,
+      filter: (src) => skip === undefined || (src !== skip && !src.startsWith(`${skip}${sep}`)),
+    });
   } catch (e) {
     throw new ReviewError(`harness を作れません（${from} を ${to} に写せない）: ${(e as Error).message}`);
   }

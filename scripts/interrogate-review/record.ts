@@ -129,7 +129,8 @@ export interface Verdict {
   changedMidRun: boolean;
   // 担当の依頼文に割り当てのファイルがそのまま入っていたか（親は null）
   assignmentDelivered: boolean | null;
-  // 最後のセッションの最後の assistant のメッセージ（stopReason・errorMessage・時刻）。セッション記録が無ければ null
+  // 最後のセッションの最後の assistant のメッセージ（stopReason・errorMessage・時刻）。応答を1つも残さずに失敗した担当は、親が受け取った task の失敗
+  // （stopReason error、失敗の文言の最初の行、受け取った時刻）。どちらも無ければ null
   ended: { stopReason: string | null; error: string | null; at: string | null } | null;
   // 使い直した担当は、照合した前の実行の ID（この実行では起動していない）
   reusedFrom: string | null;
@@ -234,6 +235,17 @@ export interface OutsideConfig {
   missing: string[];
 }
 
+// 検査の実行の障害の注入（start --fault <名前>。omp/review/fault/<名前>.yml を harness に写してオーバーレイに足した）。通常の実行は null
+export interface FaultRecord {
+  name: string;
+  // harness の写しの注入の設定
+  fragment: string;
+  // オーバーレイの extensions と -e に足した、harness の写しの検査用の拡張
+  extensions: string[];
+  // extensions のほかに、オーバーレイに重ねた設定
+  settings: Record<string, unknown>;
+}
+
 // start の引数（resume が同じ対象を取り直すために残す。依頼文は inputs/request.md）
 export interface LaunchArgs {
   repo: string;
@@ -241,6 +253,8 @@ export interface LaunchArgs {
   head: string | null;
   pr: number | null;
   issue: string | null;
+  // 検査の実行の障害の注入の名前（通常の実行は null）。resume は同じ注入で取り直す
+  fault: string | null;
   verifySkills: string[];
   deps: "auto" | "none";
 }
@@ -288,6 +302,8 @@ export interface RunRecord {
   args: LaunchArgs;
   resume: ResumeRecord | null;
   outsideConfig: OutsideConfig | null;
+  // 検査の実行の障害の注入（通常の実行は null）
+  fault: FaultRecord | null;
   parent: ParentLaunch | null;
   outputs: { report: string; findings: string; outbox: string; checks: string; present: { report: boolean; findings: boolean; outbox: boolean } | null };
   check: SeatCheck | null;

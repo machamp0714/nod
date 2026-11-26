@@ -5,6 +5,8 @@
 // stopReason・errorMessage）がある。
 // 照合: 指定と違う（mismatch）、途中で替わった（changed）、確かめる情報がない（missing）、代わりのモデルの印（fallback）、回復しなかった失敗で終わった（error）、
 // 最後まで終わらなかった（incomplete）、1回の実行で起動し直された（restarted）のどれかがあれば unusable（使えなかった担当）。
+// 応答を1つも残さずに失敗した担当（空のアカウントプールの MissingApiKeyError など）の失敗の文言は、親のセッションが受け取った task の結果から読む。
+// 親の終わり方（error・incomplete）は、親のセッションを閉じた後（session_exit の後）だけ見る（親が実行の途中で呼ぶ照合では、まだ続いている）。
 // 再開で使い直した担当は前の実行の照合を持ち（reusedFrom）、人が残りの2体で続けると選んで外した担当は omitted。
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +28,27 @@ interface Observation {
   // 最後の assistant のメッセージの stopReason・errorMessage・時刻と、本文（担当の最終返答）
   ended: { stopReason: string | null; error: string | null; at: string | null } | null;
   lastText: string;
+  // セッションを閉じた印（custom の session_exit）がある。親が実行の途中で照合するとき、親のセッションにはまだ無い
+  exited: boolean;
+  // 親のセッションが受け取った、起動した子の task の失敗（agent・失敗の文言の最初の行・受け取った時刻）
+  launchFailures: LaunchFailure[];
+}
+
+interface LaunchFailure {
+  agent: string;
+  error: string;
+  at: string | null;
+}
+
+// task の結果の失敗（OMP 19.2.1 の wait・task の結果と完了の通知の本文）: <task-result id="…" agent="<定義の名前>" status="failed …" …><output>…</output>
+const TASK_FAILURE = /<task-result [^>]*?agent="([^"]+)"[^>]*? status="failed[^"]*"[^>]*>\s*<output>\s*([\s\S]*?)<\/output>/g;
+
+// 値の中の文字列すべて（task の失敗は、メッセージの本文と details のどちらにも、通知の entry にも載る）
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(strings);
+  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(strings);
+  return [];
 }
 
 // OMP が resolvedModel に付けることのある effort の接尾辞
@@ -54,6 +77,8 @@ function observe(file: string): Observation {
     results: new Map(),
     ended: null,
     lastText: "",
+    exited: false,
+    launchFailures: [],
   };
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (line.trim() === "") continue;
@@ -63,7 +88,16 @@ function observe(file: string): Observation {
     } catch {
       continue;
     }
+    if (line.includes("<task-result")) {
+      for (const value of strings(entry)) {
+        for (const match of value.matchAll(TASK_FAILURE)) {
+          const error = match[2]!.split("\n").find((l) => l.trim() !== "")?.trim() ?? "(no output)";
+          seen.launchFailures.push({ agent: match[1]!, error, at: text(entry.timestamp) });
+        }
+      }
+    }
     if (entry.type === "session") seen.session = true;
+    else if (entry.type === "custom" && entry.customType === "session_exit") seen.exited = true;
     else if (entry.type === "session_init") {
       seen.agent ??= text(entry.agent);
       seen.task ??= text(entry.task);
@@ -141,7 +175,14 @@ function normalize(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function judge(name: string, expected: { model: string; effort: string }, seen: Observation[], seat: { assignment: string } | null): Verdict {
+// launch: 親のセッションが受け取った、その担当の task の失敗（担当だけ。応答を1つも残さずに終わった担当の理由と失敗の文言にする）
+function judge(
+  name: string,
+  expected: { model: string; effort: string },
+  seen: Observation[],
+  seat: { assignment: string } | null,
+  launch: LaunchFailure | null,
+): Verdict {
   const reasons: string[] = [];
   let changed = false;
   if (seen.length === 0) reasons.push("missing: no session record");
@@ -160,11 +201,17 @@ function judge(name: string, expected: { model: string; effort: string }, seen: 
     if (obs.assistantModels.length === 0) own.push("missing: no assistant message");
     for (const model of foreign) own.push(`changed: assistant message from ${model}`);
     if (foreign.length > 0) changed = true;
-    // OMP の同じモデルの再試行とアカウントの切り替えでも回復しなかった失敗は、最後の応答が stopReason error で残る（回復すれば後に stop の応答が続く）
-    if (obs.ended?.stopReason === "error") own.push(`error: ${obs.ended.error ?? "(no errorMessage recorded)"}`);
-    else if (obs.ended !== null && obs.ended.stopReason !== "stop") own.push(`incomplete: the last assistant message ended with stop reason ${obs.ended.stopReason ?? "(none)"}`);
+    // OMP の同じモデルの再試行とアカウントの切り替えでも回復しなかった失敗は、最後の応答が stopReason error で残る（回復すれば後に stop の応答が続く）。
+    // 親の終わり方は、親のセッションを閉じてから（session_exit の後で）見る。親が実行の途中で照合するときの最後の応答は、照合を呼んでいる途中の応答
+    if (seat !== null || obs.exited) {
+      if (obs.ended?.stopReason === "error") own.push(`error: ${obs.ended.error ?? "(no errorMessage recorded)"}`);
+      else if (obs.ended !== null && obs.ended.stopReason !== "stop") own.push(`incomplete: the last assistant message ended with stop reason ${obs.ended.stopReason ?? "(none)"}`);
+    }
     reasons.push(...own.map((reason) => prefix + reason));
   }
+  // 起動の直後に失敗した担当（空のアカウントプールの MissingApiKeyError など）は応答を残さず、失敗の文言は親が受け取った task の結果にだけある
+  const launchEnded = launch !== null && seen.every((obs) => obs.ended === null) ? { stopReason: "error", error: launch.error, at: launch.at } : null;
+  if (launchEnded !== null) reasons.push(`error: ${launchEnded.error}`);
   let delivered: boolean | null = null;
   if (seat !== null) {
     const assignment = normalize(readFileSync(seat.assignment, "utf8"));
@@ -184,7 +231,7 @@ function judge(name: string, expected: { model: string; effort: string }, seen: 
     },
     changedMidRun: changed,
     assignmentDelivered: delivered,
-    ended: seen.at(-1)?.ended ?? null,
+    ended: launchEnded ?? seen.at(-1)?.ended ?? null,
     reusedFrom: null,
     verdict: reasons.length === 0 ? "usable" : "unusable",
     reasons,
@@ -197,9 +244,16 @@ export function checkSeats(run: RunRecord): SeatCheck {
   const { parents, children } = sessionFiles(run.logs.sessions);
   const parentSeen = parents.map(observe).filter((obs) => obs.session);
   const childSeen = children.map(observe).filter((obs) => obs.session);
-  const parent = judge("parent", { model: run.parent?.model ?? "", effort: run.parent?.thinking ?? "" }, parentSeen, null);
+  const parent = judge("parent", { model: run.parent?.model ?? "", effort: run.parent?.thinking ?? "" }, parentSeen, null, null);
+  const launchFailures = parentSeen.flatMap((obs) => obs.launchFailures);
   const started = run.seats.map((seat) =>
-    judge(seat.name, { model: seat.model, effort: seat.effort }, childSeen.filter((obs) => obs.agent === seat.agent), seat),
+    judge(
+      seat.name,
+      { model: seat.model, effort: seat.effort },
+      childSeen.filter((obs) => obs.agent === seat.agent),
+      seat,
+      launchFailures.filter((f) => f.agent === seat.agent).at(-1) ?? null,
+    ),
   );
   // 使い直した担当は前の実行の照合をそのまま持つ。この実行で起動されていれば、使い直した結果と混ざるので使えない
   const reused = run.reused.map((seat): Verdict => {

@@ -6,6 +6,8 @@
 //     終わったら（中断を含む）実行の記録を残し、標準出力に報告・指摘の一覧・実行の記録の場所を出す。結果をそのまま使えれば 0、人が見るべきことがあれば 1。
 //     担当が使えなかったときは、代わりのモデルに替えずに止まり、使えなかった担当・理由・回復の見込み時刻と再開のコマンドを出して 1。
 //     起動の前に止めたら理由を標準エラーに出して 1。
+//     --fault <名前> は検査の実行だけに使う（入口のスキルは使わない）: 版管理の omp/review/fault/<名前>.yml の障害の注入（オーバーレイに重ねる設定と
+//     検査用の拡張）をその実行の harness とオーバーレイに足す（fault.ts）。通常の実行には入らない。
 //   bun scripts/interrogate-review/cli.ts resume <前の実行の置き場> [--substitute <担当>=<provider/model>[:<effort>]]... [--without <担当>]...
 //                                              [--approved-by <認めた人> --reason <理由>]
 //     前の実行を、同じ引数と依頼文で新しい実行として再開する（start.ts の resume、resume.ts）。対象のコミット・ハーネスの版・依頼の入力が前の実行と
@@ -24,13 +26,16 @@ import { runCheckSeats } from "./sessions";
 
 const USAGE = [
   "使い方:",
-  "  bun scripts/interrogate-review/cli.ts start [--repo <dir>] [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>] [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none]",
+  "  bun scripts/interrogate-review/cli.ts start [--repo <dir>] [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>] [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none] [--fault <注入の名前>（検査の実行だけ）]",
   "  bun scripts/interrogate-review/cli.ts resume <前の実行の置き場> [--substitute <担当>=<provider/model>[:<effort>]]... [--without <担当>]... [--approved-by <認めた人> --reason <理由>]",
   "  bun scripts/interrogate-review/cli.ts check-seats <実行の置き場>",
 ].join("\n");
 
 // --substitute の値: <担当>=<provider/model>[:<effort>]
 const SUBSTITUTE = /^([a-z]+)=([^\s/:]+\/[^\s:]+)(?::(off|minimal|low|medium|high|xhigh|max))?$/;
+
+// --fault の値: omp/review/fault の <名前>.yml の名前
+const FAULT = /^[a-z0-9][a-z0-9-]*$/;
 
 function usage(message?: string): never {
   if (message) console.error(message);
@@ -67,6 +72,7 @@ async function startCommand(argv: string[]): Promise<number> {
         "request-file": { type: "string" },
         "verify-skill": { type: "string", multiple: true },
         deps: { type: "string" },
+        fault: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -83,6 +89,8 @@ async function startCommand(argv: string[]): Promise<number> {
   if (one("request") !== null && one("request-file") !== null) usage("--request と --request-file は一緒に使えません");
   const deps = one("deps") ?? "auto";
   if (deps !== "auto" && deps !== "none") usage(`--deps は auto か none です: ${deps}`);
+  const fault = one("fault");
+  if (fault !== null && !FAULT.test(fault)) usage(`--fault は omp/review/fault の注入の名前です: ${fault}`);
   const verify = values["verify-skill"];
   // start の部品は scripts/pstack-omp を読み込み、harness の写しでは解決できないので、start のときだけ読み込む
   const { start } = await import("./start");
@@ -93,6 +101,7 @@ async function startCommand(argv: string[]): Promise<number> {
       head: one("head"),
       pr: pr === null ? null : Number(pr),
       issue: one("issue"),
+      fault,
       request: one("request"),
       requestFile: one("request-file") === null ? null : resolve(one("request-file")!),
       verifySkills: (Array.isArray(verify) ? verify : []).map((dir) => resolve(dir)),
