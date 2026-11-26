@@ -1,9 +1,111 @@
-# interrogate-review の設定のオーバーレイの雛形（omp --config で、レビューのプロセスだけに渡す）。
-# launcher（scripts/interrogate-review/cli.ts start）が実行ごとに harness/ に写し、次の3つを実行の置き場のパスで足して <run>/config.yml に書く。
-#   extensions: harness の omp/content の写しと、この雛形の extensions（このディレクトリからの相対パス）
+# interrogate-review の設定のオーバーレイの雛形（omp --config で、レビューのプロセスだけに渡す）。nod の拡張 guard.ts と同じ組で版管理する。
+# launcher（scripts/interrogate-review/cli.ts start）が実行ごとに harness/ に写し、次を実行の置き場のパスで足して harness/config.yml に書いてから
+# harness を書き込み不可にする（sha256 の一覧に入る）。
+#   extensions: harness の omp/content の写しと、この雛形の extensions（このディレクトリからの相対パス）。launcher は同じ一覧を
+#               --no-extensions と -e でも渡す（利用者の ~/.omp/agent/extensions などの自動の探索を止め、harness のものだけを読み込む）
 #   skills.customDirectories: harness の生成済みの pstack のスキルと verify スキルの写し
 #   skills.manualSkills: 上の置き場のスキルの名前と、入口 interrogate-review（レビューのプロセスのスキルの一覧から外す）
-# 配列は上位の層が丸ごと置き換えるので、利用者の global の extensions・skills の2つはレビューのプロセスでは使われない。
+#   skills.includeSkills: manualSkills と同じ名前（利用者の global のスキル、~/.agents/skills などを読み込まない）
+# 配列は上位の層が丸ごと置き換えるので、利用者の global の extensions・skills はレビューのプロセスでは使われない。bash.patterns だけは、
+# この雛形の項目が利用者の global の項目の前に足される（omp://settings.md の Merge rules）。利用者の global の設定とほかのセッションには効かない。
+extensions:
+  - guard.ts
 retry:
   # 担当のモデルが使えないときに、代わりのモデルへ自動で替えない（NOD-131）
   modelFallback: false
+tools:
+  approval:
+    # bash.patterns が効かないシェル・ブラウザ・ネットワークの入口（eval のセル）。親と3体のどれにも使わせない
+    eval: deny
+    # 外部のサービスに問い合わせの文（レビューの対象の中身を含みうる）を送る
+    web_search: deny
+    # GitHub への書き込み（既定で無効。利用者が有効にしても、レビューのプロセスでは止める）
+    github: deny
+bash:
+  # deny は bash のコマンド全体と、&&・||・;・|・& などで分けた各部分に当たる。先頭の KEY=VALUE の代入があっても当たる。
+  # 先頭に * の無い項目は、env・sh -c・xargs などの包みの中では当たらない。スクリプトの中や変数で組んだコマンドなど、コマンドの文字列に現れない形は
+  # どの項目にも当たらない（親の手順の Forbidden operations と、担当ごとの専用の置き場に頼る）。
+  patterns:
+    # push（git の外への書き込み）。"*git push*" は前後の * で、絶対パスの git、env git push、sh -c 'git push' のように文字列に現れる形も
+    # 止める（"git push" を含む grep なども止まる。読むのは grep のツールでできる）。"*git * push*" は git -C <dir> push・git -c k=v push と、
+    # その前に env などが付いた形（実 OMP で、先頭に * の無い "git * push*" は env git -C <dir> push を通した。probe-nod125/task3-deny）。
+    # git のほかの引数の後ろに " push" がある形（git commit -m "... push" など）も止まる
+    - match: "*git push*"
+      approval: deny
+    - match: "*git * push*"
+      approval: deny
+    - match: "*git send-email*"
+      approval: deny
+    # GitHub CLI（PR・Issue の作成と更新、コメント、gh api の書き込み）。読むだけの gh も止める（PR の説明と基点は launcher が書き出し済み）
+    - match: "gh"
+      approval: deny
+    - match: "gh *"
+      approval: deny
+    - match: "*/gh"
+      approval: deny
+    - match: "*/gh *"
+      approval: deny
+    # 外部への書き込みの主な入口（PR・Issue・API）は、前に env などが付いた形や sh -c '...' の中も止める（"gh pr " などを含む grep なども止まる）
+    - match: "*gh pr *"
+      approval: deny
+    - match: "*gh issue *"
+      approval: deny
+    - match: "*gh api *"
+      approval: deny
+    # nod の CLI（PATH の nod）。レビューのプロセスは nod を使わない（入力は launcher が書き出し、nod への書き込みは launcher がプロセスの外で行う）。
+    # verify-nod の隔離した nod（bun .omp/skills/verify-nod/scripts/verify-nod.ts cli）は当たらない
+    - match: "nod"
+      approval: deny
+    - match: "nod *"
+      approval: deny
+    - match: "*/bin/nod"
+      approval: deny
+    - match: "*/bin/nod *"
+      approval: deny
+    # 利用者の動いている nod（ポート 4700）とデータ置き場（~/.local/share/nod）。コマンドの文字列に現れる形だけを止める
+    - match: "*:4700*"
+      approval: deny
+    - match: "*.local/share/nod*"
+      approval: deny
+    # 利用者の global の設定で動く別のエージェント（この deny と nod の拡張が効かない）
+    - match: "omp"
+      approval: deny
+    - match: "omp *"
+      approval: deny
+    - match: "*/bin/omp *"
+      approval: deny
+    - match: "claude *"
+      approval: deny
+    - match: "codex *"
+      approval: deny
+    - match: "orca *"
+      approval: deny
+    # 外のマシンと本番への接続、公開
+    - match: "ssh *"
+      approval: deny
+    - match: "scp *"
+      approval: deny
+    - match: "sftp *"
+      approval: deny
+    - match: "npm publish*"
+      approval: deny
+    - match: "bun publish*"
+      approval: deny
+    - match: "docker push*"
+      approval: deny
+    - match: "aws *"
+      approval: deny
+    - match: "gcloud *"
+      approval: deny
+    - match: "kubectl *"
+      approval: deny
+    - match: "terraform *"
+      approval: deny
+    - match: "vercel *"
+      approval: deny
+    - match: "wrangler *"
+      approval: deny
+    - match: "fly *"
+      approval: deny
+    - match: "flyctl *"
+      approval: deny

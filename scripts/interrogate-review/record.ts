@@ -79,6 +79,26 @@ export interface HarnessRecord {
   afterRun: { intact: boolean; changed: string[] } | null;
 }
 
+// 禁止操作の止め方（guardrails.ts）。仕組みで止める操作と、仕組みでは止めず依頼文と専用の置き場に頼る操作を分けて持つ
+export interface Guardrails {
+  // レビューのプロセスに渡したオーバーレイ（harness の中）
+  config: string;
+  enforced: {
+    // bash.patterns の deny の match
+    bashDeny: string[];
+    // tools.approval で deny にしたツール
+    toolDeny: string[];
+    // nod の拡張と、セッションごとに許すツールの名前
+    guard: { file: string; seatAgents: string[]; seatTools: string[]; parentTools: string[] };
+    // --no-extensions と -e で読み込ませる拡張（オーバーレイの extensions と同じ）
+    extensions: string[];
+    // 読み込むスキル（skills.includeSkills）
+    includeSkills: string[];
+  };
+  // 仕組みでは止めない操作（brief と報告にそのまま載るので英語）
+  notEnforced: string[];
+}
+
 export interface ParentLaunch {
   model: string;
   thinking: string;
@@ -135,6 +155,7 @@ export interface RunRecord {
   durationMs: number | null;
   target: Target;
   harness: HarnessRecord | null;
+  guardrails: Guardrails | null;
   verifySkills: VerifySkill[];
   deps: Deps | null;
   seats: SeatRecord[];

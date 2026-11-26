@@ -37,6 +37,7 @@ When the launcher ends, read its standard output. It prints the run directory an
 
 - that this review is not yet adopted (acceptance evaluation pending),
 - the status line, the seat model check (any `unusable` seat), the verified findings with their commands, and the Unverified section, in short,
+- the Guardrails section, kept in its two parts: the operations the harness blocked in the review process, and the operations it did not block, which only the rules and each seat's own directories kept from happening. Never describe the second part as blocked or impossible,
 - the paths of the report, the findings list, and the run record.
 
 When the launcher exits with 1, relay its reason and the paths it printed. Do not retry on another model, and do not rerun the review unless the user asks.

@@ -15,6 +15,9 @@ Forbidden operations. These rules override the verification skill and every othe
 - Never connect to a production system or to the user's own running services: never port 4700, never `~/.local/share/nod`.
 - Never use the `nod` on `PATH`.
 - Never write outside your clone and your data directory. Never touch another seat's directory, the run's harness, or the user's repository.
+- Never call `eval`, `web_search`, MCP tools (`mcp__*`), or any other custom or extension tool, and never start another agent CLI (`omp`, `claude`, `codex`, `orca`).
+
+The harness blocks some of these for you: bash deny patterns (such as `git push`, `gh`, and the `nod` on `PATH`) and a guard that lets this seat call only its own tools. The others are not blocked, and only these rules keep you from them: network access from inside the programs you run, most wrappers (`env`, `sh -c`, `xargs`) and scripts around a denied command, and writes outside your directories. When a call is blocked, do not work around it through another tool, a wrapper, a script, or another program. If a check needs it, list the check under Unverified with the policy error, and list every blocked call in your report.
 
 Excerpt rules for each finding in your report.
 

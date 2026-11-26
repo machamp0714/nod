@@ -1,10 +1,12 @@
 // start: レビューの1回を、別の omp プロセスの親（Claude Opus 5.5、high）で動かす。
 // 1. 確かめる: 生成済みの pstack のスキルの manifest の pin が固定の記録と一致し、OMP の版が固定の記録の版であること。範囲に差分があること。
 //    置き場の根が nod のデータ置き場・対象のリポジトリの外にあること。どれかが違えば置き場を作らずに止める。
-// 2. 実行ごとの置き場を作り、harness（版管理の写し・生成済みのスキル・verify スキル、書き込み不可、sha256 の一覧）、入力（意図の材料）、
-//    担当ごとの seats/<名前>/ と親の rerun/（clone・データの置き場・ポート・環境）、担当の割り当て、オーバーレイ（config.yml）、親への依頼（brief）を作る。
-//    ここで止まったら run.json に not-started と理由を残し、omp を起動しない。
-// 3. 親を起動する: omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/config.yml
+// 2. 実行ごとの置き場を作り、harness（版管理の写し・生成済みのスキル・verify スキル・オーバーレイ config.yml、書き込み不可、sha256 の一覧）、
+//    禁止操作の止め方の記録（guardrails.ts。nod の拡張を harness の写しから読み込んで確かめる）、入力（意図の材料）、
+//    担当ごとの seats/<名前>/ と親の rerun/（clone・データの置き場・ポート・環境）、担当の割り当て、親への依頼（brief）を作り、
+//    起動の直前に harness の sha256 を一覧と比べる。ここで止まったら run.json に not-started と理由を残し、omp を起動しない。
+// 3. 親を起動する: omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/harness/config.yml
+//    --no-extensions -e <harness/omp/content> -e <harness/omp/review/guard.ts>（オーバーレイの extensions と同じ。利用者の拡張の自動の探索を止める）
 //    --cwd <run>/parent（リポジトリの外の空のディレクトリ）--no-context-files --no-rules --session-dir <run>/sessions
 //    --append-system-prompt <harness の親の手順の本文> <brief>。brief の最初の文で、harness の親の手順のファイルを read させる（読んだ証拠が
 //    セッション記録に残る）。親のセッションの環境（PI_SESSION_*・OMPCODE・CLAUDECODE・ORCA_*・NOD_*・VERIFY_* など）は渡さない。
@@ -18,6 +20,7 @@ import { checkOmpVersion, loadContext } from "../pstack-omp/context";
 import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { generatedDir, readManifest, samePin } from "../pstack-omp/generate";
 import { agentSettings } from "../pstack-omp/places";
+import { guardrailsText, loadGuardrails } from "./guardrails";
 import { copySources, HARNESS, recheck, seal } from "./harness";
 import { checkRoot, loadPlaces, newRunId, type Places, ReviewError } from "./places";
 import { PARENT_MODEL, PARENT_THINKING, type Place, type RunRecord, SEAT_NAMES, type SeatRecord, type Target, writeRecord } from "./record";
@@ -59,6 +62,7 @@ function seatAgent(harness: string, name: string): { name: string; model: string
   return { name: agent, model: settings.models[0]!, effort: settings.effort };
 }
 
+// オーバーレイ: 雛形（harness の写し）に、harness の中のパスの extensions・skills を足したもの
 function overlay(harness: string, manifestNames: string[], verifyNames: string[]): string {
   const templatePath = join(harness, HARNESS.review, "overlay.yml");
   let template: Record<string, unknown>;
@@ -70,13 +74,15 @@ function overlay(harness: string, manifestNames: string[], verifyNames: string[]
   }
   const extra = Array.isArray(template.extensions) ? template.extensions.filter((e): e is string => typeof e === "string") : [];
   const skills = typeof template.skills === "object" && template.skills !== null ? template.skills : {};
+  const names = [...manifestNames, "interrogate-review", ...verifyNames];
   const config = {
     ...template,
     extensions: [join(harness, HARNESS.content), ...extra.map((e) => resolve(harness, HARNESS.review, e))],
     skills: {
       ...skills,
       customDirectories: [join(harness, HARNESS.pstack, "pstack/skills"), join(harness, HARNESS.pstack, "cursor-team-kit/skills"), join(harness, HARNESS.verifySkills)],
-      manualSkills: [...manifestNames, "interrogate-review", ...verifyNames],
+      manualSkills: names,
+      includeSkills: names,
     },
   };
   return `# interrogate-review の実行ごとのオーバーレイ（launcher が harness の omp/review/overlay.yml から作った。omp --config で渡す）\n${Bun.YAML.stringify(config, null, 2)}`;
@@ -128,6 +134,7 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
     "",
     ...(run.verifySkills.length === 0 ? ["- none: the target repository has none, and the seats' assignment files say so"] : run.verifySkills.map((s) => `- \`skill://${s.name}\` (in each clone at \`${s.path}\`; named in each assignment file)`)),
     "",
+    ...guardrailsText(run.guardrails!),
     "## Check command",
     "",
     "```sh",
@@ -193,6 +200,7 @@ function finish(run: RunRecord, places: { sums: string }): number {
     `担当の照合: ${[check.parent, ...check.seats].map((v) => `${v.name} ${v.verdict}`).join("、")}（${run.outputs.checks}）`,
     `時間: ${minutes(run.durationMs)}（準備から親の終了まで）、トークン: ${check.tokens.total}（親 ${check.tokens.parent}、3体 ${check.tokens.seats}、ほかの子 ${check.tokens.others}）`,
     `ハーネスの版: ${run.harness!.version}（${run.harness!.afterRun.intact ? "実行中の改変なし" : "実行中に改変あり"}）`,
+    `禁止操作: 仕組みで止めるもの（bash の deny ${run.guardrails!.enforced.bashDeny.length} 件、ツールの deny ${run.guardrails!.enforced.toolDeny.join("・")}、nod の拡張）と、止めず依頼文と専用の置き場に頼るもの ${run.guardrails!.notEnforced.length} 件（run.json の guardrails）`,
     "このレビューは受入評価の前で、採用されていません。",
   ];
   console.log(out.join("\n"));
@@ -232,6 +240,7 @@ export async function start(args: StartArgs): Promise<number> {
     durationMs: null,
     target,
     harness: null,
+    guardrails: null,
     verifySkills: [],
     deps: null,
     seats: [],
@@ -251,14 +260,15 @@ export async function start(args: StartArgs): Promise<number> {
   writeRecord(run);
 
   let procedure: string;
-  let config: string;
   let prompt: string;
   try {
     mkdirSync(harness);
     copySources(harness, generated);
     run.verifySkills = withScratch(runDir, (scratch) => prepareVerifySkills(target, harness, args.verifySkills, scratch));
+    writeFileSync(join(harness, HARNESS.config), overlay(harness, manifest.names, run.verifySkills.map((s) => s.name)));
     const sealed = seal(harness, sumsPath);
     run.harness = { dir: harness, sums: sumsPath, version: sealed.version, files: sealed.files, pin: { ...manifest.pin }, ompVersion, afterRun: null };
+    run.guardrails = await loadGuardrails(harness);
     procedure = join(harness, HARNESS.review, "parent.md");
     const agents = SEAT_NAMES.map((name) => seatAgent(harness, name));
     const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
@@ -276,11 +286,12 @@ export async function start(args: StartArgs): Promise<number> {
     mkdirSync(join(runDir, "parent"));
     mkdirSync(join(runDir, "sessions"));
     mkdirSync(join(runDir, "logs"));
-    config = join(runDir, "config.yml");
-    writeFileSync(config, overlay(harness, manifest.names, run.verifySkills.map((s) => s.name)));
     const checkCommand = `${process.execPath} ${join(harness, HARNESS.launcher, "cli.ts")} check-seats ${runDir}`;
     prompt = brief(run, procedure, checkCommand);
     writeFileSync(join(runDir, "inputs", "brief.md"), prompt);
+    // 起動の直前: 準備の間に harness が書き換えられていれば起動しない
+    const now = recheck(harness, sumsPath);
+    if (!now.intact) throw new ReviewError(`harness の sha256 が一覧 ${sumsPath} と合いません（${now.changed.join("、")}）。書き込み不可にした後で書き換えられたので起動しません`);
   } catch (e) {
     if (!(e instanceof ReviewError)) throw e;
     run.status = "not-started";
@@ -305,7 +316,9 @@ export async function start(args: StartArgs): Promise<number> {
     "--thinking",
     PARENT_THINKING,
     "--config",
-    config,
+    run.guardrails!.config,
+    "--no-extensions",
+    ...run.guardrails!.enforced.extensions.flatMap((path) => ["-e", path]),
     "--cwd",
     parentDir,
     "--no-context-files",

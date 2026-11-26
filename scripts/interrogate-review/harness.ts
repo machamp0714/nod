@@ -1,6 +1,7 @@
-// 実行ごとの harness: レビューのプロセスが読む版管理の写し（omp/content の3体の定義と入口、omp/review の親の手順・担当の割り当て・オーバーレイの雛形、
-// launcher）と生成済みの pstack のスキル、verify スキルを、実行の置き場の harness/ に写し、全ファイルの sha256 の一覧（ハーネスの版）を harness の外に書いてから、
-// 書き込み不可にする。写せない・読めないときは ReviewError で止める（レビューを起動しない）。終了後に sha256 を取り直して、改変の有無を返す。
+// 実行ごとの harness: レビューのプロセスが読む版管理の写し（omp/content の3体の定義と入口、omp/review の親の手順・担当の割り当て・オーバーレイの雛形・
+// nod の拡張、launcher）と生成済みの pstack のスキル、verify スキル、実行ごとのオーバーレイ（config.yml）を、実行の置き場の harness/ に写し、
+// 全ファイルの sha256 の一覧（ハーネスの版）を harness の外に書いてから、書き込み不可にする。写せない・読めないときは ReviewError で止める
+// （レビューを起動しない）。起動の直前と終了後に sha256 を取り直して、改変の有無を返す。
 import { chmodSync, cpSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ReviewError, sha256 } from "./places";
@@ -14,6 +15,8 @@ export const HARNESS = {
   review: "omp/review",
   pstack: "pstack",
   verifySkills: "verify-skills",
+  // レビューのプロセスに omp --config で渡すオーバーレイ（launcher が omp/review/overlay.yml から作る）
+  config: "config.yml",
   launcher: "launcher",
 } as const;
 

@@ -172,17 +172,25 @@ bun scripts/interrogate-review/cli.ts check-seats <実行の置き場>   # そ�
 
 | パス | 中身 |
 | --- | --- |
-| `harness/` | 版管理の写し（`omp/content` の3体の定義と入口、`omp/review` の親の手順・担当の割り当ての雛形・オーバーレイの雛形、launcher）、生成済みの pstack のスキル、verify スキル。書き込み不可 |
-| `harness.sha256` | harness の全ファイルの sha256（その sha256 がハーネスの版）。終了後に取り直して改変の有無を記録します |
-| `config.yml` | `omp --config` で親のプロセスだけに渡すオーバーレイ（`extensions`・`skills.customDirectories`・`skills.manualSkills` を harness の写しに差し替え、`retry.modelFallback: false`）。利用者の設定は変えません |
+| `harness/` | 版管理の写し（`omp/content` の3体の定義と入口、`omp/review` の親の手順・担当の割り当ての雛形・オーバーレイの雛形・nod の拡張 `guard.ts`、launcher）、生成済みの pstack のスキル、verify スキル、実行ごとのオーバーレイ `config.yml`。書き込み不可 |
+| `harness.sha256` | harness の全ファイルの sha256（その sha256 がハーネスの版）。起動の直前と終了後に取り直し、起動の直前に合わなければ起動せず、終了後の改変の有無を記録します |
+| `harness/config.yml` | `omp --config` で親のプロセスだけに渡すオーバーレイ（`extensions`・`skills.customDirectories`・`skills.manualSkills`・`skills.includeSkills` を harness の写しに差し替え、`retry.modelFallback: false`、禁止操作の deny）。利用者の設定は変えません |
 | `inputs/` | 意図の材料（依頼文、コミット、差分の統計、PR の説明、Issue と spec・plan）と、親への依頼 `brief.md` |
 | `seats/<fable\|opus\|astra>/`、`rerun/` | 担当ごと（`rerun/` は親が指摘を再実行する置き場）の専用の clone（head だけを取った独立の clone。remote なし）、データの置き場、ポート、環境のファイル `env.sh`、担当の割り当て `assignment.md` |
 | `parent/` | 親の作業ディレクトリ（リポジトリの外の空のディレクトリ） |
 | `sessions/`、`logs/` | 親と3体のセッション記録、親の出力（`--mode json`）と標準エラー |
 | `out/` | 報告 `report.md`、指摘の一覧 `findings.md`、nod の予定 `nod-outbox.md`、照合の結果 `seat-check.json` |
-| `run.json` | 実行の記録（範囲、ハーネスの版、各担当の照合、親の手順を読んだか、時間とトークン、報告と指摘の一覧とログの場所、人が見るべきこと） |
+| `run.json` | 実行の記録（範囲、ハーネスの版、禁止操作の止め方 `guardrails`、各担当の照合、親の手順を読んだか、時間とトークン、報告と指摘の一覧とログの場所、人が見るべきこと） |
 
 対象のリポジトリの head に verify スキル（`.omp/skills/verify-*` など。nod なら `verify-nod`）があれば harness に写し、担当の割り当てで名指して読ませます。禁止操作（push、外部への書き込み、本番や利用者の nod への接続、担当の置き場の外への書き込み）の決まりが verify スキルより優先します。依存は、head の根に bun の lockfile があれば、各 clone に bun の手元の cache だけから入れます（`bun install --frozen-lockfile --ignore-scripts --offline`。ネットワークに頼らず、どの担当にも同じ依存が揃うため。入れられなければ起動しません。`--deps none` で入れずに起動します）。生成物の pin が `scripts/pstack-omp/pin.json` と違う、OMP の版が違う、harness を作れない、範囲に差分が無いときは起動しません。Issue のないレビューは nod に書かず、`out/` のファイルを記録として残します。harness は書き込み不可なので、要らなくなった実行の置き場は `chmod -R u+w <置き場> && rm -rf <置き場>` で消してください。
+
+禁止操作は、レビューのプロセス（親と3体）だけで、次の3つで仕組みで止めます。利用者の global の設定とほかのセッションには効かず、メインのシェルからの push と PR の作成は今までどおりできます。
+
+- オーバーレイ `omp/review/overlay.yml` の `bash.patterns` の deny: push（`*git push*`・`*git * push*`。`env`・`sh -c` の包みや `git -C <dir>` の形も）、`gh`（`gh pr`・`gh issue`・`gh api` は包みの中も）、PATH の `nod`、ポート 4700 と `~/.local/share/nod` を文字列に含むコマンド、別のエージェントの CLI（`omp`・`claude`・`codex`・`orca`）、外のマシンへの接続と公開（`ssh`・`npm publish`・`aws` など）。止める理由は雛形のコメントにあります。overlay の項目は利用者の global の項目の前に足されます（allow は書きません）。
+- オーバーレイの `tools.approval` の deny: `eval`、`web_search`、`github`。
+- nod の拡張 `omp/review/guard.ts`: `tool_call` で、セッションの定義の名前（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`、ほかの子、親）とツールの名前だけを見て、許す名前の一覧に無いツール（eval、MCP の `mcp__*`、custom・拡張のツール。bash からコマンドとして呼ぶ MCP も含む）を止めます。担当は定義の `tools` と `wait`、親はそれに `task` と `todo` を足したものだけを使えます。bash のコマンドの中身は解釈しません。launcher は `--no-extensions` と `-e` で harness の拡張だけを読み込ませ（利用者の `~/.omp/agent/extensions` などの自動の探索を止める）、`skills.includeSkills` で harness のスキルだけを読ませます。
+
+launcher は harness の写しから拡張を読み込んで確かめ、雛形が読めない、拡張が無い・拡張として読めない、写しの sha256 が一覧と合わないときは起動しません。仕組みでは止められず、親と担当への依頼文の決まりと担当ごとの専用の置き場に頼る操作もあります: 許したプログラム（テスト、対象のアプリ、`curl`・`bun`・`python` の1行など）の中からの通信、deny の項目に当たらない形（push と `gh pr`・`gh issue`・`gh api` 以外を包む `env`・`sh -c`・`xargs`、変数で組んだコマンド、スクリプトの中）、設定の既定値で 4700 や `~/.local/share/nod` に届くもの、置き場の外への書き込み、`read` での読み取り、利用者の global の子の定義と MCP のサーバーの起動。これらは「できない」のではなく、依頼文で禁じているだけです。止め方の一覧は `run.json` の `guardrails` と親への依頼の Guardrails の節に、仕組みで止めた操作と止めない操作を分けて書き、親は報告の Guardrails の節にそのまま写します。
 
 ## 使い始める
 

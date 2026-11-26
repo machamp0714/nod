@@ -3,13 +3,12 @@
 // 実行ごとの置き場の根、利用者のホーム、omp の偽物（fake-omp.ts）、gh・nod の偽物を作り、環境変数で launcher に渡す。
 // ネットワークとモデルの呼び出しはしない。harness は書き込み不可になるので、テストのファイルごとに afterAll(releaseSandboxes) で書き込みを戻し、
 // tmpdir-preload が一時ディレクトリを丸ごと消せるようにする。
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readRecord, type RunRecord } from "../../scripts/interrogate-review/record";
 import type { Scenario } from "./fixture";
 
-const CLI = join(import.meta.dir, "../../scripts/interrogate-review/cli.ts");
 const FAKE_OMP = join(import.meta.dir, "fake-omp.ts");
 export const REPO = join(import.meta.dir, "../..");
 
@@ -95,11 +94,17 @@ export interface Sandbox {
   // 実行ごとの置き場（根の下のディレクトリ）
   runDirs(): string[];
   record(): OmpRecord | undefined;
+  // copyRepo のときの nod のリポジトリの写し（scripts/ と omp/。launcher はこの写しの omp/review・omp/content を harness に写す）
+  nodRepo: string;
 }
 
-export function sandbox(): Sandbox {
+// copyRepo: launcher を nod のリポジトリの写しから起動する（版管理の雛形や拡張を壊して起動しないことを確かめるため）
+export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "nod-interrogate-review-"));
   roots.push(root);
+  const nodRepo = copyRepo ? join(root, "nod") : REPO;
+  if (copyRepo) for (const dir of ["scripts", "omp"]) cpSync(join(REPO, dir), join(nodRepo, dir), { recursive: true });
+  const cli = join(nodRepo, "scripts/interrogate-review/cli.ts");
   const repo = join(root, "target");
   const dataDir = join(root, "data");
   const generated = join(dataDir, "pstack-omp", "generated");
@@ -187,6 +192,7 @@ export function sandbox(): Sandbox {
 
   return {
     root,
+    nodRepo,
     repo,
     dataDir,
     generated,
@@ -214,10 +220,10 @@ export function sandbox(): Sandbox {
       nodBin = responder("nod", responses);
     },
     start(args = [], { scenario, env = {}, cwd = repo } = {}) {
-      return spawn([process.execPath, CLI, "start", ...args], cwd, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
+      return spawn([process.execPath, cli, "start", ...args], cwd, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
     },
     checkSeats(runDir) {
-      return spawn([process.execPath, CLI, "check-seats", runDir], root, {});
+      return spawn([process.execPath, cli, "check-seats", runDir], root, {});
     },
     runDirs() {
       return existsSync(runRoot) ? readdirSync(runRoot).map((name) => join(runRoot, name)) : [];
@@ -235,13 +241,15 @@ export function runJson(runDir: string): RunRecord {
 
 export interface Overlay {
   extensions: string[];
-  skills: { customDirectories: string[]; manualSkills: string[] };
+  skills: { customDirectories: string[]; manualSkills: string[]; includeSkills: string[] };
   retry: { modelFallback: boolean };
+  tools: { approval: Record<string, string> };
+  bash: { patterns: { match: string; approval: string }[] };
 }
 
-// 実行ごとのオーバーレイ（launcher が書いた YAML。形を確かめるのはテストの expect）
+// 実行ごとのオーバーレイ（launcher が harness の中に書いた YAML。形を確かめるのはテストの expect）
 export function overlay(runDir: string): Overlay {
-  const parsed: unknown = Bun.YAML.parse(readFileSync(join(runDir, "config.yml"), "utf8"));
+  const parsed: unknown = Bun.YAML.parse(readFileSync(join(runDir, "harness/config.yml"), "utf8"));
   return parsed as Overlay;
 }
 

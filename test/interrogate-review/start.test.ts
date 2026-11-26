@@ -1,7 +1,7 @@
 // レビューの launcher の start（置き場の作り方と、親の omp の起動）を、プロセスとして起動して外から確かめる。
 // omp は偽物（fake-omp.ts）で、受け取った引数・cwd・環境変数を記録する。記録の出力と照合は record.test.ts。
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { files, overlay, put, REPO, releaseSandboxes, runJson, sandbox, sha256 } from "./helpers";
 
@@ -42,7 +42,7 @@ describe("起動", () => {
     expect(pair("--mode")).toBe("json");
     expect(pair("--model")).toBe("anthropic/claude-opus-5-5");
     expect(pair("--thinking")).toBe("high");
-    expect(pair("--config")).toBe(join(dir, "config.yml"));
+    expect(pair("--config")).toBe(join(dir, "harness/config.yml"));
     expect(pair("--cwd")).toBe(join(dir, "parent"));
     expect(pair("--session-dir")).toBe(join(dir, "sessions"));
     expect(argv).toContain("--no-context-files");
@@ -82,6 +82,8 @@ describe("起動", () => {
       "omp/review/parent.md",
       "omp/review/seat.md",
       "omp/review/overlay.yml",
+      "omp/review/guard.ts",
+      "config.yml",
       "pstack/manifest.json",
       "pstack/pstack/skills/interrogate/SKILL.md",
       "pstack/cursor-team-kit/skills/deslop/SKILL.md",
@@ -105,21 +107,81 @@ describe("起動", () => {
     expect(() => writeFileSync(join(harness, "omp/review/new.md"), "x")).toThrow();
   });
 
-  test("オーバーレイが harness の写しだけを読ませ、モデルの自動の切り替えを止める", async () => {
+  test("オーバーレイが harness の写しだけを読ませ、利用者の global のスキルを読み込まず、モデルの自動の切り替えを止める", async () => {
     const sb = sandbox();
     await sb.start();
     const dir = onlyRun(sb.runDirs());
     const harness = join(dir, "harness");
     const config = overlay(dir);
 
-    expect(config.extensions).toEqual([join(harness, "omp/content")]);
+    expect(config.extensions).toEqual([join(harness, "omp/content"), join(harness, "omp/review/guard.ts")]);
     expect(config.skills.customDirectories).toEqual([
       join(harness, "pstack/pstack/skills"),
       join(harness, "pstack/cursor-team-kit/skills"),
       join(harness, "verify-skills"),
     ]);
     expect(config.skills.manualSkills).toEqual(["arena", "interrogate", "deslop", "interrogate-review"]);
+    expect(config.skills.includeSkills).toEqual(config.skills.manualSkills);
     expect(config.retry.modelFallback).toBe(false);
+  });
+
+  test("オーバーレイに push・gh・nod の CLI などの bash の deny と eval などのツールの deny を入れ、harness の中に書いて sha256 の一覧に入れる", async () => {
+    const sb = sandbox();
+    await sb.start();
+    const dir = onlyRun(sb.runDirs());
+    const config = overlay(dir);
+    const deny = (match: string) => ({ match, approval: "deny" });
+
+    expect(config.bash.patterns).toEqual(expect.arrayContaining([deny("*git push*"), deny("*git * push*"), deny("gh *"), deny("*/gh *"), deny("*gh pr *"), deny("*gh api *"), deny("nod *"), deny("*:4700*"), deny("omp *")]));
+    // 許す規則は足さない（利用者の global の規則より前に足されるので、allow を書くと利用者の制限を緩めうる）
+    expect(config.bash.patterns.every((p) => p.approval === "deny")).toBe(true);
+    expect(config.tools.approval).toMatchObject({ eval: "deny", web_search: "deny", github: "deny" });
+    // 雛形の deny をそのまま持つ
+    const template = Bun.YAML.parse(readFileSync(join(REPO, "omp/review/overlay.yml"), "utf8")) as { bash: unknown; tools: unknown };
+    expect(config.bash).toEqual(template.bash as never);
+    expect(config.tools).toEqual(template.tools as never);
+    // 書き込み不可の harness の中にあり、ハーネスの版に入る
+    expect(readFileSync(join(dir, "harness.sha256"), "utf8")).toContain("  config.yml\n");
+    expect(statSync(join(dir, "harness/config.yml")).mode & 0o222).toBe(0);
+    expect(existsSync(join(dir, "config.yml"))).toBe(false);
+  });
+
+  test("nod の拡張を harness の写しから読み込ませ、利用者の拡張の自動の探索を止める", async () => {
+    const sb = sandbox();
+    await sb.start();
+    const dir = onlyRun(sb.runDirs());
+    const argv = sb.record()!.argv;
+    const config = overlay(dir);
+
+    expect(readFileSync(join(dir, "harness/omp/review/guard.ts"), "utf8")).toBe(readFileSync(join(REPO, "omp/review/guard.ts"), "utf8"));
+    expect(argv).toContain("--no-extensions");
+    const explicit = argv.flatMap((arg, i) => (arg === "-e" ? [argv[i + 1]] : []));
+    expect(explicit).toEqual(config.extensions);
+  });
+
+  test("仕組みで止める操作と、仕組みでは止めず依頼文と専用の置き場に頼る操作を、記録と親への依頼に分けて書く", async () => {
+    const sb = sandbox();
+    await sb.start();
+    const dir = onlyRun(sb.runDirs());
+    const guardrails = runJson(dir).guardrails!;
+    const config = overlay(dir);
+
+    expect(guardrails.config).toBe(join(dir, "harness/config.yml"));
+    expect(guardrails.enforced.bashDeny).toEqual(config.bash.patterns.map((p) => p.match));
+    expect(guardrails.enforced.toolDeny).toEqual(["eval", "web_search", "github"]);
+    expect(guardrails.enforced.guard.file).toBe(join(dir, "harness/omp/review/guard.ts"));
+    expect(guardrails.enforced.guard.seatTools).toEqual(["read", "grep", "glob", "bash", "edit", "write", "lsp", "wait"]);
+    expect(guardrails.enforced.guard.parentTools).toEqual([...guardrails.enforced.guard.seatTools, "task", "todo"]);
+    expect(guardrails.notEnforced.length).toBeGreaterThan(0);
+
+    const brief = readFileSync(join(dir, "inputs/brief.md"), "utf8");
+    const section = brief.slice(brief.indexOf("## Guardrails"));
+    const blocked = section.slice(section.indexOf("### Blocked by the harness"), section.indexOf("### Not blocked by the harness"));
+    const notBlocked = section.slice(section.indexOf("### Not blocked by the harness"));
+    expect(blocked).toContain("`*git push*`");
+    expect(blocked).toContain("`eval`");
+    expect(blocked).toContain("`interrogate-fable`");
+    for (const item of guardrails.notEnforced) expect(notBlocked).toContain(item);
   });
 
   test("3体に、head を持つ独立した clone・データの置き場・ポートを別々に用意し、割り当てのファイルに書く", async () => {
@@ -297,7 +359,59 @@ describe("起動しない", () => {
     expect(sb.record()).toBeUndefined();
     expect(runJson(dir).status).toBe("not-started");
     expect(runJson(dir).reason).toContain("harness");
-    expect(existsSync(join(dir, "config.yml"))).toBe(false);
+    expect(existsSync(join(dir, "harness/config.yml"))).toBe(false);
+  });
+
+  test("オーバーレイの雛形を読めなければ、omp を起動せず理由を記録に残す", async () => {
+    const sb = sandbox({ copyRepo: true });
+    writeFileSync(join(sb.nodRepo, "omp/review/overlay.yml"), "bash: [\n");
+    const run = await sb.start();
+    const dir = onlyRun(sb.runDirs());
+
+    expect(run.exitCode).toBe(1);
+    expect(sb.record()).toBeUndefined();
+    expect(runJson(dir).status).toBe("not-started");
+    expect(runJson(dir).reason).toContain("オーバーレイの雛形");
+  });
+
+  test.each([
+    ["無い", null],
+    ["拡張として読めない（既定の export が関数でない）", "export default 1;\n"],
+  ])("nod の拡張 guard.ts が%sなら、omp を起動しない", async (_label, text) => {
+    const sb = sandbox({ copyRepo: true });
+    const guard = join(sb.nodRepo, "omp/review/guard.ts");
+    if (text === null) rmSync(guard);
+    else writeFileSync(guard, text);
+    const run = await sb.start();
+    const dir = onlyRun(sb.runDirs());
+
+    expect(run.exitCode).toBe(1);
+    expect(sb.record()).toBeUndefined();
+    expect(runJson(dir).status).toBe("not-started");
+    expect(runJson(dir).reason).toContain("guard.ts");
+  });
+
+  test("書き込み不可にした後で harness が書き換えられ、sha256 が一覧と合わなくなったら、omp を起動しない", async () => {
+    const sb = sandbox();
+    // 入力を書き出すときに呼ぶ nod が、準備の途中で harness の拡張を書き換える
+    const tamper = join(sb.root, "bin/nod-tamper");
+    put(
+      tamper,
+      [
+        "#!/bin/sh",
+        `for g in "${sb.runRoot}"/*/harness/omp/review/guard.ts; do chmod u+w "$(dirname "$g")" "$g"; echo '// changed' >> "$g"; done`,
+        `echo '${JSON.stringify({ id: "T-1", title: "t", description: "d", documents: [] })}'`,
+      ].join("\n"),
+    );
+    chmodSync(tamper, 0o755);
+    const run = await sb.start(["--issue", "T-1"], { env: { NOD_INTERROGATE_REVIEW_NOD_BIN: tamper } });
+    const dir = onlyRun(sb.runDirs());
+
+    expect(run.exitCode).toBe(1);
+    expect(sb.record()).toBeUndefined();
+    expect(runJson(dir).status).toBe("not-started");
+    expect(runJson(dir).reason).toContain("sha256");
+    expect(runJson(dir).reason).toContain("omp/review/guard.ts");
   });
 
   test("依存を lockfile どおりに入れられなければ起動しない", async () => {

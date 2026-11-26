@@ -14,6 +14,9 @@ For you and every seat:
 - Never connect to a production system or to the user's own running services. For nod, that means never connect to port 4700 and never read or write `~/.local/share/nod`.
 - Never use the `nod` on `PATH`. The launcher wrote the nod inputs to files before the run and does every nod write itself after the run, from your outbox file.
 - Write only inside the run directory: your output files, the rerun workspace, and, for each seat, its own seat directory. Never write to the target repository the brief names, to the harness, or to another seat's directory. Do not create git worktrees.
+- Use only the tools the review needs: never `eval`, `web_search`, MCP tools (`mcp__*`), or any other custom or extension tool, and never start another agent CLI (`omp`, `claude`, `codex`, `orca`).
+
+The brief's Guardrails section says which of these the harness blocks for you and every seat (a bash deny pattern of the overlay, a denied tool, or the nod guard extension) and which it does not block. The rules above hold for both. When a call is blocked, do not work around it through another tool, a wrapper such as `env` or `sh -c`, a script, or another program; when a check needs it, report the check as Unverified. An operation the harness does not block is still forbidden, but only these rules and each seat's own directories keep it from happening, so never report it as impossible or as blocked.
 
 ## The brief
 
@@ -122,6 +125,16 @@ Not yet adopted: acceptance evaluation pending.
 ## Unverified
 
 <each unverified check, or none>
+
+## Guardrails
+
+### Blocked by the harness
+
+<the brief's "Blocked by the harness" list, verbatim; then each call that the harness blocked during the run (session, tool or command, the policy error), or none>
+
+### Not blocked by the harness (rules and each seat's own directories only)
+
+<the brief's "Not blocked by the harness" list, verbatim. These operations stayed possible; never describe them as blocked or impossible>
 
 ## Notes
 
