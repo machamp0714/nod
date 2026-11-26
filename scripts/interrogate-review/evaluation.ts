@@ -224,7 +224,19 @@ function fileText(path: string, what: string): string {
   }
 }
 
-// 集合の定義（sets/v<N>.md）: 「事例と区分」の表と「採用版（基準）」の行
+// 範囲の書き方の原因 ID（`K171A-1`〜`K171A-11`）を1件ずつに開く。頭が同じで末尾の数が増える形だけを読む
+function causeRange(from: string, to: string | undefined, path: string): string[] {
+  if (to === undefined) return [from];
+  const a = /^(.*?)(\d+)$/.exec(from);
+  const b = /^(.*?)(\d+)$/.exec(to);
+  if (a === null || b === null || a[1] !== b[1] || Number(a[2]) > Number(b[2])) throw new ReviewError(`集合の定義 ${path} の原因の範囲 \`${from}\`〜\`${to}\` を読めません`);
+  const ids: string[] = [];
+  for (let n = Number(a[2]); n <= Number(b[2]); n++) ids.push(`${a[1]}${n}`);
+  return ids;
+}
+
+// 集合の定義（sets/v<N>.md）: 「事例と区分」の表と「採用版（基準）」の行。原因の列は `ID`（種類・重大）の並びで、v5 以降は範囲
+// `A`〜`B`（種類。`X`・`Y` は重大）の形もある
 export function readSet(path: string): SetFile {
   const text = fileText(path, "集合の定義");
   const adopted = /^\|\s*採用版（基準）\s*\|\s*(.*?)\s*\|\s*$/m.exec(text)?.[1] ?? null;
@@ -233,9 +245,12 @@ export function readSet(path: string): SetFile {
   for (const line of section.split("\n")) {
     const cells = line.split("|").map((cell) => cell.trim());
     if (cells.length < 5 || cells[1] === "case-id" || /^-+$/.test(cells[1]!)) continue;
-    const causes = [...cells[2]!.matchAll(/`([^`]+)`（([^）]*)）/g)].map((m) => {
-      const parts = m[2]!.split("・");
-      return { id: m[1]!, kind: parts[0]!, serious: parts.includes("重大") };
+    const causes = [...cells[2]!.matchAll(/`([^`]+)`(?:〜`([^`]+)`)?（([^）]*)）/g)].flatMap((m) => {
+      const [head, ...notes] = m[3]!.split("。");
+      const parts = head!.split("・");
+      const listed = /((?:`[^`]+`・?)+)\s*は重大/.exec(notes.join("。"))?.[1] ?? "";
+      const serious = new Set([...listed.matchAll(/`([^`]+)`/g)].map((s) => s[1]!));
+      return causeRange(m[1]!, m[2], path).map((id) => ({ id, kind: parts[0]!, serious: parts.includes("重大") || serious.has(id) }));
     });
     if (causes.length === 0) continue;
     cases.push({ id: cells[1]!, division: cells[3]!.startsWith("評価用") ? "評価用" : cells[3]!.startsWith("開発用") ? "開発用" : cells[3]!, causes });

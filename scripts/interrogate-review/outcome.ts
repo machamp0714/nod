@@ -41,8 +41,8 @@ export function seatResults(run: RunRecord, check: SeatCheck): SeatResult[] {
 
 const UNITS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 
-// 回復の見込み時刻。失敗の文言にある ISO の時刻、epoch 秒（Claude の "...|<epoch>" や "reset ... <epoch>"）、待つ時間（"try again in 90 minutes" など。
-// 失敗の応答の時刻から数える）の順に読む。読めなければ at は null で、detail に unknown: と理由を書く
+// 回復の見込み時刻。失敗の文言にある ISO の時刻、epoch 秒（Claude の "...|<epoch>" や "reset ... <epoch>"）、待つ時間（OMP が 429 の文言に足す
+// "retry-after-ms=<ミリ秒>"、"try again in 90 minutes" など。失敗の応答の時刻から数える）の順に読む。読めなければ at は null で、detail に unknown: と理由を書く
 export function recovery(error: string | null, at: string | null): { at: string | null; detail: string } {
   if (error === null) return { at: null, detail: "unknown: the seat did not end with a provider error, so the records hold no reset time" };
   const source = `from the error message: ${error}`;
@@ -50,11 +50,12 @@ export function recovery(error: string | null, at: string | null): { at: string 
   if (iso !== null && !Number.isNaN(Date.parse(iso[0]))) return { at: new Date(iso[0]).toISOString(), detail: source };
   const epoch = error.match(/\|(\d{10})\b/) ?? error.match(/\breset\w*\D{0,4}(\d{10})\b/i);
   if (epoch !== null) return { at: new Date(Number(epoch[1]) * 1000).toISOString(), detail: source };
+  const afterMs = error.match(/\bretry-after-ms=(\d+)\b/i);
   const wait = error.match(/\b(?:try again|retry|resets?|available again)\s+(?:in|after)\s+(?:about\s+|~)?(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/i);
-  if (wait !== null) {
-    if (at === null) return { at: null, detail: `unknown: the error gives a wait of ${wait[1]} ${wait[2]}, but the record has no time for the error (${error})` };
-    const unit = UNITS[wait[2]!.toLowerCase()[0]!]!;
-    return { at: new Date(Date.parse(at) + Number(wait[1]) * unit).toISOString(), detail: source };
+  const waitMs = afterMs !== null ? Number(afterMs[1]) : wait !== null ? Number(wait[1]) * UNITS[wait[2]!.toLowerCase()[0]!]! : null;
+  if (waitMs !== null) {
+    if (at === null) return { at: null, detail: `unknown: the error gives a wait of ${afterMs !== null ? `${afterMs[1]} ms` : `${wait![1]} ${wait![2]}`}, but the record has no time for the error (${error})` };
+    return { at: new Date(Date.parse(at) + waitMs).toISOString(), detail: source };
   }
   return { at: null, detail: `unknown: the error message gives no reset time (${error})` };
 }

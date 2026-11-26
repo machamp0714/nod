@@ -298,6 +298,11 @@ describe("親の予定から nod への書き込み", () => {
     for (const part of ["**F2**", "undetermined", "**F3**", "deferred", "**F4**", "**F5**", "Missed by the previous review", previous]) expect(pr).toContain(part);
     expect(pr).not.toContain("**F1**");
     expect(pr).toContain("Fixed since the previous review: F1");
+    // 欄ごとに見出しの行と空行の後に指摘を並べ、行を区切り文字で繋がない（Markdown として読める）
+    expect(pr).toContain("\n### Findings\n\n- **F2** [undetermined]");
+    expect(pr).toContain("\n### Missed by the previous review\n\n- **F4** [open]");
+    expect(pr).toContain("\n### Pre-existing problems (before this PR)\n\nNone.\n");
+    expect(pr).not.toMatch(/^### .*,/m);
   });
 
   test("PR 全体を見直した回の PR の本文用の報告に、範囲とその理由を書く", async () => {

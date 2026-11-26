@@ -111,6 +111,16 @@ describe("止まる", () => {
     ]);
   });
 
+  test("OMP が Anthropic の 429 の文言に足す retry-after-ms から、失敗の応答の時刻に足して回復の見込み時刻を読む", async () => {
+    const sb = sandbox();
+    const error = '429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account\'s rate limit. Please try again later."},"request_id":"req_x"} retry-after-ms=12585000';
+    await sb.start([], { scenario: { seats: { fable: { error } } } });
+    const record = runJson(onlyRun(sb.runDirs()));
+
+    expect(record.stop!.unusable.map((u) => [u.name, u.recovery.at])).toEqual([["fable", new Date(Date.parse(SEAT_REPLY_AT) + 12_585_000).toISOString()]]);
+    expect(record.stop!.unusable[0]!.recovery.detail).toContain("retry-after-ms=12585000");
+  });
+
   test("親が同じ担当を起動し直したら、その担当を使えなかった担当にする", async () => {
     const sb = sandbox();
     await sb.start([], { scenario: { seats: { fable: { restarts: 1 } } } });

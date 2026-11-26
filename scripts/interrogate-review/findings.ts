@@ -326,9 +326,9 @@ export function renderPrReport(findings: Finding[], ctx: PrReportContext): strin
     `- Seats: ${ctx.seats}`,
     `- Fixed since the previous review: ${fixed.join(", ") || "none"}`,
     "",
-    section("Findings", "regular"),
-    section("Missed by the previous review", "missed"),
-    section("Pre-existing problems (before this PR)", "preexisting"),
+    ...section("Findings", "regular"),
+    ...section("Missed by the previous review", "missed"),
+    ...section("Pre-existing problems (before this PR)", "preexisting"),
     `Findings list: \`${ctx.findingsFile}\`. Full report: \`${ctx.report}\`.`,
     "",
   ].join("\n");

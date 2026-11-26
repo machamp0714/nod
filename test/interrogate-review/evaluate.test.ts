@@ -357,6 +357,40 @@ describe("prepare: 事例の入力の写しと verify スキルの固定", () =>
     expect(existsSync(join(f.record, "evaluation.json"))).toBe(false);
   });
 
+  test("集合の定義 v7 の書き方（原因の範囲 `A`〜`B` と「（正例。`X` は重大）」）から、事例の原因を1件ずつ読み、どれも正解として汚染検査で探す", async () => {
+    const f = fixture();
+    const set = join(f.evalDir, "sets/v7.md");
+    put(
+      set,
+      [
+        "# 集合の定義 v7",
+        "",
+        "| 項目 | 内容 |",
+        "|---|---|",
+        `| 採用版（基準） | v4〜v6 と同じ: \`runs/${PAST_RUN}/run.md\` の cmp2 |`,
+        "",
+        "## 事例と区分（v7）",
+        "",
+        "| case-id | 原因 ID（種類） | 区分 | 区分の理由 |",
+        "|---|---|---|---|",
+        `| ${CASE} | \`CA-1\`〜\`CA-3\`（正例。\`CA-1\`・\`CA-3\` は重大）, \`CA-4\`（対照） | 評価用 | test |`,
+        "| case-dev | `CD-8`〜`CD-11`（正例。`CD-9` は重大） | 開発用（v3 で評価用から移した） | test |",
+        "",
+      ].join("\n"),
+    );
+    const run = await f.sb.evaluate(["prepare", "--eval-dir", f.evalDir, "--record", f.record, "--case", CASE, "--set", set, "--baseline", f.baseline, "--baseline-config", "cmp2", "--verify-repo", f.verifyRepo, "--verify-commit", "main"]);
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const ev = JSON.parse(readFileSync(join(f.record, "evaluation.json"), "utf8")) as { cases: { causes: unknown }[]; verifySkill: EvaluationJson["verifySkill"] };
+    expect(ev.cases[0]!.causes).toEqual([
+      { id: "CA-1", kind: "正例", serious: true },
+      { id: "CA-2", kind: "正例", serious: false },
+      { id: "CA-3", kind: "正例", serious: true },
+      { id: "CA-4", kind: "対照", serious: false },
+    ]);
+    expect(ev.verifySkill.contamination.items.find((i) => i.item === "正解（原因 ID）")!.candidates).toBe(4);
+  });
+
   test("start --case は --no-nod-write と一緒にだけ使え、対象や依頼の引数とは一緒に使えない（引数の誤り）", async () => {
     const f = fixture();
     const dir = join(f.evalDir, "inputs", CASE);
