@@ -14,13 +14,14 @@
 //    --append-system-prompt <harness の親の手順の本文> <brief>。brief の最初の文で、harness の親の手順のファイルを read させる（読んだ証拠が
 //    セッション記録に残る）。親のセッションの環境（PI_SESSION_*・OMPCODE・CLAUDECODE・ORCA_*・NOD_*・VERIFY_* など）は渡さない。
 // 4. 仕上げ: 親の終了（中断を含む）の後に、harness の sha256 を取り直し、担当と親の照合（check-seats と同じ）、親の手順を読んだか、時間とトークン、
-//    報告・指摘の一覧・nod の予定のファイルの有無、担当の結果（再開で使い直すもの）を run.json に書き、標準出力に結果の場所を出す。
+//    報告・nod の予定のファイルの有無、担当の結果（再開で使い直すもの）を run.json に書き、標準出力に結果の場所を出す。
 //    使えなかった担当があれば、代わりのモデルや別の担当で補わずに止まったとして、使えなかった担当・理由・回復の見込み時刻と再開のコマンドを
-//    記録して出す（outcome.ts）。人が選んだ外の構成の回は、担当ごとの指定と実際・欠けた担当・理由・認めた人を出す。Issue のないレビューは nod に書かない
-//    （nod の予定のファイルを記録として残す）。Issue のあるレビューの nod への書き込みは、まだ行わない（その旨を記録に書く）。
+//    記録して出す（outcome.ts）。人が選んだ外の構成の回は、担当ごとの指定と実際・欠けた担当・理由・認めた人を出す。
+//    最後に、親の nod の予定（out/nod-outbox.json）を確かめて nod に書き、指摘の一覧（Document と同じ本文）と PR の本文用の報告を out/ に書く（nod.ts）。
+//    Issue のないレビューは Triage への起票だけ、--no-nod-write（評価の実行）は何も書かずに書く予定を記録に残す。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { checkOmpVersion, loadContext } from "../pstack-omp/context";
 import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { generatedDir, readManifest, samePin } from "../pstack-omp/generate";
@@ -28,6 +29,7 @@ import { agentSettings } from "../pstack-omp/places";
 import { applyFault, copyFault } from "./fault";
 import { guardrailsText, loadGuardrails } from "./guardrails";
 import { copySources, HARNESS, recheck, seal } from "./harness";
+import { finishNod, nodMode, nodNote } from "./nod";
 import { fillActual, seatResults, stopRecord } from "./outcome";
 import { checkRoot, loadPlaces, newRunId, type Places, ReviewError } from "./places";
 import {
@@ -48,7 +50,7 @@ import {
 import { inputSums, OUTSIDE_LABEL, type OutsideChoice, planSeats } from "./resume";
 import { freePorts, makePlace, planDeps, prepareVerifySkills, seatRecord, withScratch } from "./seats";
 import { procedureRead, runCheckSeats } from "./sessions";
-import { readPullRequest, resolveTarget, writeInputs } from "./target";
+import { KNOWN_ISSUES, readPullRequest, resolveTarget, writeInputs } from "./target";
 
 export interface StartArgs extends LaunchArgs {
   request: string | null;
@@ -193,7 +195,11 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
     `- Merge base: \`${t.mergeBase}\``,
     `- Head: \`${t.headRef}\` (\`${t.head}\`)`,
     `- Range: \`${t.range}\``,
-    `- Round: ${t.round}, the whole PR${t.issue === null ? " (a review without an Issue is always round 1)" : ""}`,
+    `- Whole PR: \`${t.prRange}\``,
+    t.scope === "whole-pr"
+      ? `- Round: ${t.round}, the whole PR. Why the whole PR (copy into the report): ${t.scopeReasons.join("; ")}`
+      : `- Round: ${t.round}, the changes since the previous reviewed version. The seats run the whole tree; a failure the changes cause counts wherever it shows`,
+    `- Previous reviewed version: ${t.previous === null ? "none" : `\`${t.previous.commit}\` (round ${t.previous.round}, run ${t.previous.runId}; base \`${t.previous.baseRef}\`, merge-base \`${t.previous.mergeBase}\`)`}`,
     `- Issue: ${t.issue ?? "none"}`,
     `- PR: ${t.pr === null ? "none" : `#${t.pr}`}`,
     "",
@@ -227,8 +233,16 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
     "## Output files",
     "",
     `- Report: \`${run.outputs.report}\``,
-    `- Findings list: \`${run.outputs.findings}\``,
-    `- nod outbox: \`${run.outputs.outbox}\``,
+    `- nod outbox (JSON): \`${run.outputs.outbox}\``,
+    `- Written by the launcher from your outbox, not by you: the findings list \`${run.outputs.findings}\` and the PR body report \`${run.outputs.prReport}\``,
+    "",
+    "## nod",
+    "",
+    run.nod.mode === "off"
+      ? "This run writes nothing to nod (an evaluation run, `--no-nod-write`). Write the outbox the same way; the launcher keeps the planned writes as the record."
+      : run.nod.mode === "no-issue"
+        ? "Issue: none. After you exit, the launcher creates a Triage Issue in the target repository's workspace for each `create` triage entry, and records each `link` entry. Nothing else goes to nod."
+        : `After you exit, the launcher writes your outbox to nod: the Triage Issues for the pre-existing problems (related to ${t.issue}), the links to existing Issues, the findings list Document of ${t.issue} (${run.nod.previous.documentId === null ? "created in this run" : `Document ${run.nod.previous.documentId}, rewritten`}), and one work log.`,
     "",
   ].join("\n");
 }
@@ -251,20 +265,19 @@ function minutes(ms: number): string {
 }
 
 // 仕上げ: 記録を埋め、結果の場所を出す。結果をそのまま使えれば 0、人が見るべきことがあれば 1
-function finish(run: RunRecord, places: { sums: string }): number {
+function finish(run: RunRecord, places: { sums: string; nodBin: string }): number {
   run.finishedAt = new Date().toISOString();
   run.durationMs = Date.parse(run.finishedAt) - Date.parse(run.startedAt);
   run.harness!.afterRun = recheck(run.harness!.dir, places.sums);
   const { check } = runCheckSeats(run);
   run.check = check;
   run.procedureRead = procedureRead(run);
-  run.outputs.present = { report: present(run.outputs.report), findings: present(run.outputs.findings), outbox: present(run.outputs.outbox) };
+  const parentWrote = { report: present(run.outputs.report), outbox: present(run.outputs.outbox) };
   const problems: string[] = [];
   if (run.status === "interrupted") problems.push("launcher が中断されました（親を止めました）");
   if (run.parent!.exitCode !== 0) problems.push(`親の omp が ${run.parent!.exitCode ?? run.parent!.signal} で終了しました（ログ ${run.logs.parentStderr}）`);
-  if (!run.outputs.present.report) problems.push(`報告 ${run.outputs.report} が書かれていません`);
-  if (!run.outputs.present.findings) problems.push(`指摘の一覧 ${run.outputs.findings} が書かれていません`);
-  if (!run.outputs.present.outbox) problems.push(`nod の予定 ${run.outputs.outbox} が書かれていません`);
+  if (!parentWrote.report) problems.push(`報告 ${run.outputs.report} が書かれていません`);
+  if (!parentWrote.outbox) problems.push(`nod の予定 ${run.outputs.outbox} が書かれていません`);
   if (!run.procedureRead.ok) problems.push(`親が親の手順を読んだことを記録から確かめられません: ${run.procedureRead.detail}`);
   if (!run.harness!.afterRun.intact) problems.push(`実行中に harness が変わりました: ${run.harness!.afterRun.changed.join("、")}`);
   for (const v of [check.parent, ...check.seats]) {
@@ -276,18 +289,25 @@ function finish(run: RunRecord, places: { sums: string }): number {
   const outside = run.outsideConfig;
   if (outside !== null) {
     fillActual(outside, check);
-    if (run.outputs.present.report && !readFileSync(run.outputs.report, "utf8").toLowerCase().includes(OUTSIDE_LABEL)) {
+    if (parentWrote.report && !readFileSync(run.outputs.report, "utf8").toLowerCase().includes(OUTSIDE_LABEL)) {
       problems.push(`報告 ${run.outputs.report} に「${OUTSIDE_LABEL}」と書かれていません`);
     }
   }
+  // nod への書き込みは、ここまでに人が見るべきことが無く、親の予定が complete の回だけ指摘の一覧を進める（nod.ts）
+  problems.push(...finishNod(run, places.nodBin, [...problems]));
+  run.outputs.present = { ...parentWrote, findings: present(run.outputs.findings), prReport: present(run.outputs.prReport) };
   run.problems = problems;
   writeRecord(run);
 
+  const nod = run.nod;
+  const written = nod.operations.map((o) => `${o.op} ${o.status}${o.id === null ? "" : ` ${o.id}`}`);
   const out = [
     `レビューの実行の置き場: ${run.runDir}`,
     `報告: ${run.outputs.report}${run.outputs.present.report ? "" : "（書かれていません）"}`,
-    `指摘の一覧: ${run.outputs.findings}${run.outputs.present.findings ? "" : "（書かれていません）"}`,
-    `nod の予定: ${run.outputs.outbox}（${run.nod}）`,
+    `nod の予定: ${run.outputs.outbox}${run.outputs.present.outbox ? "" : "（書かれていません）"}`,
+    `指摘の一覧: ${run.outputs.findings}${run.outputs.present.findings ? `（${nod.document === null ? "nod の Document には書いていません" : `nod の Document ${nod.document.id ?? "（作れませんでした）"}`}）` : "（書かれていません）"}`,
+    `PR の本文用の報告: ${run.outputs.prReport}${run.outputs.present.prReport ? "" : "（書かれていません）"}`,
+    `nod: ${nod.note}。${nod.complete === true ? "前回レビューした版をこの回の head に進めました。" : nod.complete === false ? "この回は揃わなかったので、指摘の一覧と前回レビューした版を変えていません。" : ""}操作: ${written.join("、") || "なし"}`,
     `実行の記録: ${join(run.runDir, "run.json")}`,
     `担当の照合: ${[check.parent, ...check.seats].map((v) => `${v.name} ${v.verdict}`).join("、")}（${run.outputs.checks}）`,
     `時間: ${minutes(run.durationMs)}（準備から親の終了まで）、トークン: ${check.tokens.total}（親 ${check.tokens.parent}、3体 ${check.tokens.seats}、ほかの子 ${check.tokens.others}）`,
@@ -344,7 +364,9 @@ export async function resume(previousDir: string, outside: OutsideChoice | null)
   }
   if (previous.args === undefined) throw new ReviewError(`前の実行の記録 ${recordPath(previousDir)} に起動の引数（args）がありません。この版より前の実行は再開できません`);
   const request = join(previousDir, "inputs", "request.md");
-  return launch({ ...previous.args, request: null, requestFile: existsSync(request) ? request : null }, { previous, outside });
+  // 前の版の記録の args には wholePr・nodWrite が無い（全体の指定なし、nod に書く、として取り直す）
+  const prev = previous.args;
+  return launch({ ...prev, wholePr: prev.wholePr ?? false, nodWrite: prev.nodWrite ?? true, request: null, requestFile: existsSync(request) ? request : null }, { previous, outside });
 }
 
 async function launch(args: StartArgs, resuming: Resuming | null): Promise<number> {
@@ -368,6 +390,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   const harness = join(runDir, "harness");
   const sumsPath = join(runDir, "harness.sha256");
   const out = join(runDir, "out");
+  const mode = nodMode({ target, args });
   const run: RunRecord = {
     runId,
     runDir,
@@ -389,20 +412,47 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     inputs: [],
     inputSums: {},
     // 前の版の記録の args には fault が無い（通常の実行として取り直す）
-    args: { repo: args.repo, base: args.base, head: args.head, pr: args.pr, issue: args.issue, fault: args.fault ?? null, verifySkills: args.verifySkills, deps: args.deps },
+    args: {
+      repo: args.repo,
+      base: args.base,
+      head: args.head,
+      pr: args.pr,
+      issue: args.issue,
+      fault: args.fault ?? null,
+      verifySkills: args.verifySkills,
+      deps: args.deps,
+      wholePr: args.wholePr,
+      nodWrite: args.nodWrite,
+    },
     resume: null,
     outsideConfig: null,
     fault: null,
     parent: null,
-    outputs: { report: join(out, "report.md"), findings: join(out, "findings.md"), outbox: join(out, "nod-outbox.md"), checks: join(out, "seat-check.json"), present: null },
+    outputs: {
+      report: join(out, "report.md"),
+      findings: join(out, "findings.md"),
+      outbox: join(out, "nod-outbox.json"),
+      prReport: join(out, "pr-report.md"),
+      checks: join(out, "seat-check.json"),
+      present: null,
+    },
     check: null,
     procedureRead: null,
     results: [],
     stop: null,
-    nod:
-      target.issue === null
-        ? "Issue のないレビューなので nod には書かず、このファイルを記録として残します"
-        : `Issue ${target.issue} への書き込みはこの版の launcher では行いません。予定はこのファイルに残ります`,
+    nod: {
+      mode,
+      note: nodNote(mode, target.issue),
+      previous: { documentId: null, path: null, reviewed: null, findings: 0 },
+      outbox: null,
+      complete: null,
+      document: null,
+      triage: [],
+      workLog: null,
+      counts: null,
+      rerun: null,
+      operations: [],
+    },
     logs: { parentStdout: join(runDir, "logs/parent.jsonl"), parentStderr: join(runDir, "logs/parent.stderr.log"), sessions: join(runDir, "sessions") },
     problems: [],
   };
@@ -431,8 +481,12 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     procedure = join(harness, HARNESS.review, "parent.md");
     const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
 
-    run.inputs = writeInputs(join(runDir, "inputs"), target, args, pr, places);
-    run.inputSums = inputSums(run.inputs);
+    const inputs = writeInputs(join(runDir, "inputs"), target, args, pr, places);
+    run.inputs = inputs.files;
+    run.nod.previous = { documentId: inputs.previous.document?.id ?? null, path: inputs.previous.document?.path ?? null, reviewed: inputs.previous.reviewed?.commit ?? null, findings: inputs.previous.findings.length };
+    writeRecord(run);
+    // 重複確認用の Issue の一覧は再開で比べない（担当の結果に効かず、Issue が増えるたびに変わる）
+    run.inputSums = inputSums(run.inputs.filter((path) => basename(path) !== KNOWN_ISSUES));
     const plan = planSeats(run, definitions, resuming?.previous ?? null, resuming?.outside ?? null);
     run.reused = plan.reused;
     run.omitted = plan.omitted;
@@ -445,7 +499,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     run.rerun = makePlace(join(runDir, "rerun"), "rerun", runId, ports[plan.start.length]!, target, run.verifySkills, deps);
     deps.prepared = deps.command !== null;
     run.seats = plan.start.map((spec, i) =>
-      seatRecord(spec.name, { name: spec.agent, model: spec.model, effort: spec.effort }, seatPlaces[i]!, template, { runId, target, skills: run.verifySkills, deps }),
+      seatRecord(spec.name, { name: spec.agent, model: spec.model, effort: spec.effort }, seatPlaces[i]!, template, { runId, target, skills: run.verifySkills, deps, known: inputs.previous.findings }),
     );
 
     mkdirSync(out);
@@ -527,5 +581,5 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   run.parent.exitCode = proc.exitCode;
   run.parent.signal = proc.signalCode;
   if (run.status === "running") run.status = "finished";
-  return finish(run, { sums: sumsPath });
+  return finish(run, { sums: sumsPath, nodBin: places.nodBin });
 }

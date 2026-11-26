@@ -42,12 +42,13 @@ describe("実行の記録", () => {
     expect(record.check!.others).toEqual([]);
     expect(record.procedureRead).toMatchObject({ ok: true, first: true });
     expect(record.durationMs).toBeGreaterThanOrEqual(0);
-    expect(record.outputs.present).toEqual({ report: true, findings: true, outbox: true });
-    expect(record.nod).toContain("nod には書かず");
+    expect(record.outputs.present).toEqual({ report: true, findings: true, outbox: true, prReport: true });
+    expect(record.nod).toMatchObject({ mode: "no-issue", complete: true, operations: [] });
+    expect(record.nod.note).toContain("Issue のないレビュー");
     expect(existsSync(record.logs.parentStdout)).toBe(true);
     expect(existsSync(record.logs.parentStderr)).toBe(true);
     expect(JSON.parse(readFileSync(record.outputs.checks, "utf8")).tokens.total).toBe(2000);
-    for (const path of [dir, record.outputs.report, record.outputs.findings, record.outputs.outbox, join(dir, "run.json")]) expect(run.stdout).toContain(path);
+    for (const path of [dir, record.outputs.report, record.outputs.findings, record.outputs.outbox, record.outputs.prReport, join(dir, "run.json")]) expect(run.stdout).toContain(path);
     expect(run.stdout).toContain("fable usable");
     expect(run.stdout).toContain("受入評価の前で、採用されていません");
   });
@@ -56,7 +57,7 @@ describe("実行の記録", () => {
     const { run, record } = await review({ outputs: false, parent: { readProcedure: false } });
 
     expect(run.exitCode).toBe(1);
-    expect(record.outputs.present).toEqual({ report: false, findings: false, outbox: false });
+    expect(record.outputs.present).toEqual({ report: false, findings: false, outbox: false, prReport: false });
     expect(record.procedureRead).toMatchObject({ ok: false, detail: "the parent never read the procedure file" });
     expect(record.problems.join("\n")).toContain("報告");
     expect(run.stdout).toContain("（書かれていません）");

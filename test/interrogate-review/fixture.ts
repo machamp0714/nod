@@ -35,8 +35,10 @@ export interface SeatScenario {
 export interface Scenario {
   parent?: { model?: string; effort?: string; tokens?: number; readProcedure?: boolean; end?: "running" | "cut" };
   seats?: Record<string, SeatScenario>;
-  // 親が報告・指摘の一覧・nod の予定のファイルを書く（既定 true）
+  // 親が報告と nod の予定（nod-outbox.json）を書く（既定 true）
   outputs?: boolean;
+  // nod の予定の中身（既定は、指摘なしで終わった回）。文字列ならそのまま書く。値の文字列の {{head}} はこの回の head、{{now}} は書いた時刻に置き換える
+  outbox?: Record<string, unknown> | string;
   // harness のファイルを書き換える
   tamper?: boolean;
   exit?: number;
@@ -58,6 +60,7 @@ export interface RunJson {
   seats: RunSeat[];
   outputs: { report: string; findings: string; outbox: string };
   outsideConfig: unknown;
+  target: { head: string };
 }
 
 // 担当の応答の時刻（回復の見込み時刻の計算を確かめるため固定）
@@ -163,10 +166,11 @@ export function writeSessions(sessionsDir: string, run: RunJson, scenario: Scena
   }
 }
 
-// 親が書く3つのファイル。受入評価の外の構成の回は、報告にそう書く
-export function writeOutputs(run: RunJson): void {
+// 親が書く2つのファイル（報告と nod の予定）。受入評価の外の構成の回は、報告にそう書く
+export function writeOutputs(run: RunJson, scenario: Scenario): void {
   const outside = run.outsideConfig ? "\n## Configuration\n\nOutside the acceptance-evaluated configuration.\n" : "";
   writeFileSync(run.outputs.report, `# Interrogate review report\n\n- Status: complete\n${outside}`);
-  writeFileSync(run.outputs.findings, "# Findings\n\nNo verified findings.\n");
-  writeFileSync(run.outputs.outbox, "# nod outbox\n\n- Issue: none\n");
+  const outbox = scenario.outbox ?? { status: "complete", head: "{{head}}", rerun: null, findings: [], triage: [], workLog: "Reviewed the whole PR; no verified findings." };
+  const text = typeof outbox === "string" ? outbox : `${JSON.stringify(outbox, null, 2)}\n`;
+  writeFileSync(run.outputs.outbox, text.replaceAll("{{head}}", run.target.head).replaceAll("{{now}}", new Date().toISOString()));
 }

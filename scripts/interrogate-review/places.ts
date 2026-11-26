@@ -3,7 +3,10 @@
 //                                   NOD_DATA_DIR）の中と、対象のリポジトリの中は拒む（verify-nod は置き場の根が ~/.local/share/nod の中だと拒む）
 //   NOD_INTERROGATE_REVIEW_OMP_BIN  レビューのプロセスとして起動する omp（既定は PATH の omp）
 //   NOD_INTERROGATE_REVIEW_GH_BIN   --pr の説明と基点を読む gh（既定は PATH の gh）
-//   NOD_INTERROGATE_REVIEW_NOD_BIN  --issue の本文と spec・plan を読む nod（既定は PATH の nod。検証では verify-nod の隔離した nod を指す）
+//   NOD_INTERROGATE_REVIEW_NOD_BIN  nod（既定は PATH の nod）。起動の前に Issue の本文と spec・plan、指摘の一覧の Document、重複確認用の Issue の一覧を
+//                                   読み、仕上げで指摘の一覧の Document・Triage への起票・関連付け・作業ログを書く（nod.ts）。対象のリポジトリを cwd にして
+//                                   引数をそのまま渡すので、nod の CLI と同じ引数を受ける実行ファイルなら何でもよい（検証では verify-nod の隔離した
+//                                   nod を呼ぶ包み: `cd <nod の作業ツリー> && exec .omp/skills/verify-nod/scripts/verify-nod.ts cli <run> -- "$@"`）
 // 生成済みの pstack のスキル（NOD_DATA_DIR）と固定の記録（NOD_PSTACK_OMP_PIN）は scripts/pstack-omp と同じ環境変数で決まる。
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -50,4 +53,16 @@ export function shellQuote(value: string): string {
 
 export function sha256(data: string | Buffer): string {
   return new Bun.CryptoHasher("sha256").update(data).digest("hex");
+}
+
+export interface ToolResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+// 外の道具（gh・nod）を cwd で起動し、input を標準入力に渡して終わるまで待つ。起動できなければ投げる
+export function runTool(bin: string, args: string[], cwd: string, input?: string): ToolResult {
+  const proc = Bun.spawnSync([bin, ...args], { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe" });
+  return { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
 }

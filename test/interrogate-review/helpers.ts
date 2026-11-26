@@ -1,15 +1,17 @@
 // レビューの launcher（scripts/interrogate-review/cli.ts）のテストの共通の部品。
 // 一時ディレクトリに、対象の git リポジトリ（main と、変更を1つ入れた feature）、nod のデータ置き場の生成済みの pstack のスキル（manifest と固定の記録）、
-// 実行ごとの置き場の根、利用者のホーム、omp の偽物（fake-omp.ts）、gh・nod の偽物を作り、環境変数で launcher に渡す。
+// 実行ごとの置き場の根、利用者のホーム、omp の偽物（fake-omp.ts）、gh の偽物、nod の偽物（fake-nod.ts）を作り、環境変数で launcher に渡す。
 // ネットワークとモデルの呼び出しはしない。harness は書き込み不可になるので、テストのファイルごとに afterAll(releaseSandboxes) で書き込みを戻し、
 // tmpdir-preload が一時ディレクトリを丸ごと消せるようにする。
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readRecord, type RunRecord } from "../../scripts/interrogate-review/record";
+import type { FakeNodCall, FakeNodDocument, FakeNodState } from "./fake-nod";
 import type { Scenario } from "./fixture";
 
 const FAKE_OMP = join(import.meta.dir, "fake-omp.ts");
+const FAKE_NOD = join(import.meta.dir, "fake-nod.ts");
 export const REPO = join(import.meta.dir, "../..");
 
 export interface Run {
@@ -86,9 +88,14 @@ export interface Sandbox {
   git(cwd: string, ...args: string[]): string;
   // 対象のリポジトリの feature にファイルを足してコミットし、head を進める
   commit(files: Record<string, string>, message?: string): string;
-  // 偽の gh・nod の応答（引数を空白で繋いだもの → 標準出力）。登録の無い引数なら 1 で終わる
+  // 偽の gh の応答（引数を空白で繋いだもの → 標準出力）。登録の無い引数なら 1 で終わる
   gh(responses: Record<string, string>): void;
-  nod(responses: Record<string, string>): void;
+  // 偽の nod の読み取りの応答（引数を空白で繋いだもの → 標準出力）と、前からある Document（本文はタイトルの見出しの後）。書き込みは偽物が真似る
+  // （fake-nod.ts）。前からある Document を、id（100 から）とファイルの場所を付けて返す
+  nod(responses: Record<string, string>, documents?: { title: string; kind?: string; issues: string[]; body: string }[]): FakeNodDocument[];
+  // 偽の nod が受けた呼び出し（順に）と、偽の nod の Document
+  nodCalls(): FakeNodCall[];
+  nodDocuments(): FakeNodDocument[];
   start(args?: string[], options?: { scenario?: Scenario; env?: Record<string, string | undefined>; cwd?: string }): Promise<Run>;
   // resume <前の実行の置き場> [引数]（前の実行を再開する）
   resume(runDir: string, args?: string[], options?: { scenario?: Scenario; env?: Record<string, string | undefined> }): Promise<Run>;
@@ -150,7 +157,7 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
   const ompBin = join(bin, "omp");
   writeFileSync(ompBin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_OMP}" "$@"\n`);
   chmodSync(ompBin, 0o755);
-  // 偽の gh・nod: 応答の表（JSON）を引いて標準出力に出す
+  // 偽の gh: 応答の表（JSON）を引いて標準出力に出す
   const responder = (name: string, responses: Record<string, string>): string => {
     const table = join(root, `${name}-responses.json`);
     writeFileSync(table, JSON.stringify(responses));
@@ -168,7 +175,25 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
     return path;
   };
   let ghBin = join(bin, "gh-missing");
-  let nodBin = join(bin, "nod-missing");
+  // 偽の nod: 状態のファイル（応答・Document・採番）を持ち、呼び出しを nod-calls.jsonl に残す
+  const nodDir = join(root, "nod");
+  const nodStatePath = join(nodDir, "state.json");
+  const nodDocsDir = join(nodDir, "documents");
+  mkdirSync(nodDocsDir, { recursive: true });
+  const setNod = (responses: Record<string, string>, documents: { title: string; kind?: string; issues: string[]; body: string }[]): FakeNodDocument[] => {
+    const seeded = documents.map((d, i) => {
+      const path = join(nodDocsDir, `seeded-${i}.md`);
+      writeFileSync(path, `# ${d.title}\n${d.body}`);
+      return { id: 100 + i, title: d.title, kind: d.kind ?? "doc", path, issues: d.issues };
+    });
+    const state: FakeNodState = { responses, docsDir: nodDocsDir, documents: seeded, nextDocument: 200, nextIssue: 1, nextLog: 1 };
+    writeFileSync(nodStatePath, JSON.stringify(state));
+    return seeded;
+  };
+  setNod({}, []);
+  const nodBin = join(bin, "nod");
+  writeFileSync(nodBin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_NOD}" "${nodStatePath}" "$@"\n`);
+  chmodSync(nodBin, 0o755);
 
   const spawn = async (argv: string[], cwd: string, extra: Record<string, string | undefined>): Promise<Run> => {
     const env: Record<string, string | undefined> = {
@@ -218,8 +243,15 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
     gh(responses) {
       ghBin = responder("gh", responses);
     },
-    nod(responses) {
-      nodBin = responder("nod", responses);
+    nod(responses, documents = []) {
+      return setNod(responses, documents);
+    },
+    nodCalls() {
+      const path = join(nodDir, "nod-calls.jsonl");
+      return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as FakeNodCall) : [];
+    },
+    nodDocuments() {
+      return (JSON.parse(readFileSync(nodStatePath, "utf8")) as FakeNodState).documents;
     },
     start(args = [], { scenario, env = {}, cwd = repo } = {}) {
       return spawn([process.execPath, cli, "start", ...args], cwd, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });

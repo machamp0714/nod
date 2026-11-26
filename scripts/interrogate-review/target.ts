@@ -1,11 +1,15 @@
 // レビューの対象（範囲）と、意図の材料（入力）を決めて書き出す。
-// 範囲: 基点（--base。既定は --pr の基点、無ければ対象のリポジトリのデフォルトブランチ）と head（--head。既定は HEAD）の merge-base から head まで。
-// Issue のないレビューは毎回1回目として PR 全体を範囲にする（前回の記録を引き継がない）。
-// 入力: 依頼文（--request・--request-file）、コミット、差分の統計、PR の説明（gh）、Issue の本文と spec・plan の Document（nod）。nod は読むだけで書かない。
+// PR 全体: 基点（--base。既定は --pr の基点、無ければ対象のリポジトリのデフォルトブランチ）と head（--head。既定は HEAD）の merge-base から head まで。
+// 範囲: Issue のないレビューは毎回1回目として PR 全体を範囲にする（前回の記録を引き継がない）。Issue のあるレビューは、その Issue の指摘の一覧の
+//   Document（findings.ts）にある前回レビューした版から head までを範囲にする。前回の版が無ければ1回目として PR 全体。前回の版を取り出せない、
+//   head の祖先でない、マージ先（基点のブランチ）や merge-base が変わった、人が --whole-pr で全体を指定した、のどれかなら PR 全体にし、理由を残す。
+// 入力: 依頼文（--request・--request-file）、PR 全体のコミット、範囲の差分の統計、PR の説明（gh）、Issue の本文と spec・plan の Document（nod）、
+//   既出の指摘の一覧（previous-findings.json）、重複の確認に使う未完了の Issue の一覧（known-issues.json）。ここでは nod を読むだけで書かない。
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../pstack-omp/context";
-import { type Places, ReviewError } from "./places";
+import { documentTitle, type Finding, type FindingsList, parseList } from "./findings";
+import { type Places, ReviewError, runTool, type ToolResult } from "./places";
 import type { Target } from "./record";
 
 export interface TargetArgs {
@@ -26,6 +30,19 @@ export interface PullRequest {
   headRefOid: string;
 }
 
+// 起動の前に読んだ指摘の一覧（inputs/previous-findings.json。1回目と Issue のないレビューは document が null で findings が空）
+export interface PreviousFindings {
+  issue: string | null;
+  document: { id: number; title: string; path: string } | null;
+  reviewed: FindingsList["reviewed"];
+  rounds: FindingsList["rounds"];
+  findings: Finding[];
+}
+
+// 入力のファイルの名前（resume は重複確認用の Issue の一覧を比べない。担当の結果に効かず、Issue が増えるたびに変わるため）
+export const KNOWN_ISSUES = "known-issues.json";
+export const PREVIOUS_FINDINGS = "previous-findings.json";
+
 function gitOr(what: string, cwd: string, ...args: string[]): string {
   const result = git(cwd, ...args);
   if (!result.ok) throw new ReviewError(`${what}: ${result.stderr || `git ${args.join(" ")} が失敗しました`}`);
@@ -36,26 +53,24 @@ function commitOf(repo: string, ref: string): string {
   return gitOr(`${ref} をコミットに解決できません`, repo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
 }
 
-// 外の道具（gh・nod）を起動して標準出力を返す。失敗したら止める
-function tool(bin: string, args: string[], cwd: string, what: string): string {
-  let result: { exitCode: number; stdout: string; stderr: string };
+// 外の道具（gh・nod）を起動して標準出力を JSON として返す。失敗したら止める
+function readJson(bin: string, args: string[], cwd: string, what: string): unknown {
+  let result: ToolResult;
   try {
-    const proc = Bun.spawnSync([bin, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-    result = { exitCode: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+    result = runTool(bin, args, cwd);
   } catch (e) {
     throw new ReviewError(`${what}を読めません（${bin} を起動できない）: ${(e as Error).message}`);
   }
-  if (result.exitCode !== 0) throw new ReviewError(`${what}を読めません（${bin} ${args.join(" ")} が ${result.exitCode} で終了）: ${result.stderr.trim()}`);
-  return result.stdout;
+  if (result.exitCode !== 0) throw new ReviewError(`${what}を読めません（${bin} ${args.join(" ")} が ${result.exitCode} で終了）: ${(result.stderr || result.stdout).trim()}`);
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    throw new ReviewError(`${what}の ${bin} の出力を JSON として読めません`);
+  }
 }
 
 export function readPullRequest(places: Places, repo: string, pr: number): PullRequest {
-  const out = tool(places.ghBin, ["pr", "view", String(pr), "--json", "number,title,body,url,baseRefName,headRefName,headRefOid"], repo, `PR #${pr} `);
-  try {
-    return JSON.parse(out) as PullRequest;
-  } catch {
-    throw new ReviewError(`PR #${pr} の gh の出力を JSON として読めません`);
-  }
+  return readJson(places.ghBin, ["pr", "view", String(pr), "--json", "number,title,body,url,baseRefName,headRefName,headRefOid"], repo, `PR #${pr} `) as PullRequest;
 }
 
 // 対象のリポジトリのデフォルトブランチ: origin/HEAD が指すもの、無ければ main、master の在るほう
@@ -71,6 +86,7 @@ function prBase(repo: string, name: string): string {
   return git(repo, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${name}`).ok ? `origin/${name}` : name;
 }
 
+// 範囲は仮に PR 全体の1回目にする（Issue のあるレビューは writeInputs が指摘の一覧を読んで decideScope で決め直す）
 export function resolveTarget(args: TargetArgs, pr: PullRequest | null): Target {
   const repo = gitOr(`${args.repo} は git のリポジトリではありません`, args.repo, "rev-parse", "--show-toplevel");
   const headRef = args.head ?? "HEAD";
@@ -80,21 +96,79 @@ export function resolveTarget(args: TargetArgs, pr: PullRequest | null): Target 
   const mergeBase = gitOr(`${baseRef} と ${headRef} の merge-base がありません`, repo, "merge-base", base, head);
   if (mergeBase === head) throw new ReviewError(`範囲 ${mergeBase}..${head}（${baseRef} と ${headRef} の merge-base から head）に差分がありません。レビューするものが無いので起動しません`);
   const uncommitted = gitOr("対象のリポジトリの状態を読めません", repo, "status", "--porcelain", "--untracked-files=no") !== "";
-  return { repo, baseRef, base, headRef, head, mergeBase, range: `${mergeBase}..${head}`, round: 1, scope: "whole-pr", pr: args.pr, issue: args.issue, uncommitted };
+  const range = `${mergeBase}..${head}`;
+  return {
+    repo,
+    baseRef,
+    base,
+    headRef,
+    head,
+    mergeBase,
+    range,
+    prRange: range,
+    round: 1,
+    scope: "whole-pr",
+    previous: null,
+    scopeReasons: [args.issue === null ? "a review without an Issue is always round 1" : "round 1: this Issue has no reviewed version yet"],
+    pr: args.pr,
+    issue: args.issue,
+    uncommitted,
+  };
+}
+
+// 基点のブランチの名前（origin/ の有無を同じとみなす）
+const branchName = (ref: string): string => ref.replace(/^(refs\/remotes\/)?origin\//, "");
+
+// Issue のあるレビューの範囲を、指摘の一覧の前回レビューした版から決める（target を書き換える）
+export function decideScope(target: Target, list: FindingsList | null, wholePr: boolean): void {
+  const reviewed = list?.reviewed ?? null;
+  if (target.issue === null || list === null || reviewed === null) return;
+  const head = target.head;
+  const reasons: string[] = [];
+  if (wholePr) reasons.push("a person asked for the whole PR (--whole-pr)");
+  if (!git(target.repo, "cat-file", "-e", `${reviewed.commit}^{commit}`).ok) reasons.push(`the previous reviewed version ${reviewed.commit} cannot be retrieved from the target repository`);
+  else if (!git(target.repo, "merge-base", "--is-ancestor", reviewed.commit, head).ok) reasons.push(`the previous reviewed version ${reviewed.commit} is not an ancestor of the head ${head}`);
+  if (branchName(reviewed.baseRef) !== branchName(target.baseRef)) reasons.push(`the base branch changed (${reviewed.baseRef} -> ${target.baseRef})`);
+  if (reviewed.mergeBase !== target.mergeBase) reasons.push(`the merge-base changed (${reviewed.mergeBase} -> ${target.mergeBase})`);
+  if (reasons.length === 0 && reviewed.commit === head) {
+    throw new ReviewError(`前回レビューした版 ${reviewed.commit} が head と同じで、新しい差分がありません。PR 全体を見直すなら --whole-pr を付けてください`);
+  }
+  target.round = (list.rounds.at(-1)?.round ?? reviewed.round) + 1;
+  target.previous = { commit: reviewed.commit, baseRef: reviewed.baseRef, base: reviewed.base, mergeBase: reviewed.mergeBase, runId: reviewed.runId, round: reviewed.round };
+  target.scope = reasons.length === 0 ? "since-previous" : "whole-pr";
+  target.scopeReasons = reasons;
+  target.range = reasons.length === 0 ? `${reviewed.commit}..${head}` : target.prRange;
 }
 
 export interface InputArgs {
   request: string | null;
   requestFile: string | null;
+  wholePr: boolean;
 }
 
-// 意図の材料を <実行の置き場>/inputs に書き、書いたファイルを返す
-export function writeInputs(dir: string, target: Target, args: InputArgs, pr: PullRequest | null, places: Places): string[] {
+// Issue の指摘の一覧の Document（タイトルで探す）を読む。無ければ null
+function readFindingsDocument(places: Places, target: Target, issue: string, documents: { id: number; kind: string; title: string }[]): { doc: PreviousFindings["document"]; list: FindingsList | null } {
+  const title = documentTitle(issue);
+  const found = documents.filter((d) => d.title === title);
+  if (found.length > 1) throw new ReviewError(`Issue ${issue} に指摘の一覧の Document（${title}）が ${found.length} つあります（${found.map((d) => d.id).join("、")}）。1つにしてください`);
+  if (found.length === 0) return { doc: null, list: null };
+  const id = found[0]!.id;
+  const shown = readJson(places.nodBin, ["--json", "doc", "show", String(id)], target.repo, `Document ${id} `) as { path?: unknown; content?: unknown };
+  if (typeof shown.content !== "string" || typeof shown.path !== "string") throw new ReviewError(`Issue ${issue} の指摘の一覧の Document ${id} の本文を読めません（ファイルが見つからない）`);
+  try {
+    return { doc: { id, title, path: shown.path }, list: parseList(shown.content) };
+  } catch (e) {
+    throw new ReviewError(`Issue ${issue} の指摘の一覧の Document ${id}（${shown.path}）を読めません: ${(e as Error).message}。直してから起動してください`);
+  }
+}
+
+// 意図の材料・既出の指摘・重複確認用の Issue を <実行の置き場>/inputs に書き、範囲を決める（target を書き換える）。書いたファイルと既出の指摘を返す
+export function writeInputs(dir: string, target: Target, args: InputArgs, pr: PullRequest | null, places: Places): { files: string[]; previous: PreviousFindings } {
   mkdirSync(dir, { recursive: true });
-  const written: string[] = [];
+  const files: string[] = [];
   const put = (name: string, text: string): void => {
     writeFileSync(join(dir, name), text.endsWith("\n") ? text : `${text}\n`);
-    written.push(join(dir, name));
+    files.push(join(dir, name));
   };
   if (args.requestFile !== null) {
     try {
@@ -103,32 +177,34 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
       throw new ReviewError(`依頼文のファイル ${args.requestFile} を読めません: ${(e as Error).message}`);
     }
   } else if (args.request !== null) put("request.md", args.request);
-  put("commits.md", gitOr("コミットを読めません", target.repo, "log", "--reverse", "--format=commit %H%nAuthor: %an%nDate: %aI%n%n%B", target.range));
-  put("diffstat.txt", gitOr("差分の統計を読めません", target.repo, "diff", "--stat", target.mergeBase, target.head));
   if (pr !== null) {
     put("pr.md", [`# PR #${pr.number}: ${pr.title}`, "", `- URL: ${pr.url}`, `- Base: ${pr.baseRefName}`, `- Head: ${pr.headRefName} (${pr.headRefOid})`, "", pr.body].join("\n"));
   }
+  const previous: PreviousFindings = { issue: target.issue, document: null, reviewed: null, rounds: [], findings: [] };
   if (target.issue !== null) {
-    const raw = tool(places.nodBin, ["--json", "issue", "show", target.issue], target.repo, `Issue ${target.issue} `);
-    let issue: { title?: string; description?: string; documents?: { id: number; kind: string; title: string }[] };
-    try {
-      issue = JSON.parse(raw);
-    } catch {
-      throw new ReviewError(`Issue ${target.issue} の nod の出力を JSON として読めません`);
-    }
-    put("issue.json", raw);
+    const issue = readJson(places.nodBin, ["--json", "issue", "show", target.issue], target.repo, `Issue ${target.issue} `) as {
+      title?: string;
+      description?: string;
+      documents?: { id: number; kind: string; title: string }[];
+    };
+    put("issue.json", JSON.stringify(issue, null, 2));
     put("issue.md", [`# ${target.issue}: ${issue.title ?? ""}`, "", issue.description ?? ""].join("\n"));
     for (const doc of (issue.documents ?? []).filter((d) => d.kind === "spec" || d.kind === "plan")) {
-      const shown = tool(places.nodBin, ["--json", "doc", "show", String(doc.id)], target.repo, `Document ${doc.id} `);
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(shown);
-      } catch {
-        throw new ReviewError(`Document ${doc.id} の nod の出力を JSON として読めません`);
-      }
-      const content = parsed !== null && typeof parsed === "object" && "content" in parsed && typeof parsed.content === "string" ? parsed.content : "";
-      put(`doc-${doc.id}-${doc.kind}.md`, content);
+      const shown = readJson(places.nodBin, ["--json", "doc", "show", String(doc.id)], target.repo, `Document ${doc.id} `) as { content?: unknown };
+      put(`doc-${doc.id}-${doc.kind}.md`, typeof shown.content === "string" ? shown.content : "");
     }
+    const { doc, list } = readFindingsDocument(places, target, target.issue, issue.documents ?? []);
+    decideScope(target, list, args.wholePr);
+    Object.assign(previous, { document: doc, reviewed: list?.reviewed ?? null, rounds: list?.rounds ?? [], findings: list?.findings ?? [] });
   }
-  return written;
+  put(PREVIOUS_FINDINGS, JSON.stringify(previous, null, 2));
+  const listed = readJson(places.nodBin, ["--json", "issue", "list"], target.repo, "重複の確認に使う Issue の一覧（対象のリポジトリの Workspace の未完了の Issue）") as unknown;
+  if (!Array.isArray(listed)) throw new ReviewError("重複の確認に使う Issue の一覧の nod の出力が一覧ではありません");
+  const known = (listed as { id: string; title: string; status: string; description?: string | null }[])
+    .filter((i) => i.id !== target.issue)
+    .map((i) => ({ id: i.id, title: i.title, status: i.status, summary: (i.description ?? "").slice(0, 500) }));
+  put(KNOWN_ISSUES, JSON.stringify(known, null, 2));
+  put("commits.md", gitOr("コミットを読めません", target.repo, "log", "--reverse", "--format=commit %H%nAuthor: %an%nDate: %aI%n%n%B", target.prRange));
+  put("diffstat.txt", gitOr("差分の統計を読めません", target.repo, "diff", "--stat", target.range.split("..")[0]!, target.head));
+  return { files, previous };
 }

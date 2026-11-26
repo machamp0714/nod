@@ -16,14 +16,15 @@ The `read` result of this skill starts with `[Skill file: <path>]`. That path en
 ## 2. Build the command
 
 ```sh
-bun <launcher> start --repo <target repository> [--base <ref>] [--head <ref>] [--pr <number>] [--issue <id>] [--request-file <file>] [--verify-skill <dir>]
+bun <launcher> start --repo <target repository> [--base <ref>] [--head <ref>] [--pr <number>] [--issue <id>] [--whole-pr] [--request-file <file>] [--verify-skill <dir>]
 ```
 
 - `--repo`: the repository the user wants reviewed. Default: the git repository of your working directory.
 - `--base`: the base branch. Default: the PR's base when `--pr` is given, otherwise the repository's default branch.
 - `--head`: the commit to review. Default: the repository's `HEAD`. Uncommitted changes are not reviewed; commit them first if the user wants them reviewed.
 - `--pr`: the PR number, when the user names one. The launcher reads its description as input for the intent.
-- `--issue`: the nod Issue ID, when the user names one.
+- `--issue`: the nod Issue ID, when the user names one or the branch belongs to one. This is how to ask for a review with an Issue: the launcher reads the Issue, its spec and plan, and the Issue's findings list Document. The first review of an Issue covers the whole PR. A later review covers only the changes since the last version the review finished, reruns the known findings first, and keeps them out of the new findings. After the run, the launcher updates the findings list Document, files pre-existing problems in Triage (or links existing Issues), and adds a work log to the Issue. Without `--issue`, the review is always a first review of the whole PR, nothing goes to the Issue, and only pre-existing problems are filed in Triage.
+- `--whole-pr`: only when the user asks to review the whole PR again in a later review of an Issue.
 - `--request-file`: write the user's request, in their words, to a file outside the target repository and pass it. The parent uses it for the intent.
 - `--verify-skill`: only when the user names a verification skill directory to use instead of the one the target repository has.
 
@@ -33,12 +34,13 @@ A review takes up to an hour or more. Start the command as a background job with
 
 ## 4. Report
 
-When the launcher ends, read its standard output. It prints the run directory and the paths of the report, the findings list, and the run record (`run.json`). Read the report and give the user:
+When the launcher ends, read its standard output. It prints the run directory and the paths of the report, the findings list, the PR body report (`pr-report.md`: the findings still open, undetermined, or deferred, for the PR description), and the run record (`run.json`), and what it wrote to nod. Read the report and give the user:
 
 - that this review is not yet adopted (acceptance evaluation pending),
-- the status line, the seat model check (any `unusable` seat), the verified findings with their commands, and the Unverified section, in short,
+- the status line, the scope (the whole PR and why, or the changes since the previous reviewed version), the seat model check (any `unusable` seat), the known findings and their status now, the verified findings with their commands, those the previous review missed, the pre-existing problems with the Issues they were filed or linked to, and the Unverified section, in short,
 - the Guardrails section, kept in its two parts: the operations the harness blocked in the review process, and the operations it did not block, which only the rules and each seat's own directories kept from happening. Never describe the second part as blocked or impossible,
-- the paths of the report, the findings list, and the run record.
+- what the launcher wrote to nod (the findings list Document, the Triage Issues, the work log), as it printed it,
+- the paths of the report, the findings list, the PR body report, and the run record. Do not edit the PR yourself; the user decides whether to paste the PR body report.
 
 When the launcher exits with 1, relay its reason and the paths it printed. Do not retry on another model, and do not rerun the review unless the user asks.
 

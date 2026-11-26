@@ -24,7 +24,7 @@ if (raw) {
   const runDir = dirname(value("--session-dir")!);
   const run = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8")) as RunJson;
   writeSessions(value("--session-dir")!, run, scenario);
-  if (scenario.outputs !== false) writeOutputs(run);
+  if (scenario.outputs !== false) writeOutputs(run, scenario);
   if (scenario.tamper) {
     const target = join(run.harness.dir, "omp/review/parent.md");
     chmodSync(target, 0o644);

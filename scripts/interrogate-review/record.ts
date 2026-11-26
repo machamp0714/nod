@@ -57,10 +57,17 @@ export interface Target {
   headRef: string;
   head: string;
   mergeBase: string;
+  // レビューの範囲: 1回目と PR 全体を見直す回は merge-base から head、2回目以降は前回レビューした版から head
   range: string;
-  // Issue のないレビューは毎回1回目で、PR 全体（merge-base から head）を範囲にする
+  // PR 全体（merge-base から head）。コミットの説明（意図の材料）はこちらから読む
+  prRange: string;
+  // Issue のないレビューは毎回1回目で、PR 全体を範囲にする。Issue のあるレビューは指摘の一覧の Document の回の次
   round: number;
-  scope: "whole-pr";
+  scope: "whole-pr" | "since-previous";
+  // 指摘の一覧の Document にある前回レビューした版（3体の結果と親の確認が揃った直近の版）。無ければ null
+  previous: { commit: string; baseRef: string; base: string; mergeBase: string; runId: string; round: number } | null;
+  // PR 全体を範囲にした理由（since-previous なら空）。launcher が機械的に判定し、親は報告に写す（brief と報告にそのまま載るので英語）
+  scopeReasons: string[];
   pr: number | null;
   issue: string | null;
   // 対象のリポジトリに未コミットの変更があった（範囲に入れない）
@@ -257,6 +264,47 @@ export interface LaunchArgs {
   fault: string | null;
   verifySkills: string[];
   deps: "auto" | "none";
+  // 人が PR 全体のレビューを指定した（--whole-pr）。前の版の記録には無い（false として取り直す）
+  wholePr: boolean;
+  // nod に書く（既定）。評価の実行は --no-nod-write で false にし、書く予定を記録だけに残す。前の版の記録には無い（true として取り直す）
+  nodWrite: boolean;
+}
+
+// launcher が仕上げで nod に書いた（書かなかった）操作の1つ
+export interface NodOperation {
+  // issue-create: Triage への起票、issue-relate: 既存の Issue との関連付け、triage-link: Issue のないレビューで既存の Issue を一覧に記録しただけ、
+  // doc-create・doc-update: 指摘の一覧の Document の作成（Issue にリンク）・本文の書き換え、issue-log: 作業ログ
+  op: "issue-create" | "issue-relate" | "triage-link" | "doc-create" | "doc-update" | "issue-log";
+  // nod の引数（doc-update は書き換えた Document のファイル）
+  argv: string[];
+  // 標準入力で渡した本文・ファイルに書いた本文（無ければ null）
+  body: string | null;
+  // written: 書いた。skipped: 書かなかった（detail に理由）。failed: nod が失敗した。recorded: nod を呼ばずに記録だけした
+  status: "written" | "skipped" | "failed" | "recorded";
+  // 書いてできた ID（Issue の ID、Document と作業ログの数の ID）
+  id: string | number | null;
+  detail: string | null;
+}
+
+// nod への書き込みの記録（仕上げで埋める）。nod の呼び出しは places.ts の NOD_INTERROGATE_REVIEW_NOD_BIN で差し替えられる
+export interface NodRecord {
+  // issue: Issue のあるレビュー（指摘の一覧の Document・Triage・作業ログ）。no-issue: Triage への起票だけ。off: --no-nod-write（何も書かない）
+  mode: "issue" | "no-issue" | "off";
+  note: string;
+  // 起動の前に読んだ指摘の一覧の Document（Issue のないレビューと1回目は documentId が null）
+  previous: { documentId: number | null; path: string | null; reviewed: string | null; findings: number };
+  // 親の予定を確かめた結果（親が書かなければ valid は false）
+  outbox: { path: string; valid: boolean; errors: string[] } | null;
+  // 3体の結果と親の確認が揃い、前回レビューした版をこの回の head に進めた
+  complete: boolean | null;
+  document: { id: number | null; path: string | null; created: boolean } | null;
+  triage: { finding: string; action: "link" | "create"; issue: string | null }[];
+  workLog: { id: number | null; text: string } | null;
+  // new はこの回に新しく見つけた指摘、missed・preexisting はそのうちの欄ごと。open などは一覧の全体の状態ごと
+  counts: { new: number; missed: number; preexisting: number; open: number; fixed: number; undetermined: number; deferred: number } | null;
+  // 既出の指摘の再実行（親の予定の時刻）と、それが実行の時間（親の起動から終了まで）に含まれるか
+  rerun: { findings: string[]; startedAt: string; finishedAt: string; durationMs: number; withinRun: boolean } | null;
+  operations: NodOperation[];
 }
 
 export interface SeatCheck {
@@ -305,15 +353,23 @@ export interface RunRecord {
   // 検査の実行の障害の注入（通常の実行は null）
   fault: FaultRecord | null;
   parent: ParentLaunch | null;
-  outputs: { report: string; findings: string; outbox: string; checks: string; present: { report: boolean; findings: boolean; outbox: boolean } | null };
+  // report・outbox は親が書く。findings（指摘の一覧の Document の本文）と prReport（PR の本文に載せる報告）は launcher が親の予定から書く
+  outputs: {
+    report: string;
+    findings: string;
+    outbox: string;
+    prReport: string;
+    checks: string;
+    present: { report: boolean; findings: boolean; outbox: boolean; prReport: boolean } | null;
+  };
   check: SeatCheck | null;
   procedureRead: ProcedureRead | null;
   // 担当の結果（仕上げで書く）
   results: SeatResult[];
   // 担当が使えなかったので止まった（仕上げで書く。止まらなければ null）
   stop: StopRecord | null;
-  // nod への書き込みの扱い
-  nod: string;
+  // nod への書き込み（起動の前に previous と mode を書き、仕上げで埋める）
+  nod: NodRecord;
   logs: { parentStdout: string; parentStderr: string; sessions: string };
   // 結果を使う前に人が見るべきこと（空なら無い）
   problems: string[];

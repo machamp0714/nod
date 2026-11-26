@@ -402,7 +402,7 @@ describe("起動しない", () => {
       [
         "#!/bin/sh",
         `for g in "${sb.runRoot}"/*/harness/omp/review/guard.ts; do chmod u+w "$(dirname "$g")" "$g"; echo '// changed' >> "$g"; done`,
-        `echo '${JSON.stringify({ id: "T-1", title: "t", description: "d", documents: [] })}'`,
+        `if [ "$3" = list ]; then echo '[]'; else echo '${JSON.stringify({ id: "T-1", title: "t", description: "d", documents: [] })}'; fi`,
       ].join("\n"),
     );
     chmodSync(tamper, 0o755);

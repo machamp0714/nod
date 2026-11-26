@@ -1,11 +1,14 @@
 // コードレビューを /interrogate と3体の担当で行う launcher（受入評価の前で、採用されていない）。入口のスキル omp/content/skills/interrogate-review から使う。
 // 使い方:
 //   bun scripts/interrogate-review/cli.ts start [--repo <dir>] [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>]
-//                                              [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none]
+//                                              [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none] [--whole-pr] [--no-nod-write]
 //     レビューの1回を、実行ごとの置き場を作ってから別の omp プロセスの親（Claude Opus 5.5、high）で動かし、終わるまで待つ（start.ts）。
 //     終わったら（中断を含む）実行の記録を残し、標準出力に報告・指摘の一覧・実行の記録の場所を出す。結果をそのまま使えれば 0、人が見るべきことがあれば 1。
 //     担当が使えなかったときは、代わりのモデルに替えずに止まり、使えなかった担当・理由・回復の見込み時刻と再開のコマンドを出して 1。
 //     起動の前に止めたら理由を標準エラーに出して 1。
+//     --issue があれば、その Issue の指摘の一覧の Document から前回レビューした版を読み、2回目以降は前回の版からの差分を範囲にする。--whole-pr は
+//     人が PR 全体のレビューを指定したとき。仕上げで、親の nod の予定から指摘の一覧の Document・Triage への起票と関連付け・作業ログを nod に書く
+//     （Issue が無ければ Triage への起票だけ）。--no-nod-write（評価の実行）は nod に書かず、書く予定を記録に残す（nod.ts）。
 //     --fault <名前> は検査の実行だけに使う（入口のスキルは使わない）: 版管理の omp/review/fault/<名前>.yml の障害の注入（オーバーレイに重ねる設定と
 //     検査用の拡張）をその実行の harness とオーバーレイに足す（fault.ts）。通常の実行には入らない。
 //   bun scripts/interrogate-review/cli.ts resume <前の実行の置き場> [--substitute <担当>=<provider/model>[:<effort>]]... [--without <担当>]...
@@ -26,7 +29,7 @@ import { runCheckSeats } from "./sessions";
 
 const USAGE = [
   "使い方:",
-  "  bun scripts/interrogate-review/cli.ts start [--repo <dir>] [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>] [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none] [--fault <注入の名前>（検査の実行だけ）]",
+  "  bun scripts/interrogate-review/cli.ts start [--repo <dir>] [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>] [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none] [--whole-pr] [--no-nod-write] [--fault <注入の名前>（検査の実行だけ）]",
   "  bun scripts/interrogate-review/cli.ts resume <前の実行の置き場> [--substitute <担当>=<provider/model>[:<effort>]]... [--without <担当>]... [--approved-by <認めた人> --reason <理由>]",
   "  bun scripts/interrogate-review/cli.ts check-seats <実行の置き場>",
 ].join("\n");
@@ -58,7 +61,7 @@ async function stopping(run: () => Promise<number>): Promise<number> {
 }
 
 async function startCommand(argv: string[]): Promise<number> {
-  let values: Record<string, string | string[] | undefined>;
+  let values: Record<string, string | boolean | (string | boolean)[] | undefined>;
   try {
     ({ values } = parseArgs({
       args: argv,
@@ -73,6 +76,8 @@ async function startCommand(argv: string[]): Promise<number> {
         "verify-skill": { type: "string", multiple: true },
         deps: { type: "string" },
         fault: { type: "string" },
+        "whole-pr": { type: "boolean" },
+        "no-nod-write": { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
@@ -104,8 +109,10 @@ async function startCommand(argv: string[]): Promise<number> {
       fault,
       request: one("request"),
       requestFile: one("request-file") === null ? null : resolve(one("request-file")!),
-      verifySkills: (Array.isArray(verify) ? verify : []).map((dir) => resolve(dir)),
+      verifySkills: (Array.isArray(verify) ? verify : []).filter((dir) => typeof dir === "string").map((dir) => resolve(dir)),
       deps,
+      wholePr: values["whole-pr"] === true,
+      nodWrite: values["no-nod-write"] !== true,
     }),
   );
 }

@@ -1,5 +1,6 @@
 // 担当ごとの置き場（seats/<名前>/）と、親が指摘を再実行する置き場（rerun/）を作る。どちらも、専用の clone・データの置き場・ポート・環境のファイルを持つ。
-// clone: 対象のリポジトリから head（とその祖先。merge-base を含む）だけを fetch した独立した clone。元の object DB を参照せず（alternates なし）、
+// clone: 対象のリポジトリから head（とその祖先。merge-base を含む）と、基点の版と前回レビューした版（取り出せれば）だけを fetch した独立した clone。
+//   担当は基点・前回の版を取り出して、指摘が PR より前からあるか・前回の版でも失敗するかを実行で確かめる。元の object DB を参照せず（alternates なし）、
 //   remote・FETCH_HEAD を持たず、head に detach する（現行のレビューの限定 clone と同じ取り方。そのスクリプトは呼ばない）。
 // 依存: head の根に bun の lockfile があれば、各 clone で lockfile どおりに、スクリプトを実行せず、bun の手元の cache だけから入れる
 //   （bun install --frozen-lockfile --ignore-scripts --offline）。ネットワークに頼らないので、どの担当にも同じ依存が揃い、取得の失敗やレジストリの変化に
@@ -13,6 +14,7 @@ import { git } from "../pstack-omp/context";
 import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { HARNESS, copy } from "./harness";
 import { ReviewError, shellQuote } from "./places";
+import type { Finding } from "./findings";
 import type { Deps, Place, SeatRecord, Target, VerifySkill } from "./record";
 
 // OMP のプロジェクトのスキルの置き場（対象のリポジトリの根から）
@@ -80,12 +82,18 @@ export function prepareVerifySkills(target: Target, harness: string, explicit: s
   return skills;
 }
 
-// 対象のリポジトリから head だけを持つ独立した clone を作る
+// 基点の版と前回レビューした版のうち、head の祖先かどうかに関わらず clone に含めるもの（対象のリポジトリで取り出せるもの）
+function olderVersions(target: Target): string[] {
+  const commits = [target.base, target.previous?.commit].filter((sha): sha is string => sha !== undefined && sha !== target.head);
+  return [...new Set(commits)].filter((sha) => git(target.repo, "cat-file", "-e", `${sha}^{commit}`).ok);
+}
+
+// 対象のリポジトリから head と基点・前回の版だけを持つ独立した clone を作る
 function makeClone(target: Target, dest: string, skills: VerifySkill[]): void {
   mkdirSync(dest, { recursive: true });
   gitOr("clone を作れません（git init）", dest, "init", "-q");
   gitOr(
-    "clone に head を取得できません",
+    "clone に head と基点・前回レビューした版を取得できません",
     dest,
     "-c",
     "gc.auto=0",
@@ -98,6 +106,7 @@ function makeClone(target: Target, dest: string, skills: VerifySkill[]): void {
     "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack",
     target.repo,
     target.head,
+    ...olderVersions(target),
   );
   gitOr("clone を head にできません", dest, "checkout", "-q", "--detach", target.head);
   for (const skill of skills.filter((s) => s.source !== "head")) {
@@ -187,6 +196,34 @@ function depsText(deps: Deps): string {
     : `not installed by the launcher: ${deps.reason}. If a check needs them, install them inside your clone from the lockfile, and give the command in your report.`;
 }
 
+function versionsText(target: Target): string {
+  const previous = target.previous;
+  const available = olderVersions(target);
+  return [
+    `the base \`${target.base}\` (\`${target.baseRef}\`)`,
+    previous === null
+      ? "no previous reviewed version (round 1)."
+      : available.includes(previous.commit) || previous.commit === target.head
+        ? `the previous reviewed version \`${previous.commit}\` (round ${previous.round}).`
+        : `no previous reviewed version: \`${previous.commit}\` cannot be retrieved.`,
+  ].join(", and ");
+}
+
+function scopeText(target: Target): string {
+  return target.scope === "whole-pr"
+    ? `the whole PR, \`${target.range}\`. Why the whole PR: ${target.scopeReasons.join("; ")}.`
+    : `the changes since the previous reviewed version, \`${target.range}\` (the whole PR is \`${target.prRange}\`). You can run the whole tree: a failure these changes cause is a finding wherever it shows.`;
+}
+
+function knownText(known: Finding[]): string {
+  if (known.length === 0) return "Known findings: none. No earlier review of this target has recorded findings.";
+  return [
+    "Known findings from earlier reviews. The status is the one recorded at the previous review; the parent tells you each one's status at this version after this file. Never report a failure with the same cause as a known finding as a new finding: name the known finding it matches instead.",
+    "",
+    ...known.flatMap((f) => [`- ${f.id} (${f.status}, ${f.section}): ${f.title}. Cause: ${f.cause}`, "", "  ```sh", ...f.command.split("\n").map((l) => `  ${l}`), "  ```", ""]),
+  ].join("\n");
+}
+
 // 担当の割り当て（harness の omp/review/seat.md の雛形に、担当の置き場を入れたもの）
 function renderAssignment(template: string, values: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => {
@@ -201,7 +238,7 @@ export function seatRecord(
   agent: { name: string; model: string; effort: string },
   place: Place,
   template: string,
-  values: { runId: string; target: Target; skills: VerifySkill[]; deps: Deps },
+  values: { runId: string; target: Target; skills: VerifySkill[]; deps: Deps; known: Finding[] },
 ): SeatRecord {
   const assignment = join(place.dir, "assignment.md");
   writeFileSync(
@@ -217,6 +254,9 @@ export function seatRecord(
       port: String(place.port),
       deps: depsText(values.deps),
       verify: verifyText(place, values.skills),
+      versions: versionsText(values.target),
+      scope: scopeText(values.target),
+      known: knownText(values.known),
     }),
   );
   return { name, agent: agent.name, model: agent.model, effort: agent.effort, ...place, assignment };

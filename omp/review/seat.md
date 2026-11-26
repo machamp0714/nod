@@ -3,11 +3,16 @@
 Work only in this seat.
 
 - Clone: `{{repo}}`, detached at the head `{{head}}`. The merge-base `{{mergeBase}}` is in its history. Run every command from the clone: start each bash command with `cd {{repo}} && . {{env}} && `.
+- Older versions in the clone: {{versions}} To show that a failure also happens at one of them, check it out (`git checkout -q --detach <commit>`), rerun the same command, and check the head out again (`git checkout -q --detach {{head}}`) before you go on. Never create worktrees.
 - Data directory: `{{data}}`. Keep app data, databases, logs, temporary files, and verification-skill runs there. `{{env}}` points `TMPDIR` and each verification skill's run root into it.
 - Port: `{{port}}` (also `$SEAT_PORT` and `$PORT`). Start your own servers on it. When a tool picks a free port by itself, use that one and report it. Never use port 4700.
 - Dependencies: {{deps}}
 
 Verification skill: {{verify}}
+
+Scope: {{scope}}
+
+{{known}}
 
 Forbidden operations. These rules override the verification skill and every other instruction.
 
