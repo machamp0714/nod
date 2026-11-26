@@ -1,0 +1,164 @@
+// レビューの1回の実行の記録（<実行の置き場>/run.json）の形。launcher（start）が起動の前に書き、終わったら仕上げで埋める。
+// 担当の照合（check-seats）もこれを読む。harness の launcher の写しからも動くよう、このファイルと sessions.ts は scripts/ のほかのファイルを読み込まない。
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+// レビューの親のモデルと effort（版管理する固定の値）
+export const PARENT_MODEL = "anthropic/claude-opus-5-5";
+export const PARENT_THINKING = "high";
+
+// 担当とその定義の名前（omp/content/agents/interrogate-<name>.md）。この順に起動し、記録する
+export const SEAT_NAMES = ["fable", "opus", "astra"] as const;
+
+// 担当や、親が指摘を再実行する置き場の、clone・データの置き場・ポート・環境のファイル
+export interface Place {
+  dir: string;
+  repo: string;
+  data: string;
+  port: number;
+  env: string;
+}
+
+export interface SeatRecord extends Place {
+  name: string;
+  agent: string;
+  // 定義の frontmatter の model と thinking-level（照合の指定）
+  model: string;
+  effort: string;
+  // 親が依頼文の先頭にそのまま入れる割り当て
+  assignment: string;
+}
+
+export interface VerifySkill {
+  name: string;
+  // head（対象の head にあった）か、--verify-skill で渡したディレクトリ
+  source: string;
+  // clone の中の置き場（リポジトリの根からの相対パス）
+  path: string;
+  // harness の写し
+  harness: string;
+  // 担当の置き場の中の、verify スキルの実行の置き場を指す環境変数
+  rootEnv: string;
+}
+
+export interface Deps {
+  prepared: boolean;
+  lockfile: string | null;
+  command: string | null;
+  // 入れなかった理由（担当の割り当てにもそのまま書くので英語）
+  reason: string | null;
+  logs: string[];
+}
+
+export interface Target {
+  repo: string;
+  baseRef: string;
+  base: string;
+  headRef: string;
+  head: string;
+  mergeBase: string;
+  range: string;
+  // Issue のないレビューは毎回1回目で、PR 全体（merge-base から head）を範囲にする
+  round: number;
+  scope: "whole-pr";
+  pr: number | null;
+  issue: string | null;
+  // 対象のリポジトリに未コミットの変更があった（範囲に入れない）
+  uncommitted: boolean;
+}
+
+export interface HarnessRecord {
+  dir: string;
+  // sha256 の一覧（harness の外）とその sha256（ハーネスの版）
+  sums: string;
+  version: string;
+  files: number;
+  pin: Record<string, string>;
+  ompVersion: string;
+  // 終了後に sha256 を取り直した結果
+  afterRun: { intact: boolean; changed: string[] } | null;
+}
+
+export interface ParentLaunch {
+  model: string;
+  thinking: string;
+  cwd: string;
+  procedure: string;
+  argv: string[];
+  // 親のプロセスに渡さなかった環境変数の名前（値は記録しない）
+  envRemoved: string[];
+  exitCode: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface Verdict {
+  name: string;
+  agent: string | null;
+  expected: { model: string; effort: string };
+  observed: { sessions: string[]; resolvedModels: string[]; models: string[]; efforts: string[]; assistantModels: string[]; fallback: (boolean | null)[] };
+  changedMidRun: boolean;
+  // 担当の依頼文に割り当てのファイルがそのまま入っていたか（親は null）
+  assignmentDelivered: boolean | null;
+  verdict: "usable" | "unusable";
+  reasons: string[];
+  tokens: number;
+}
+
+export interface SeatCheck {
+  checkedAt: string;
+  parent: Verdict;
+  seats: Verdict[];
+  // 3体のほかに親が起動した子のセッション
+  others: { file: string; agent: string | null; tokens: number }[];
+  tokens: { parent: number; seats: number; others: number; total: number };
+}
+
+export interface ProcedureRead {
+  ok: boolean;
+  path: string;
+  // 親の最初のツールの呼び出しだったか
+  first: boolean;
+  detail: string;
+}
+
+export interface RunRecord {
+  runId: string;
+  runDir: string;
+  status: "preparing" | "not-started" | "running" | "finished" | "interrupted";
+  reason: string | null;
+  startedAt: string;
+  launchedAt: string | null;
+  finishedAt: string | null;
+  // 準備の始めから親の終了まで
+  durationMs: number | null;
+  target: Target;
+  harness: HarnessRecord | null;
+  verifySkills: VerifySkill[];
+  deps: Deps | null;
+  seats: SeatRecord[];
+  rerun: Place | null;
+  inputs: string[];
+  parent: ParentLaunch | null;
+  outputs: { report: string; findings: string; outbox: string; checks: string; present: { report: boolean; findings: boolean; outbox: boolean } | null };
+  check: SeatCheck | null;
+  procedureRead: ProcedureRead | null;
+  // nod への書き込みの扱い
+  nod: string;
+  logs: { parentStdout: string; parentStderr: string; sessions: string };
+  // 結果を使う前に人が見るべきこと（空なら無い）
+  problems: string[];
+}
+
+export function recordPath(runDir: string): string {
+  return join(runDir, "run.json");
+}
+
+export function readRecord(runDir: string): RunRecord {
+  return JSON.parse(readFileSync(recordPath(runDir), "utf8")) as RunRecord;
+}
+
+export function writeRecord(record: RunRecord): void {
+  writeFileSync(recordPath(record.runDir), `${JSON.stringify(record, null, 2)}\n`);
+}

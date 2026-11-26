@@ -1,0 +1,352 @@
+// start: レビューの1回を、別の omp プロセスの親（Claude Opus 5.5、high）で動かす。
+// 1. 確かめる: 生成済みの pstack のスキルの manifest の pin が固定の記録と一致し、OMP の版が固定の記録の版であること。範囲に差分があること。
+//    置き場の根が nod のデータ置き場・対象のリポジトリの外にあること。どれかが違えば置き場を作らずに止める。
+// 2. 実行ごとの置き場を作り、harness（版管理の写し・生成済みのスキル・verify スキル、書き込み不可、sha256 の一覧）、入力（意図の材料）、
+//    担当ごとの seats/<名前>/ と親の rerun/（clone・データの置き場・ポート・環境）、担当の割り当て、オーバーレイ（config.yml）、親への依頼（brief）を作る。
+//    ここで止まったら run.json に not-started と理由を残し、omp を起動しない。
+// 3. 親を起動する: omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/config.yml
+//    --cwd <run>/parent（リポジトリの外の空のディレクトリ）--no-context-files --no-rules --session-dir <run>/sessions
+//    --append-system-prompt <harness の親の手順の本文> <brief>。brief の最初の文で、harness の親の手順のファイルを read させる（読んだ証拠が
+//    セッション記録に残る）。親のセッションの環境（PI_SESSION_*・OMPCODE・CLAUDECODE・ORCA_*・NOD_*・VERIFY_* など）は渡さない。
+// 4. 仕上げ: 親の終了（中断を含む）の後に、harness の sha256 を取り直し、担当と親の照合（check-seats と同じ）、親の手順を読んだか、時間とトークン、
+//    報告・指摘の一覧・nod の予定のファイルの有無を run.json に書き、標準出力に結果の場所を出す。Issue のないレビューは nod に書かない
+//    （nod の予定のファイルを記録として残す）。Issue のあるレビューの nod への書き込みは、まだ行わない（その旨を記録に書く）。
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { checkOmpVersion, loadContext } from "../pstack-omp/context";
+import { parseFrontmatter } from "../pstack-omp/frontmatter";
+import { generatedDir, readManifest, samePin } from "../pstack-omp/generate";
+import { agentSettings } from "../pstack-omp/places";
+import { copySources, HARNESS, recheck, seal } from "./harness";
+import { checkRoot, loadPlaces, newRunId, type Places, ReviewError } from "./places";
+import { PARENT_MODEL, PARENT_THINKING, type Place, type RunRecord, SEAT_NAMES, type SeatRecord, type Target, writeRecord } from "./record";
+import { freePorts, makePlace, planDeps, prepareVerifySkills, seatRecord, withScratch } from "./seats";
+import { procedureRead, runCheckSeats } from "./sessions";
+import { readPullRequest, resolveTarget, writeInputs } from "./target";
+
+export interface StartArgs {
+  repo: string;
+  base: string | null;
+  head: string | null;
+  pr: number | null;
+  issue: string | null;
+  request: string | null;
+  requestFile: string | null;
+  verifySkills: string[];
+  deps: "auto" | "none";
+}
+
+// 親のプロセスに渡さない環境変数: 親のセッション（OMP の PI_SESSION_*・PI_TOOL_CALL_ID・PI_TERMINAL_*）、nod の書き手の判定（OMPCODE・CLAUDECODE・
+// CODEX_THREAD_ID）、Claude Code と Orca の連携（CLAUDE_CODE_*・ORCA_*）、nod と verify スキルの置き場（NOD_*・VERIFY_*）。認証の置き場などほかは渡す
+const PARENT_ENV_DROP = /^(PI_SESSION|PI_TOOL_CALL|PI_TERMINAL|OMPCODE$|CLAUDECODE$|CLAUDE_CODE_|CODEX_THREAD_ID$|ORCA_|NOD_|VERIFY_)/;
+
+// harness のエージェント定義から、担当の指定（モデル1つと effort）を読む
+function seatAgent(harness: string, name: string): { name: string; model: string; effort: string } {
+  const agent = `interrogate-${name}`;
+  const path = join(harness, HARNESS.content, "agents", `${agent}.md`);
+  let frontmatter: Record<string, unknown>;
+  try {
+    frontmatter = parseFrontmatter(readFileSync(path, "utf8"));
+  } catch (e) {
+    throw new ReviewError(`harness の担当の定義 ${path} を読めません: ${(e as Error).message}`);
+  }
+  const settings = agentSettings(frontmatter);
+  if (frontmatter.name !== agent) throw new ReviewError(`harness の担当の定義 ${path} の name が ${agent} ではありません`);
+  if (settings.models?.length !== 1 || settings.effort === undefined) {
+    throw new ReviewError(`harness の担当の定義 ${path} が、モデル1つと effort（thinking-level）を持っていません`);
+  }
+  return { name: agent, model: settings.models[0]!, effort: settings.effort };
+}
+
+function overlay(harness: string, manifestNames: string[], verifyNames: string[]): string {
+  const templatePath = join(harness, HARNESS.review, "overlay.yml");
+  let template: Record<string, unknown>;
+  try {
+    const parsed: unknown = Bun.YAML.parse(readFileSync(templatePath, "utf8"));
+    template = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch (e) {
+    throw new ReviewError(`オーバーレイの雛形 ${templatePath} を読めません: ${(e as Error).message}`);
+  }
+  const extra = Array.isArray(template.extensions) ? template.extensions.filter((e): e is string => typeof e === "string") : [];
+  const skills = typeof template.skills === "object" && template.skills !== null ? template.skills : {};
+  const config = {
+    ...template,
+    extensions: [join(harness, HARNESS.content), ...extra.map((e) => resolve(harness, HARNESS.review, e))],
+    skills: {
+      ...skills,
+      customDirectories: [join(harness, HARNESS.pstack, "pstack/skills"), join(harness, HARNESS.pstack, "cursor-team-kit/skills"), join(harness, HARNESS.verifySkills)],
+      manualSkills: [...manifestNames, "interrogate-review", ...verifyNames],
+    },
+  };
+  return `# interrogate-review の実行ごとのオーバーレイ（launcher が harness の omp/review/overlay.yml から作った。omp --config で渡す）\n${Bun.YAML.stringify(config, null, 2)}`;
+}
+
+function brief(run: RunRecord, procedure: string, checkCommand: string): string {
+  const t = run.target;
+  const seat = (s: SeatRecord) => `| ${s.name} | \`${s.agent}\` | \`${s.assignment}\` | \`${s.repo}\` | \`${s.data}\` | ${s.port} |`;
+  const rerun = run.rerun!;
+  const inputs = run.inputs.map((path) => `- \`${path}\``);
+  return [
+    `Read \`${procedure}\` with the \`read\` tool now, before anything else, and follow it. It is the review procedure that is also appended to your system prompt.`,
+    "",
+    `# Run brief: interrogate review ${run.runId}`,
+    "",
+    "Not yet adopted: acceptance evaluation pending.",
+    "",
+    `- Run directory: \`${run.runDir}\``,
+    "",
+    "## Scope",
+    "",
+    `- Target repository: \`${t.repo}\` (do not open it; use the clones)`,
+    `- Base: \`${t.baseRef}\` (\`${t.base}\`)`,
+    `- Merge base: \`${t.mergeBase}\``,
+    `- Head: \`${t.headRef}\` (\`${t.head}\`)`,
+    `- Range: \`${t.range}\``,
+    `- Round: ${t.round}, the whole PR${t.issue === null ? " (a review without an Issue is always round 1)" : ""}`,
+    `- Issue: ${t.issue ?? "none"}`,
+    `- PR: ${t.pr === null ? "none" : `#${t.pr}`}`,
+    "",
+    "## Input files",
+    "",
+    ...inputs,
+    "",
+    "## Seats",
+    "",
+    "| seat | agent | assignment file | clone | data directory | port |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...run.seats.map(seat),
+    "",
+    "## Rerun workspace (yours, for verifying findings)",
+    "",
+    `- Clone: \`${rerun.repo}\``,
+    `- Environment file: \`${rerun.env}\``,
+    `- Data directory: \`${rerun.data}\``,
+    `- Port: ${rerun.port}`,
+    "",
+    "## Verification skills",
+    "",
+    ...(run.verifySkills.length === 0 ? ["- none: the target repository has none, and the seats' assignment files say so"] : run.verifySkills.map((s) => `- \`skill://${s.name}\` (in each clone at \`${s.path}\`; named in each assignment file)`)),
+    "",
+    "## Check command",
+    "",
+    "```sh",
+    checkCommand,
+    "```",
+    "",
+    "## Output files",
+    "",
+    `- Report: \`${run.outputs.report}\``,
+    `- Findings list: \`${run.outputs.findings}\``,
+    `- nod outbox: \`${run.outputs.outbox}\``,
+    "",
+  ].join("\n");
+}
+
+function parentEnv(): { env: Record<string, string | undefined>; removed: string[] } {
+  const env: Record<string, string | undefined> = { ...process.env };
+  const removed = Object.keys(env)
+    .filter((key) => PARENT_ENV_DROP.test(key))
+    .sort();
+  for (const key of removed) delete env[key];
+  return { env, removed };
+}
+
+function present(path: string): boolean {
+  return existsSync(path) && readFileSync(path, "utf8").trim() !== "";
+}
+
+function minutes(ms: number): string {
+  return `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒`;
+}
+
+// 仕上げ: 記録を埋め、結果の場所を出す。結果をそのまま使えれば 0、人が見るべきことがあれば 1
+function finish(run: RunRecord, places: { sums: string }): number {
+  run.finishedAt = new Date().toISOString();
+  run.durationMs = Date.parse(run.finishedAt) - Date.parse(run.startedAt);
+  run.harness!.afterRun = recheck(run.harness!.dir, places.sums);
+  const { check } = runCheckSeats(run);
+  run.check = check;
+  run.procedureRead = procedureRead(run);
+  run.outputs.present = { report: present(run.outputs.report), findings: present(run.outputs.findings), outbox: present(run.outputs.outbox) };
+  const problems: string[] = [];
+  if (run.status === "interrupted") problems.push("launcher が中断されました（親を止めました）");
+  if (run.parent!.exitCode !== 0) problems.push(`親の omp が ${run.parent!.exitCode ?? run.parent!.signal} で終了しました（ログ ${run.logs.parentStderr}）`);
+  if (!run.outputs.present.report) problems.push(`報告 ${run.outputs.report} が書かれていません`);
+  if (!run.outputs.present.findings) problems.push(`指摘の一覧 ${run.outputs.findings} が書かれていません`);
+  if (!run.outputs.present.outbox) problems.push(`nod の予定 ${run.outputs.outbox} が書かれていません`);
+  if (!run.procedureRead.ok) problems.push(`親が親の手順を読んだことを記録から確かめられません: ${run.procedureRead.detail}`);
+  if (!run.harness!.afterRun.intact) problems.push(`実行中に harness が変わりました: ${run.harness!.afterRun.changed.join("、")}`);
+  for (const v of [check.parent, ...check.seats]) {
+    if (v.verdict === "unusable") problems.push(`使えなかった担当: ${v.name}（${v.reasons.join("; ")}）`);
+    if (v.assignmentDelivered === false) problems.push(`担当 ${v.name} の依頼文に、割り当てのファイルがそのまま入っていません`);
+  }
+  run.problems = problems;
+  writeRecord(run);
+
+  const out = [
+    `レビューの実行の置き場: ${run.runDir}`,
+    `報告: ${run.outputs.report}${run.outputs.present.report ? "" : "（書かれていません）"}`,
+    `指摘の一覧: ${run.outputs.findings}${run.outputs.present.findings ? "" : "（書かれていません）"}`,
+    `nod の予定: ${run.outputs.outbox}（${run.nod}）`,
+    `実行の記録: ${join(run.runDir, "run.json")}`,
+    `担当の照合: ${[check.parent, ...check.seats].map((v) => `${v.name} ${v.verdict}`).join("、")}（${run.outputs.checks}）`,
+    `時間: ${minutes(run.durationMs)}（準備から親の終了まで）、トークン: ${check.tokens.total}（親 ${check.tokens.parent}、3体 ${check.tokens.seats}、ほかの子 ${check.tokens.others}）`,
+    `ハーネスの版: ${run.harness!.version}（${run.harness!.afterRun.intact ? "実行中の改変なし" : "実行中に改変あり"}）`,
+    "このレビューは受入評価の前で、採用されていません。",
+  ];
+  console.log(out.join("\n"));
+  if (problems.length > 0) console.log(["人が見るべきこと:", ...problems.map((p) => `  - ${p}`)].join("\n"));
+  return problems.length === 0 ? 0 : 1;
+}
+
+export async function start(args: StartArgs): Promise<number> {
+  const startedAt = new Date().toISOString();
+  const places: Places = loadPlaces();
+  const ctx = loadContext();
+  const generated = generatedDir(ctx);
+  const manifest = readManifest(generated);
+  if (manifest === undefined) throw new ReviewError(`生成済みの pstack のスキル（${generated}）の manifest を読めません。bun scripts/pstack-omp/cli.ts sync をしてください`);
+  if (!samePin(manifest.pin, ctx.pin)) {
+    throw new ReviewError(`生成済みの pstack のスキル（${generated}）の pin（${manifest.pin.commit}、OMP ${manifest.pin.ompVersion}）が固定の記録 ${ctx.pinPath}（${ctx.pin.commit}、OMP ${ctx.pin.ompVersion}）と違います。bun scripts/pstack-omp/cli.ts sync をやり直してください`);
+  }
+  const ompVersion = checkOmpVersion({ ...ctx, ompBin: places.ompBin });
+  const pr = args.pr === null ? null : readPullRequest(places, resolve(args.repo), args.pr);
+  const target: Target = resolveTarget(args, pr);
+  checkRoot(places.root, [join(homedir(), ".local", "share", "nod"), resolve(ctx.workDir, ".."), target.repo]);
+
+  const runId = newRunId();
+  const runDir = join(places.root, runId);
+  mkdirSync(runDir, { recursive: true });
+  const harness = join(runDir, "harness");
+  const sumsPath = join(runDir, "harness.sha256");
+  const out = join(runDir, "out");
+  const run: RunRecord = {
+    runId,
+    runDir,
+    status: "preparing",
+    reason: null,
+    startedAt,
+    launchedAt: null,
+    finishedAt: null,
+    durationMs: null,
+    target,
+    harness: null,
+    verifySkills: [],
+    deps: null,
+    seats: [],
+    rerun: null,
+    inputs: [],
+    parent: null,
+    outputs: { report: join(out, "report.md"), findings: join(out, "findings.md"), outbox: join(out, "nod-outbox.md"), checks: join(out, "seat-check.json"), present: null },
+    check: null,
+    procedureRead: null,
+    nod:
+      target.issue === null
+        ? "Issue のないレビューなので nod には書かず、このファイルを記録として残します"
+        : `Issue ${target.issue} への書き込みはこの版の launcher では行いません。予定はこのファイルに残ります`,
+    logs: { parentStdout: join(runDir, "logs/parent.jsonl"), parentStderr: join(runDir, "logs/parent.stderr.log"), sessions: join(runDir, "sessions") },
+    problems: [],
+  };
+  writeRecord(run);
+
+  let procedure: string;
+  let config: string;
+  let prompt: string;
+  try {
+    mkdirSync(harness);
+    copySources(harness, generated);
+    run.verifySkills = withScratch(runDir, (scratch) => prepareVerifySkills(target, harness, args.verifySkills, scratch));
+    const sealed = seal(harness, sumsPath);
+    run.harness = { dir: harness, sums: sumsPath, version: sealed.version, files: sealed.files, pin: { ...manifest.pin }, ompVersion, afterRun: null };
+    procedure = join(harness, HARNESS.review, "parent.md");
+    const agents = SEAT_NAMES.map((name) => seatAgent(harness, name));
+    const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
+
+    run.inputs = writeInputs(join(runDir, "inputs"), target, args, pr, places);
+    const deps = planDeps(target, args.deps);
+    run.deps = deps;
+    const ports = freePorts(SEAT_NAMES.length + 1);
+    const seatPlaces: Place[] = SEAT_NAMES.map((name, i) => makePlace(join(runDir, "seats", name), name, runId, ports[i]!, target, run.verifySkills, deps));
+    run.rerun = makePlace(join(runDir, "rerun"), "rerun", runId, ports[SEAT_NAMES.length]!, target, run.verifySkills, deps);
+    deps.prepared = deps.command !== null;
+    run.seats = SEAT_NAMES.map((name, i) => seatRecord(name, agents[i]!, seatPlaces[i]!, template, { runId, target, skills: run.verifySkills, deps }));
+
+    mkdirSync(out);
+    mkdirSync(join(runDir, "parent"));
+    mkdirSync(join(runDir, "sessions"));
+    mkdirSync(join(runDir, "logs"));
+    config = join(runDir, "config.yml");
+    writeFileSync(config, overlay(harness, manifest.names, run.verifySkills.map((s) => s.name)));
+    const checkCommand = `${process.execPath} ${join(harness, HARNESS.launcher, "cli.ts")} check-seats ${runDir}`;
+    prompt = brief(run, procedure, checkCommand);
+    writeFileSync(join(runDir, "inputs", "brief.md"), prompt);
+  } catch (e) {
+    if (!(e instanceof ReviewError)) throw e;
+    run.status = "not-started";
+    run.reason = e.message;
+    writeRecord(run);
+    console.error(`止めました: ${e.message}`);
+    console.error(`実行の記録: ${join(runDir, "run.json")}`);
+    return 1;
+  }
+
+  const procedureText = readFileSync(procedure, "utf8");
+  const parentDir = join(runDir, "parent");
+  const argv = [
+    places.ompBin,
+    "-p",
+    "--mode",
+    "json",
+    "--wait-async",
+    "--no-title",
+    "--model",
+    PARENT_MODEL,
+    "--thinking",
+    PARENT_THINKING,
+    "--config",
+    config,
+    "--cwd",
+    parentDir,
+    "--no-context-files",
+    "--no-rules",
+    "--session-dir",
+    run.logs.sessions,
+    "--append-system-prompt",
+    procedureText,
+    prompt,
+  ];
+  const { env, removed } = parentEnv();
+  run.parent = {
+    model: PARENT_MODEL,
+    thinking: PARENT_THINKING,
+    cwd: parentDir,
+    procedure,
+    // 本文の代わりにファイルを書く（親の手順は harness の写し、依頼は inputs/brief.md）
+    argv: [...argv.slice(0, -2), `<${procedure} の本文>`, `<${join(runDir, "inputs", "brief.md")} の本文>`],
+    envRemoved: removed,
+    exitCode: null,
+    signal: null,
+    stdout: run.logs.parentStdout,
+    stderr: run.logs.parentStderr,
+  };
+  run.status = "running";
+  run.launchedAt = new Date().toISOString();
+  writeRecord(run);
+  console.log(`親の omp を起動しました（${PARENT_MODEL}、${PARENT_THINKING}）。実行の置き場: ${runDir}`);
+
+  const proc = Bun.spawn(argv, { cwd: parentDir, env, stdin: "ignore", stdout: Bun.file(run.logs.parentStdout), stderr: Bun.file(run.logs.parentStderr) });
+  const interrupt = (signal: NodeJS.Signals) => {
+    run.status = "interrupted";
+    proc.kill(signal);
+  };
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  await proc.exited;
+  process.off("SIGINT", interrupt);
+  process.off("SIGTERM", interrupt);
+  run.parent.exitCode = proc.exitCode;
+  run.parent.signal = proc.signalCode;
+  if (run.status === "running") run.status = "finished";
+  return finish(run, { sums: sumsPath });
+}

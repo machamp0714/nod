@@ -155,6 +155,35 @@ pstack 専用の制限（専用ランチャー、制御の拡張、サンドボ�
 
 利用者の本設定を変えずに試すときは、一時的な置き場を指してください（例: `PI_CODING_AGENT_DIR=/tmp/omp-agent NOD_DATA_DIR=/tmp/nod-data bun scripts/pstack-omp/cli.ts sync` と、同じ環境変数を付けた `status` の後、`status` が表示した値を `/tmp/omp-agent/config.yml` に書き、同じ `PI_CODING_AGENT_DIR` を付けて `omp` を起動します）。
 
+### コードレビューを /interrogate で行う（受入評価の前で、採用されていない）
+
+**受入評価の前で、採用されていません。** 直接の依頼のコードレビューは、合格するまで今までどおり `nod:code-review` で行います（NOD-125）。新しいレビューは、pstack の `/interrogate` と3体の担当（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）で、実行で証明した指摘だけを残します。
+
+入口は OMP のスキル `interrogate-review`（`omp/content/skills/interrogate-review/SKILL.md`。上の `extensions` の登録で読まれます）です。メインのセッションで「interrogate-review でこのブランチをレビューして」のように明示して頼むと、セッションは入口に従って launcher を起動し、終わるのを待って、報告の要約と置き場を返します。入口のセッション自身はレビューしません。launcher を直接使うこともできます。
+
+```sh
+bun scripts/interrogate-review/cli.ts start --repo <対象のリポジトリ> [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>] [--request-file <依頼文のファイル>] [--verify-skill <dir>] [--deps auto|none]
+bun scripts/interrogate-review/cli.ts check-seats <実行の置き場>   # その実行の親と3体の実際のモデル・effort・途中の切り替えを指定と照合する（親が使う）
+```
+
+`start` はレビューの1回を、別の `omp` プロセスで動かします。その親は Claude Opus 5.5（effort high）に固定し、`omp/review/parent.md`（英語のレビューの親の手順）を、システムプロンプトへの追記と、最初の依頼での `read` の2つで必ず読ませます。親は生成物の `/interrogate` に従って3体を1回の `task` で起動し、各担当の実際のモデル・effort・途中の切り替えを `check-seats` で指定と照合して、結果を報告に載せます。範囲は、基点（既定は `--pr` の基点、無ければデフォルトブランチ）と head（既定は `HEAD`。未コミットの変更は入れません）の merge-base から head までの PR 全体です。Issue のないレビューは毎回1回目として扱います。
+
+実行ごとの置き場は `~/.local/state/nod-interrogate-review/<実行の ID>/` です（`NOD_INTERROGATE_REVIEW_ROOT` で変えられます。`~/.local/share/nod` と対象のリポジトリの中は拒みます）。中身は次のとおりです。
+
+| パス | 中身 |
+| --- | --- |
+| `harness/` | 版管理の写し（`omp/content` の3体の定義と入口、`omp/review` の親の手順・担当の割り当ての雛形・オーバーレイの雛形、launcher）、生成済みの pstack のスキル、verify スキル。書き込み不可 |
+| `harness.sha256` | harness の全ファイルの sha256（その sha256 がハーネスの版）。終了後に取り直して改変の有無を記録します |
+| `config.yml` | `omp --config` で親のプロセスだけに渡すオーバーレイ（`extensions`・`skills.customDirectories`・`skills.manualSkills` を harness の写しに差し替え、`retry.modelFallback: false`）。利用者の設定は変えません |
+| `inputs/` | 意図の材料（依頼文、コミット、差分の統計、PR の説明、Issue と spec・plan）と、親への依頼 `brief.md` |
+| `seats/<fable\|opus\|astra>/`、`rerun/` | 担当ごと（`rerun/` は親が指摘を再実行する置き場）の専用の clone（head だけを取った独立の clone。remote なし）、データの置き場、ポート、環境のファイル `env.sh`、担当の割り当て `assignment.md` |
+| `parent/` | 親の作業ディレクトリ（リポジトリの外の空のディレクトリ） |
+| `sessions/`、`logs/` | 親と3体のセッション記録、親の出力（`--mode json`）と標準エラー |
+| `out/` | 報告 `report.md`、指摘の一覧 `findings.md`、nod の予定 `nod-outbox.md`、照合の結果 `seat-check.json` |
+| `run.json` | 実行の記録（範囲、ハーネスの版、各担当の照合、親の手順を読んだか、時間とトークン、報告と指摘の一覧とログの場所、人が見るべきこと） |
+
+対象のリポジトリの head に verify スキル（`.omp/skills/verify-*` など。nod なら `verify-nod`）があれば harness に写し、担当の割り当てで名指して読ませます。禁止操作（push、外部への書き込み、本番や利用者の nod への接続、担当の置き場の外への書き込み）の決まりが verify スキルより優先します。依存は、head の根に bun の lockfile があれば、各 clone に bun の手元の cache だけから入れます（`bun install --frozen-lockfile --ignore-scripts --offline`。ネットワークに頼らず、どの担当にも同じ依存が揃うため。入れられなければ起動しません。`--deps none` で入れずに起動します）。生成物の pin が `scripts/pstack-omp/pin.json` と違う、OMP の版が違う、harness を作れない、範囲に差分が無いときは起動しません。Issue のないレビューは nod に書かず、`out/` のファイルを記録として残します。harness は書き込み不可なので、要らなくなった実行の置き場は `chmod -R u+w <置き場> && rm -rf <置き場>` で消してください。
+
 ## 使い始める
 
 ### 必要なもの

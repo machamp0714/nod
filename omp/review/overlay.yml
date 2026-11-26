@@ -1,0 +1,9 @@
+# interrogate-review の設定のオーバーレイの雛形（omp --config で、レビューのプロセスだけに渡す）。
+# launcher（scripts/interrogate-review/cli.ts start）が実行ごとに harness/ に写し、次の3つを実行の置き場のパスで足して <run>/config.yml に書く。
+#   extensions: harness の omp/content の写しと、この雛形の extensions（このディレクトリからの相対パス）
+#   skills.customDirectories: harness の生成済みの pstack のスキルと verify スキルの写し
+#   skills.manualSkills: 上の置き場のスキルの名前と、入口 interrogate-review（レビューのプロセスのスキルの一覧から外す）
+# 配列は上位の層が丸ごと置き換えるので、利用者の global の extensions・skills の2つはレビューのプロセスでは使われない。
+retry:
+  # 担当のモデルが使えないときに、代わりのモデルへ自動で替えない（NOD-131）
+  modelFallback: false
