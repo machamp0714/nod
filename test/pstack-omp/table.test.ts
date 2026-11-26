@@ -1,5 +1,5 @@
 // README の一度だけ登録する値が、status が既定の置き場で表示する値と同じで、固定の記録のコミットのものであることと、
-// リポジトリの OMP 向けのディレクトリ（poteto-agent だけで、以前の読み替え表のスキルは無い）を確かめる。
+// リポジトリの OMP 向けのディレクトリ（エージェント定義は poteto-agent と interrogate の3体だけで、以前の読み替え表のスキルは無い）を確かめる。
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -44,10 +44,10 @@ describe("README の一度だけ登録する値", () => {
   });
 });
 
-describe("リポジトリの OMP 向けのディレクトリ（poteto-agent）", () => {
-  test("エージェント定義 poteto-agent だけがあり、スキル（以前の読み替え表 pstack-omp）は無い", () => {
+describe("リポジトリの OMP 向けのディレクトリ（poteto-agent と interrogate の3体）", () => {
+  test("エージェント定義は poteto-agent と interrogate の3体だけがあり、スキル（以前の読み替え表 pstack-omp）は無い", () => {
     expect(readdirSync(REPO_CONTENT)).toEqual(["agents"]);
-    expect(readdirSync(join(REPO_CONTENT, "agents"))).toEqual(["poteto-agent.md"]);
+    expect(readdirSync(join(REPO_CONTENT, "agents")).sort()).toEqual(["interrogate-astra.md", "interrogate-fable.md", "interrogate-opus.md", "poteto-agent.md"]);
     expect(existsSync(join(REPO_CONTENT, "skills"))).toBe(false);
   });
 

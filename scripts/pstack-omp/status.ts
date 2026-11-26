@@ -1,6 +1,9 @@
 // 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても、生成物や設定が無くても・読めなくても、
 // 例外で終わらずに表示する（OMP の設定の置き場を決められないとき（context.ts の userAgentDir）だけは、理由を出して止まる）。出すのは次のとおり。
 // - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が固定の記録と一致するかと、OMP の版。
+// - OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）の agents/ のエージェント定義ごとの、frontmatter のモデル（複数なら OMP は
+//   先頭から順に試す）・effort・ツール（places.ts の agentSettings）。在るのに読めない定義のファイルは、確かめられないことを出す。
+//   task.agentModelOverrides などの設定や拡張による差し替えは見ないので、実際に動くモデルとは限らない。
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
 //   cursor-team-kit/skills、skills.manualSkills に読み込む全スキルの名前（生成物の manifest の、生成したスキルの名前だけ）。
@@ -15,14 +18,14 @@
 //   プロジェクトの設定の層は見ない。プラグインの登録などの中を調べない読み込み元が、選んだものより先に tdd を取りうるなら、そのことを添える）。
 // - 実行したディレクトリのプロジェクトの置き場（スキルは通常の omp がプロジェクトの置き場として読むもの（omp-skills.ts。git の外ではホームの
 //   手前までの祖先も読む）、エージェント定義は OMP と同じく実行したディレクトリから遡って最も近い .omp/agents（places.ts の projectAgents））
-//   にある、OMP 向けのディレクトリのエージェント定義（poteto-agent）や生成したスキルと同じ名前のもの。置き場の定義やスキルのファイルが在るのに
+//   にある、OMP 向けのディレクトリのエージェント定義（poteto-agent、interrogate の3体）や生成したスキルと同じ名前のもの。置き場の定義やスキルのファイルが在るのに
 //   読めなければ、名前を確かめられないことをそのファイルごとに出す。
 import { basename, resolve } from "node:path";
 import { globalConfigPath, type OmpConfig, readConfig, stringList, yamlConfigPath } from "./config";
 import { type Context, readOmpVersion, userAgentDir } from "./context";
 import { generatedDir, readManifest, samePin, skillDirs } from "./generate";
 import { bareSkill, findRepoRoot, normalOmpSkills, type OmpSkills } from "./omp-skills";
-import { type Definition, expand, packageAgents, projectAgents, real, within } from "./places";
+import { type AgentDefinition, agentSettings, type Definition, expand, packageAgents, projectAgents, real, within } from "./places";
 
 const SYNC = "bun scripts/pstack-omp/cli.ts sync";
 // 上流の pstack の tdd のディレクトリ（manifest の改名の元）
@@ -57,6 +60,13 @@ export function status(ctx: Context, cwd: string): string[] {
   }
   lines.push(`  OMP の版: ${version}（固定の記録 ${ctx.pin.ompVersion}）${version === ctx.pin.ompVersion ? "" : "。版が違います（sync は止まります）"}`);
 
+  // OMP 向けのディレクトリのエージェント定義（下のプロジェクトの置き場の名前のぶつかりでも使う）
+  const packaged = packageAgents(ctx.packageDir);
+  lines.push(`OMP 向けのディレクトリ（${ctx.packageDir}）のエージェント定義（frontmatter の model・thinking-level・tools）:`);
+  if (packaged.definitions.length === 0 && packaged.unreadable.length === 0) lines.push("  ありません");
+  for (const d of packaged.definitions) lines.push(`  ${d.name}: ${settingsOf(d)}（${d.path}）`);
+  for (const path of packaged.unreadable) lines.push(`  ${path}: 読めないので、モデル・effort・ツールを確かめられません`);
+
   // 読み込む全スキルの名前は、生成したスキル（生成物の manifest）の名前だけ
   const generatedNames = manifest?.names ?? [];
   const loading: Loading = { extensions: [ctx.packageDir], customDirectories: skillDirs(generated), manualSkills: generatedNames };
@@ -90,7 +100,7 @@ export function status(ctx: Context, cwd: string): string[] {
         `${loading.customDirectories.join(", ")}、skills.manualSkills に ${loading.manualSkills.length} 個のスキル）`,
       manifest === undefined
         ? `  → 読み込みの設定は揃っていますが、生成物が無いので、${SYNC} するまで pstack の生成したスキルは読み込まれません`
-        : "  → 揃っています。通常の omp の新しく始めるセッションが pstack の生成したスキルと poteto-agent を読み込みます",
+        : "  → 揃っています。通常の omp の新しく始めるセッションが pstack の生成したスキルと OMP 向けのディレクトリのエージェント定義を読み込みます",
     );
   }
 
@@ -153,7 +163,7 @@ export function status(ctx: Context, cwd: string): string[] {
   const agents = projectAgents(cwd);
   const project: Definition[] = [...agents.definitions, ...user.skills.filter((s) => s.project).map((s): Definition => ({ kind: "skill", name: s.name, path: s.path }))];
   const unreadable = [...agents.unreadable, ...user.unreadable.filter((u) => u.project).map((u) => u.path)];
-  const agentNames = new Set(packageAgents(ctx.packageDir).definitions.map((d) => d.name));
+  const agentNames = new Set(packaged.definitions.map((d) => d.name));
   const generatedSet = new Set(generatedNames);
   const clashes = project.filter((d) => (d.kind === "agent" ? agentNames : generatedSet).has(d.name));
   lines.push(
@@ -193,4 +203,12 @@ function registration(loading: Loading): string[] {
 function explain(d: Definition): string {
   if (d.kind === "agent") return `エージェント ${d.name}。プロジェクトの定義が優先されるので、このプロジェクトでは今回の定義が使われません`;
   return `スキル ${d.name}。生成したスキル（skills.customDirectories）が優先され、このスキルは <名前空間>/${d.name} の名前になります`;
+}
+
+// エージェント定義の frontmatter のモデル・effort・ツールの表示
+function settingsOf(d: AgentDefinition): string {
+  const { models, effort, tools } = agentSettings(d.frontmatter);
+  const model = models === undefined ? "指定なし" : models.length === 1 ? models[0] : `${models.join(", ")}（${models.length} つ。OMP は先頭から順に試します）`;
+  const tool = tools === undefined ? "指定なし（OMP の既定の組み込み）" : tools.length === 0 ? "なし（組み込みのツールを使いません）" : tools.join(", ");
+  return `モデル ${model}、effort ${effort ?? "指定なし"}、ツール ${tool}`;
 }

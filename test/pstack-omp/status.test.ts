@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { put, type Sandbox, sandbox, skillMd, snapshot, synced, tddRename } from "./helpers";
+import { put, REPO_CONTENT, type Sandbox, sandbox, skillMd, snapshot, synced, tddRename } from "./helpers";
 
 // 同期した上に、今回置くエージェント定義 poteto-agent を OMP 向けのディレクトリに置く
 async function withAgent(): Promise<Sandbox> {
@@ -70,7 +70,7 @@ function registration(sb: Sandbox, names = MANUAL): string {
   ].join("\n");
 }
 
-const REGISTERED = "→ 揃っています。通常の omp の新しく始めるセッションが pstack の生成したスキルと poteto-agent を読み込みます";
+const REGISTERED = "→ 揃っています。通常の omp の新しく始めるセッションが pstack の生成したスキルと OMP 向けのディレクトリのエージェント定義を読み込みます";
 // 生成先を先頭に置く理由は、pstack の tdd を改名して名前だけの tdd を利用者に譲ったので、生成したスキルと同じ名前の利用者のスキルより優先するためにした
 const HOW_TO_REGISTER =
   "一度だけ、次の3つを手で登録してください。既にある値は残し、skills.customDirectories の2つは先頭に置きます（生成したスキルと同じ名前の利用者のスキルより、生成したスキルを優先するため）。status は設定を書き換えません";
@@ -887,6 +887,61 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain(`OMP の設定 ${yaml}: 読めません`);
     expect(run.stdout).toContain("どの tdd が使われるか:\n");
+  });
+});
+
+describe("OMP 向けのディレクトリのエージェント定義", () => {
+  // OMP 向けのディレクトリのエージェント定義の節（見出しの次の行から、読み込みの設定の節の前まで）
+  function agentSection(stdout: string, packageDir: string): string[] {
+    const start = stdout.indexOf(`OMP 向けのディレクトリ（${packageDir}）のエージェント定義`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    return stdout.slice(start, stdout.indexOf("読み込みの設定:\n")).trim().split("\n").slice(1);
+  }
+
+  test("リポジトリの omp/content の interrogate の3体は、それぞれ1つのモデル・effort・ツールを frontmatter に持つと表示する", async () => {
+    const sb = await synced({ repoContent: true });
+
+    const run = await sb.run("status");
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const tools = "ツール read, grep, glob, bash, edit, write, lsp";
+    const at = (name: string) => `（${join(REPO_CONTENT, "agents", `${name}.md`)}）`;
+    expect(agentSection(run.stdout, REPO_CONTENT).filter((line) => line.startsWith("  interrogate-"))).toEqual([
+      `  interrogate-astra: モデル openai-codex/gpt-6.2-astra、effort xhigh、${tools}${at("interrogate-astra")}`,
+      `  interrogate-fable: モデル anthropic/claude-fable-5-2、effort high、${tools}${at("interrogate-fable")}`,
+      `  interrogate-opus: モデル anthropic/claude-opus-5-5、effort high、${tools}${at("interrogate-opus")}`,
+    ]);
+  });
+
+  test("OMP と同じく、CSV か配列のモデルは先頭から順に試す複数のモデル、thinking-level か thinking を effort、tools の CSV か配列をツールとして表示し、無いもの・空のツール・読めない定義はそのとおり表示する", async () => {
+    const sb = await synced();
+    sb.content("agents/a.md", "---\nname: alpha\ndescription: test\nmodel: x/one, y/two\n---\n\nA.\n");
+    sb.content("agents/b.md", "---\nname: beta\ndescription: test\nmodel: [x/one]\nthinking-level: high\ntools: []\n---\n\nB.\n");
+    sb.content("agents/c.md", "---\nname: gamma\ndescription: test\nthinking: low\ntools: read, bash\n---\n\nC.\n");
+    sb.content("agents/d.md", "---\nname: delta\ndescription: test\n---\n\nD.\n");
+    chmodSync(join(sb.packageDir, "agents", "d.md"), 0o000);
+
+    const run = await sb.run("status");
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const at = (file: string) => join(sb.packageDir, "agents", file);
+    expect(agentSection(run.stdout, sb.packageDir)).toEqual([
+      `  alpha: モデル x/one, y/two（2 つ。OMP は先頭から順に試します）、effort 指定なし、ツール 指定なし（OMP の既定の組み込み）（${at("a.md")}）`,
+      `  beta: モデル x/one、effort high、ツール なし（組み込みのツールを使いません）（${at("b.md")}）`,
+      `  gamma: モデル 指定なし、effort low、ツール read, bash（${at("c.md")}）`,
+      `  ${at("d.md")}: 読めないので、モデル・effort・ツールを確かめられません`,
+    ]);
+  });
+
+  test("OMP 向けのディレクトリにエージェント定義が無ければ、無いと表示する", async () => {
+    const sb = await synced();
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(agentSection(run.stdout, sb.packageDir)).toEqual(["  ありません"]);
   });
 });
 

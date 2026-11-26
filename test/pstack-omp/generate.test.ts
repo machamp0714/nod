@@ -1008,6 +1008,39 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
   });
 });
 
+describe("リポジトリの rules.yml の interrogate の担当の規則", () => {
+  // 上流の interrogate の Fan out の段落（固定のコミットの書き方）
+  const FAN_OUT =
+    "Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:";
+
+  test("規則を写した一時の変換で、3体を1回の task の3項目で、それぞれの定義の名前を agent に入れ、model と effort を渡さずに起動する文になり、uncommitted changes を写す文と依頼文の差し替えは残る。agent を省く文と OMP の設定のモデルで動く文は無く、リポジトリの拒否リストと参照の検査を通る", async () => {
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const rule = repo.rules.find((item) => item.id === "model-interrogate-reviewers");
+    expect(rule?.literal).toBeString();
+    expect(new RegExp(rule!.files!).test("pstack/skills/interrogate/SKILL.md")).toBe(true);
+    expect(FAN_OUT).toContain(rule!.literal!);
+    const sb = sandbox();
+    sb.commit("0.15.46", { "pstack/skills/interrogate/SKILL.md": skillMd("interrogate", FAN_OUT) });
+    sb.pin();
+    rules(sb, [rule!]);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const interrogate = readGenerated(sb, "pstack/skills/interrogate/SKILL.md");
+    expect(interrogate).toContain("Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Start three adversaries,");
+    expect(interrogate).toContain("in one `task` call with three items in `tasks`");
+    for (const name of ["interrogate-fable", "interrogate-opus", "interrogate-astra"]) expect(interrogate).toContain(`\`agent: "${name}"\``);
+    expect(interrogate).toContain("Pass no `model` or `effort`");
+    expect(interrogate).toContain("Copy the scope's uncommitted changes into each worktree.");
+    expect(interrogate).toContain("In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:");
+    expect(interrogate).not.toContain("`agent` omitted");
+    expect(interrogate).not.toContain("the model OMP's settings give it");
+    expect(interrogate).not.toContain("no vendor check ran");
+  });
+});
+
 describe("リポジトリの forks.yml の setup-pstack", () => {
   // リポジトリの forks.yml の setup-pstack の宣言（path・upstreamSha256・body・reason）
   function declared(): Record<string, string> {

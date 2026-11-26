@@ -1,4 +1,5 @@
-// OMP がエージェント定義を読む置き場から、名前を集める（状態の表示の、プロジェクトの置き場の名前のぶつかりのため）。
+// OMP がエージェント定義を読む置き場から、名前を集める（状態の表示の、プロジェクトの置き場の名前のぶつかりと、OMP 向けのディレクトリの
+// 定義のモデル・effort・ツールのため）。
 // OMP 19.1.0 の loadAgentsFromDir・parseAgent・parseAgentFields と同じく、<dir>/*.md を非再帰で読み、frontmatter（前の HTML のコメントは除く）に
 // 空でない文字列の name と description があり、name の前後の空白を除いて小文字にした形が main・sub でないものだけを定義とする。名前は name を
 // そのままの形（前後の空白も除かない）で使い、ファイル名には頼らない。それ以外のファイルは OMP が読み飛ばすので定義に入れない。
@@ -16,10 +17,42 @@ export interface Definition {
   path: string;
 }
 
+// OMP が読むエージェント定義（Definition の kind は agent）と、その frontmatter
+export interface AgentDefinition extends Definition {
+  frontmatter: Record<string, unknown>;
+}
+
 // 置き場から集めた定義と、在るのに読めないので名前を確かめられない定義のファイル
 export interface Found {
-  definitions: Definition[];
+  definitions: AgentDefinition[];
   unreadable: string[];
+}
+
+// エージェント定義の frontmatter の、OMP が使うモデル・effort・ツール。OMP（@oh-my-pi/pi-coding-agent の parseAgentFields・parseModelList・
+// parseArrayOrCSV）と同じく、model と tools は文字列の配列（文字列でない項目は除く）か CSV。model は前後の空白を除いて空の項目を除き、
+// 残らなければ無し。effort は thinking-level（OMP は kebab-case のキーを thinkingLevel に読み替える）か thinkingLevel、無ければ thinking の文字列
+// （値の妥当性は確かめない）。tools は無いか null なら無し（OMP の既定の組み込み）、ほかは名前の一覧（名前が無ければ空。OMP は組み込みを使わない）
+export interface AgentSettings {
+  models: string[] | undefined;
+  effort: string | undefined;
+  tools: string[] | undefined;
+}
+
+export function agentSettings(frontmatter: Record<string, unknown>): AgentSettings {
+  const list = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : typeof value === "string"
+        ? value
+            .split(",")
+            .map((item) => item.trim())
+            .filter((item) => item !== "")
+        : [];
+  const models = list(frontmatter.model)
+    .map((model) => model.trim())
+    .filter((model) => model !== "");
+  const effort = [frontmatter["thinking-level"], frontmatter.thinkingLevel, frontmatter.thinking].find((value) => typeof value === "string") as string | undefined;
+  return { models: models.length === 0 ? undefined : models, effort, tools: frontmatter.tools == null ? undefined : list(frontmatter.tools) };
 }
 
 // <dir>/*.md のうち OMP が読むエージェント定義。在るのに読めなければ unreadable に入れる
@@ -38,7 +71,7 @@ function agentsIn(dir: string): Found {
     const name = typeof frontmatter.name === "string" ? frontmatter.name : "";
     const description = typeof frontmatter.description === "string" ? frontmatter.description : "";
     if (name === "" || description === "" || ["main", "sub"].includes(name.trim().toLowerCase())) continue;
-    found.definitions.push({ kind: "agent", name, path });
+    found.definitions.push({ kind: "agent", name, path, frontmatter });
   }
   return found;
 }
