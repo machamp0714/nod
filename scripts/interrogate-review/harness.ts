@@ -69,6 +69,16 @@ export function sums(harness: string): string {
     .concat("\n");
 }
 
+// ディレクトリの全ファイルの sha256 と、その一覧の sha256（verify スキルの版）
+export function digest(dir: string): { files: { path: string; sha256: string }[]; sha256: string } {
+  const list = sums(dir);
+  const files = list
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => ({ path: line.slice(66), sha256: line.slice(0, 64) }));
+  return { files, sha256: sha256(list) };
+}
+
 // ハーネスの版: sha256 の一覧から、実行ごとのオーバーレイ（config.yml）の行を除いたものの sha256。config.yml は版管理の雛形（omp/review/overlay.yml）と
 // harness の中身（生成済みのスキルの manifest、verify スキル）から作り、違うのは実行の置き場のパスと人が選んだ外の構成（run.json の outsideConfig）だけなので、
 // 版から除くと、同じ版管理の写しと生成物の harness は実行ごとに同じ版になる（再開で比べる）。改変の確かめは config.yml を含む一覧の全体で行う

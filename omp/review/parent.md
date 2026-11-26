@@ -137,6 +137,8 @@ Apply these to every finding: in the seats' reports and in your report. In the o
 
 Every check that a seat or you wanted to run but could not run goes under Unverified: a command that could not start, a missing tool or dependency, a verification-skill step that could not be reached, a run that ran out of time. Give what was attempted, the exact command if there was one, and why it could not run. Never report an unverified check as passed, and never leave one out.
 
+A verification skill that the launcher gave the run, rather than one from the head (an evaluation run passes the same fixed version to every case), can have steps that need a script, a command, or a feature the code at the head does not have. Never replace or add code from another version, in a clone or anywhere else, to make such a step work. Put the step under Unverified with what it needed.
+
 ## Output files
 
 You write two files: the report and the nod outbox. The launcher writes the findings list (`findings.md`, the same text as the Issue's findings list Document) and the PR body report (`pr-report.md`) from your outbox; never write them yourself. It checks the outbox against the rules in this procedure, and when the outbox breaks one, it writes nothing to nod and asks a person to look.

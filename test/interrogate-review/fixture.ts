@@ -69,7 +69,10 @@ export const SEAT_REPLY_AT = "2026-11-26T00:10:00.000Z";
 const line = (value: unknown): string => `${JSON.stringify(value)}\n`;
 
 function assistant(provider: string, model: string, tokens: number, content: unknown[] = [{ type: "text", text: "done" }], stopReason = "stop", errorMessage?: string) {
-  const message: Record<string, unknown> = { role: "assistant", provider, model, content, usage: { totalTokens: tokens }, stopReason };
+  // 使用量の内訳（OMP の usage の形。totalTokens は input・output・cacheRead・cacheWrite の和）
+  const part = Math.floor(tokens / 10);
+  const usage = { input: part, output: part, cacheRead: tokens - 2 * part, cacheWrite: 0, totalTokens: tokens };
+  const message: Record<string, unknown> = { role: "assistant", provider, model, content, usage, stopReason };
   if (errorMessage !== undefined) message.errorMessage = errorMessage;
   return { type: "message", timestamp: SEAT_REPLY_AT, message };
 }

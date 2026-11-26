@@ -8,11 +8,13 @@
 //   担当の割り当てに理由を書く。
 // verify スキル: head の .omp/skills・.agents/skills・.claude/skills にある verify-* のスキルを harness に写し（--verify-skill で渡せばそれを使う）、
 //   担当に名指して読ませる。渡したスキルが head に無ければ、各 clone の .omp/skills/<名前> に置いて .git/info/exclude で git から外す。
+//   写したスキルの全ファイルの sha256 とスキルの版（一覧の sha256）を記録する（評価の実行は全事例で固定した版と同じことを確かめる）。渡したスキルの手順が
+//   head のコードで使えなければ、対象のコードを置き換えず未確認に残すよう担当の割り当てに書く。
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { git } from "../pstack-omp/context";
 import { parseFrontmatter } from "../pstack-omp/frontmatter";
-import { HARNESS, copy } from "./harness";
+import { HARNESS, copy, digest } from "./harness";
 import { ReviewError, shellQuote } from "./places";
 import type { Finding } from "./findings";
 import type { Deps, Place, SeatRecord, Target, VerifySkill } from "./record";
@@ -63,7 +65,7 @@ export function prepareVerifySkills(target: Target, harness: string, explicit: s
       if (!same) throw new ReviewError(`--verify-skill ${dir} と、head の ${path} が違います。head が持つスキルを差し替えると担当の clone の追跡するファイルが変わるので起動しません`);
     }
     copy(dir, join(out, name));
-    skills.push({ name, source: dir, path, harness: join(out, name), rootEnv: rootEnv(name) });
+    skills.push({ name, source: dir, path, harness: join(out, name), rootEnv: rootEnv(name), ...digest(join(out, name)) });
   }
   for (const base of SKILL_DIRS) {
     const listed = git(target.repo, "ls-tree", "-d", "--name-only", target.head, "--", `${base}/`);
@@ -76,7 +78,7 @@ export function prepareVerifySkills(target: Target, harness: string, explicit: s
       const name = skillName(join(tree, path, "SKILL.md"), basename(path));
       if (skills.some((s) => s.name === name)) continue;
       copy(join(tree, path), join(out, name));
-      skills.push({ name, source: "head", path, harness: join(out, name), rootEnv: rootEnv(name) });
+      skills.push({ name, source: "head", path, harness: join(out, name), rootEnv: rootEnv(name), ...digest(join(out, name)) });
     }
   }
   return skills;
@@ -185,7 +187,11 @@ function verifyText(place: Place, skills: VerifySkill[]): string {
       (skill) =>
         `Read \`skill://${skill.name}\` before you start the app, the CLI, or the tests, and follow it wherever it does not conflict with the forbidden operations below. ` +
         `Its files, including its helper scripts, are in your clone at \`${join(place.repo, skill.path)}\`; run them from the clone's root. ` +
-        `\`$${skill.rootEnv}\` points its run root at \`${join(place.data, skill.name)}\`.`,
+        `\`$${skill.rootEnv}\` points its run root at \`${join(place.data, skill.name)}\`.` +
+        (skill.source === "head"
+          ? ""
+          : " The launcher gave you this version of the skill; it is not taken from the head, so a step may need a script, a command, or a feature that the code at the head does not have. " +
+            "Never replace or add code from another version to make such a step work: list the step under Unverified with what it needed."),
     )
     .join("\n\n");
 }

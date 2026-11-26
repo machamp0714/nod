@@ -100,6 +100,8 @@ export interface Sandbox {
   // resume <前の実行の置き場> [引数]（前の実行を再開する）
   resume(runDir: string, args?: string[], options?: { scenario?: Scenario; env?: Record<string, string | undefined> }): Promise<Run>;
   checkSeats(runDir: string): Promise<Run>;
+  // 評価の道具（evaluate.ts）を、start と同じ環境変数で起動する（run は start を起動するので、偽の omp に scenario を渡す）
+  evaluate(args: string[], options?: { scenario?: Scenario; env?: Record<string, string | undefined> }): Promise<Run>;
   // 実行ごとの置き場（根の下のディレクトリ）
   runDirs(): string[];
   record(): OmpRecord | undefined;
@@ -261,6 +263,9 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
     },
     checkSeats(runDir) {
       return spawn([process.execPath, cli, "check-seats", runDir], root, {});
+    },
+    evaluate(args, { scenario, env = {} } = {}) {
+      return spawn([process.execPath, join(nodRepo, "scripts/interrogate-review/evaluate.ts"), ...args], root, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
     },
     runDirs() {
       return existsSync(runRoot) ? readdirSync(runRoot).map((name) => join(runRoot, name)) : [];

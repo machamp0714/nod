@@ -11,6 +11,9 @@
 //     （Issue が無ければ Triage への起票だけ）。--no-nod-write（評価の実行）は nod に書かず、書く予定を記録に残す（nod.ts）。
 //     --fault <名前> は検査の実行だけに使う（入口のスキルは使わない）: 版管理の omp/review/fault/<名前>.yml の障害の注入（オーバーレイに重ねる設定と
 //     検査用の拡張）をその実行の harness とオーバーレイに足す（fault.ts）。通常の実行には入らない。
+//   bun scripts/interrogate-review/cli.ts start --case <評価用の事例のディレクトリ> --no-nod-write [--repo <dir>] [--verify-skill <dir>]... [--deps auto|none]
+//     評価の実行（evaluate.ts の run が使う）。同じ start で、対象（基点の指定・head）と要求を事例の case.md・requirements/ から作り、nod と gh を
+//     読まず、nod に書かない（case.ts、target.ts）。--repo が無ければ case.md の対象リポジトリ。
 //   bun scripts/interrogate-review/cli.ts resume <前の実行の置き場> [--substitute <担当>=<provider/model>[:<effort>]]... [--without <担当>]...
 //                                              [--approved-by <認めた人> --reason <理由>]
 //     前の実行を、同じ引数と依頼文で新しい実行として再開する（start.ts の resume、resume.ts）。対象のコミット・ハーネスの版・依頼の入力が前の実行と
@@ -30,6 +33,7 @@ import { runCheckSeats } from "./sessions";
 const USAGE = [
   "使い方:",
   "  bun scripts/interrogate-review/cli.ts start [--repo <dir>] [--base <ref>] [--head <ref>] [--pr <番号>] [--issue <ID>] [--request <文> | --request-file <ファイル>] [--verify-skill <dir>]... [--deps auto|none] [--whole-pr] [--no-nod-write] [--fault <注入の名前>（検査の実行だけ）]",
+  "  bun scripts/interrogate-review/cli.ts start --case <評価用の事例の写し> --no-nod-write [--repo <dir>] [--verify-skill <dir>]... [--deps auto|none]（評価の実行。evaluate.ts の run が使う）",
   "  bun scripts/interrogate-review/cli.ts resume <前の実行の置き場> [--substitute <担当>=<provider/model>[:<effort>]]... [--without <担当>]... [--approved-by <認めた人> --reason <理由>]",
   "  bun scripts/interrogate-review/cli.ts check-seats <実行の置き場>",
 ].join("\n");
@@ -78,6 +82,7 @@ async function startCommand(argv: string[]): Promise<number> {
         fault: { type: "string" },
         "whole-pr": { type: "boolean" },
         "no-nod-write": { type: "boolean" },
+        case: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -97,11 +102,19 @@ async function startCommand(argv: string[]): Promise<number> {
   const fault = one("fault");
   if (fault !== null && !FAULT.test(fault)) usage(`--fault は omp/review/fault の注入の名前です: ${fault}`);
   const verify = values["verify-skill"];
-  // start の部品は scripts/pstack-omp を読み込み、harness の写しでは解決できないので、start のときだけ読み込む
+  const kase = one("case") === null ? null : resolve(one("case")!);
+  if (kase !== null) {
+    const others = ["base", "head", "pr", "issue", "request", "request-file", "whole-pr"].filter((key) => values[key] !== undefined);
+    if (others.length > 0) usage(`--case（評価の実行）は対象と要求を事例から作るので、${others.map((key) => `--${key}`).join("・")} と一緒に使えません`);
+    if (values["no-nod-write"] !== true) usage("--case（評価の実行）は nod に書かないので、--no-nod-write と一緒に使います");
+  }
+  // start と case.ts の部品は scripts/pstack-omp を読み込み、harness の写しでは解決できないので、start のときだけ読み込む
   const { start } = await import("./start");
-  return stopping(() =>
+  const { readCase } = await import("./case");
+  return stopping(async () =>
     start({
-      repo: resolve(one("repo") ?? "."),
+      // 評価の実行の対象リポジトリは、--repo が無ければ事例の case.md のもの
+      repo: resolve(one("repo") ?? (kase === null ? "." : readCase(kase).repo)),
       base: one("base"),
       head: one("head"),
       pr: pr === null ? null : Number(pr),
@@ -113,6 +126,7 @@ async function startCommand(argv: string[]): Promise<number> {
       deps,
       wholePr: values["whole-pr"] === true,
       nodWrite: values["no-nod-write"] !== true,
+      case: kase,
     }),
   );
 }

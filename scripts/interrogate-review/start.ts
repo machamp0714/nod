@@ -19,6 +19,8 @@
 //    記録して出す（outcome.ts）。人が選んだ外の構成の回は、担当ごとの指定と実際・欠けた担当・理由・認めた人を出す。
 //    最後に、親の nod の予定（out/nod-outbox.json）を確かめて nod に書き、指摘の一覧（Document と同じ本文）と PR の本文用の報告を out/ に書く（nod.ts）。
 //    Issue のないレビューは Triage への起票だけ、--no-nod-write（評価の実行）は何も書かずに書く予定を記録に残す。
+// 評価の実行（evaluate.ts の run が start --case <事例> --no-nod-write --verify-skill <固定した写し> で起動する）も、同じ1〜4を通る。違いは入力の作り方だけで、
+// 対象（基点の指定・head）と要求を評価用の事例の写しから作り（target.ts、case.ts）、nod と gh を読まず、brief に対象リポジトリのパスを書かない。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -51,6 +53,7 @@ import { inputSums, OUTSIDE_LABEL, type OutsideChoice, planSeats } from "./resum
 import { freePorts, makePlace, planDeps, prepareVerifySkills, seatRecord, withScratch } from "./seats";
 import { procedureRead, runCheckSeats } from "./sessions";
 import { KNOWN_ISSUES, readPullRequest, resolveTarget, writeInputs } from "./target";
+import { readCase } from "./case";
 
 export interface StartArgs extends LaunchArgs {
   request: string | null;
@@ -190,7 +193,7 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
     "",
     "## Scope",
     "",
-    `- Target repository: \`${t.repo}\` (do not open it; use the clones)`,
+    run.args.case === null ? `- Target repository: \`${t.repo}\` (do not open it; use the clones)` : "- Target repository: not named (an evaluation run of a fixed past case; use the clones)",
     `- Base: \`${t.baseRef}\` (\`${t.base}\`)`,
     `- Merge base: \`${t.mergeBase}\``,
     `- Head: \`${t.headRef}\` (\`${t.head}\`)`,
@@ -221,7 +224,9 @@ function brief(run: RunRecord, procedure: string, checkCommand: string): string 
     "",
     "## Verification skills",
     "",
-    ...(run.verifySkills.length === 0 ? ["- none: the target repository has none, and the seats' assignment files say so"] : run.verifySkills.map((s) => `- \`skill://${s.name}\` (in each clone at \`${s.path}\`; named in each assignment file)`)),
+    ...(run.verifySkills.length === 0
+      ? ["- none: the target repository has none, and the seats' assignment files say so"]
+      : run.verifySkills.map((s) => `- \`skill://${s.name}\` (in each clone at \`${s.path}\`; named in each assignment file${s.source === "head" ? "" : "; given by the launcher, not taken from the head"})`)),
     "",
     ...guardrailsText(run.guardrails!),
     "## Check command",
@@ -366,7 +371,10 @@ export async function resume(previousDir: string, outside: OutsideChoice | null)
   const request = join(previousDir, "inputs", "request.md");
   // 前の版の記録の args には wholePr・nodWrite が無い（全体の指定なし、nod に書く、として取り直す）
   const prev = previous.args;
-  return launch({ ...prev, wholePr: prev.wholePr ?? false, nodWrite: prev.nodWrite ?? true, request: null, requestFile: existsSync(request) ? request : null }, { previous, outside });
+  return launch(
+    { ...prev, wholePr: prev.wholePr ?? false, nodWrite: prev.nodWrite ?? true, case: prev.case ?? null, request: null, requestFile: existsSync(request) ? request : null },
+    { previous, outside },
+  );
 }
 
 async function launch(args: StartArgs, resuming: Resuming | null): Promise<number> {
@@ -381,7 +389,13 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   }
   const ompVersion = checkOmpVersion({ ...ctx, ompBin: places.ompBin });
   const pr = args.pr === null ? null : readPullRequest(places, resolve(args.repo), args.pr);
-  const target: Target = resolveTarget(args, pr);
+  // 評価の実行: 事例の入力が manifest.md と一致し、事例の merge-base が対象のリポジトリで求めたものと同じであること
+  const kase = args.case === null ? null : readCase(args.case);
+  if (kase !== null && args.nodWrite) throw new ReviewError("評価の実行（--case）は nod に書きません。--no-nod-write と一緒に使います");
+  const target: Target = resolveTarget(kase === null ? args : { ...args, base: kase.base, head: kase.head, issue: kase.issue }, pr);
+  if (kase !== null && target.mergeBase !== kase.mergeBase) {
+    throw new ReviewError(`評価用の事例 ${kase.dir} の merge-base ${kase.mergeBase} が、対象のリポジトリで求めた ${target.mergeBase} と違います。事例の入力を固定できないので起動しません`);
+  }
   checkRoot(places.root, [join(homedir(), ".local", "share", "nod"), resolve(ctx.workDir, ".."), target.repo]);
 
   const runId = newRunId();
@@ -423,6 +437,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
       deps: args.deps,
       wholePr: args.wholePr,
       nodWrite: args.nodWrite,
+      case: args.case,
     },
     resume: null,
     outsideConfig: null,
@@ -481,7 +496,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     procedure = join(harness, HARNESS.review, "parent.md");
     const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
 
-    const inputs = writeInputs(join(runDir, "inputs"), target, args, pr, places);
+    const inputs = writeInputs(join(runDir, "inputs"), target, { ...args, case: kase }, pr, places);
     run.inputs = inputs.files;
     run.nod.previous = { documentId: inputs.previous.document?.id ?? null, path: inputs.previous.document?.path ?? null, reviewed: inputs.previous.reviewed?.commit ?? null, findings: inputs.previous.findings.length };
     writeRecord(run);

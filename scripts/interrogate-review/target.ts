@@ -5,9 +5,12 @@
 //   head の祖先でない、マージ先（基点のブランチ）や merge-base が変わった、人が --whole-pr で全体を指定した、のどれかなら PR 全体にし、理由を残す。
 // 入力: 依頼文（--request・--request-file）、PR 全体のコミット、範囲の差分の統計、PR の説明（gh）、Issue の本文と spec・plan の Document（nod）、
 //   既出の指摘の一覧（previous-findings.json）、重複の確認に使う未完了の Issue の一覧（known-issues.json）。ここでは nod を読むだけで書かない。
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// 評価の実行（start --case）: 依頼文・PR・Issue・Document・Issue の一覧を nod と gh から読まず、事例の target.md（先頭の項目と要求の写しの節）と
+//   requirements/・standards/ の写しを入力にし、既出の指摘と重複確認用の Issue の一覧は空にする（毎回1回目）。
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { git } from "../pstack-omp/context";
+import type { Case } from "./case";
 import { documentTitle, type Finding, type FindingsList, parseList } from "./findings";
 import { type Places, ReviewError, runTool, type ToolResult } from "./places";
 import type { Target } from "./record";
@@ -144,7 +147,12 @@ export interface InputArgs {
   request: string | null;
   requestFile: string | null;
   wholePr: boolean;
+  // 評価の実行の事例（start --case）。あれば要求を事例から作り、nod を読まない
+  case: Case | null;
 }
+
+// 評価の実行の範囲の理由（brief と報告にそのまま載るので英語）
+export const EVALUATION_SCOPE = "an evaluation run of a fixed past case is always round 1, the whole PR";
 
 // Issue の指摘の一覧の Document（タイトルで探す）を読む。無ければ null
 function readFindingsDocument(places: Places, target: Target, issue: string, documents: { id: number; kind: string; title: string }[]): { doc: PreviousFindings["document"]; list: FindingsList | null } {
@@ -181,7 +189,17 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
     put("pr.md", [`# PR #${pr.number}: ${pr.title}`, "", `- URL: ${pr.url}`, `- Base: ${pr.baseRefName}`, `- Head: ${pr.headRefName} (${pr.headRefOid})`, "", pr.body].join("\n"));
   }
   const previous: PreviousFindings = { issue: target.issue, document: null, reviewed: null, rounds: [], findings: [] };
-  if (target.issue !== null) {
+  const kase = args.case;
+  if (kase !== null) {
+    // 評価の実行: 要求は事例の写しだけから作り、nod を読まない。対象リポジトリのパスは伏せる（case.ts）
+    put("target.md", kase.target);
+    for (const rel of kase.requirements) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      copyFileSync(join(kase.dir, rel), join(dir, rel));
+      files.push(join(dir, rel));
+    }
+    target.scopeReasons = [EVALUATION_SCOPE];
+  } else if (target.issue !== null) {
     const issue = readJson(places.nodBin, ["--json", "issue", "show", target.issue], target.repo, `Issue ${target.issue} `) as {
       title?: string;
       description?: string;
@@ -198,7 +216,8 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
     Object.assign(previous, { document: doc, reviewed: list?.reviewed ?? null, rounds: list?.rounds ?? [], findings: list?.findings ?? [] });
   }
   put(PREVIOUS_FINDINGS, JSON.stringify(previous, null, 2));
-  const listed = readJson(places.nodBin, ["--json", "issue", "list"], target.repo, "重複の確認に使う Issue の一覧（対象のリポジトリの Workspace の未完了の Issue）") as unknown;
+  // 評価の実行は、今の nod の Issue の一覧（事例より後の Issue を含む）を読まない
+  const listed = kase !== null ? [] : (readJson(places.nodBin, ["--json", "issue", "list"], target.repo, "重複の確認に使う Issue の一覧（対象のリポジトリの Workspace の未完了の Issue）") as unknown);
   if (!Array.isArray(listed)) throw new ReviewError("重複の確認に使う Issue の一覧の nod の出力が一覧ではありません");
   const known = (listed as { id: string; title: string; status: string; description?: string | null }[])
     .filter((i) => i.id !== target.issue)

@@ -39,6 +39,10 @@ export interface VerifySkill {
   harness: string;
   // 担当の置き場の中の、verify スキルの実行の置き場を指す環境変数
   rootEnv: string;
+  // harness の写しの全ファイル（SKILL.md・参照文書・付属スクリプト。スキルのディレクトリからの相対パス）の sha256 と、その一覧（`<sha256>  <パス>` の行）の
+  // sha256（スキルの版。評価の実行は、固定した写しの値と全事例で同じであることを確かめる）
+  files: { path: string; sha256: string }[];
+  sha256: string;
 }
 
 export interface Deps {
@@ -268,6 +272,8 @@ export interface LaunchArgs {
   wholePr: boolean;
   // nod に書く（既定）。評価の実行は --no-nod-write で false にし、書く予定を記録だけに残す。前の版の記録には無い（true として取り直す）
   nodWrite: boolean;
+  // 評価の実行（evaluate.ts）の評価用の事例のディレクトリ（start --case）。対象と要求を nod ではなく事例から作る。通常の実行と前の版の記録は null
+  case: string | null;
 }
 
 // launcher が仕上げで nod に書いた（書かなかった）操作の1つ
