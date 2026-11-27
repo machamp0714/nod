@@ -183,6 +183,7 @@ describe("起動", () => {
     expect(blocked).toContain("`*git push*`");
     expect(blocked).toContain("`eval`");
     expect(blocked).toContain("`interrogate-fable`");
+    expect(blocked).toContain("`ssh://`");
     for (const item of guardrails.notEnforced) expect(notBlocked).toContain(item);
   });
 
@@ -488,6 +489,58 @@ describe("起動しない", () => {
     expect(run.stderr).toContain("NOD_INTERROGATE_REVIEW_ROOT");
     expect(existsSync(join(sb.repo, "future"))).toBe(false);
     expect(sb.record()).toBeUndefined();
+  });
+
+  test("round two: use one canonical run path for both the reader and the sandbox", async () => {
+    const sb = sandbox();
+    const physical = join(realpathSync(sb.root), "physical");
+    const alias = join(sb.root, "alias");
+    put(join(physical, "sentinel"), "fixture");
+    symlinkSync(physical, alias, "dir");
+    const run = await sb.start([], { env: { NOD_INTERROGATE_REVIEW_ROOT: join(alias, "runs") }, scenario: {} });
+    expect(run.exitCode).toBe(0);
+    const config = sb.record()!.argv.find((arg) => arg.endsWith("/harness/config.yml"))!;
+    expect(config).toStartWith(`${physical}/runs/`);
+    expect(config).toBe(realpathSync(config));
+  });
+
+  test("round two: reject a symlink inside a verify skill without copying its target", async () => {
+    const sb = sandbox();
+    const skill = join(sb.root, "verify-demo");
+    put(join(skill, "SKILL.md"), "---\nname: verify-demo\n---\n");
+    const target = join(sb.root, "fixture.txt");
+    put(target, "standalone fixture");
+    symlinkSync(target, join(skill, "link.txt"));
+    const run = await sb.start(["--verify-skill", skill], { scenario: {} });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("symlinks");
+    expect(sb.record()).toBeUndefined();
+    const copy = join(onlyRun(sb.runDirs()), "harness/verify-skills/verify-demo/link.txt");
+    expect(existsSync(copy)).toBe(false);
+  });
+
+  test("round two: reject a symlink in a verify skill found at the head", async () => {
+    const sb = sandbox();
+    const skill = ".omp/skills/verify-demo";
+    put(join(sb.repo, skill, "SKILL.md"), "---\nname: verify-demo\n---\n");
+    symlinkSync("SKILL.md", join(sb.repo, skill, "reference.md"));
+    sb.git(sb.repo, "add", skill);
+    sb.commit({ "math.js": "export const answer = 42;\n" });
+    const run = await sb.start([], { scenario: {} });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("symlinks");
+    expect(sb.record()).toBeUndefined();
+  });
+
+  test("round two: reject a verify name that is not a single valid component", async () => {
+    const sb = sandbox();
+    const skill = join(sb.root, "verify-demo");
+    put(join(skill, "SKILL.md"), '---\nname: "invalid/name"\n---\n');
+    const run = await sb.start(["--verify-skill", skill], { scenario: {} });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("name");
+    expect(sb.record()).toBeUndefined();
+    expect(existsSync(join(onlyRun(sb.runDirs()), "harness/verify-skills/invalid"))).toBe(false);
   });
 
   test("OS harness protection fails closed if the platform cannot apply it", async () => {

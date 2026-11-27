@@ -113,14 +113,14 @@ export function documentName(issue: string): string {
 
 // Document の本文（タイトルの見出しの有無を問わない）から JSON の部分を読む。区切りが無い・JSON として読めない・形が違えば理由を投げる
 export function parseList(content: string): FindingsList {
-  const start = content.indexOf(`${BLOCK_OPEN}\n`);
+  // The generated machine block is last; evidence may quote the same opening line.
+  const lines = content.trimEnd().split("\n");
+  const start = lines.lastIndexOf(BLOCK_OPEN);
   if (start === -1) throw new Error(`the "${BLOCK_OPEN}" block is missing`);
-  const rest = content.slice(start + BLOCK_OPEN.length + 1);
-  const end = rest.indexOf("\n```");
-  if (end === -1) throw new Error(`the "${BLOCK_OPEN}" block is not closed`);
+  if (lines.at(-1) !== "```") throw new Error(`the "${BLOCK_OPEN}" block is not closed`);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rest.slice(0, end));
+    parsed = JSON.parse(lines.slice(start + 1, -1).join("\n"));
   } catch (e) {
     throw new Error(`the "${BLOCK_OPEN}" block is not JSON: ${(e as Error).message}`);
   }
@@ -182,6 +182,19 @@ export function readOutbox(raw: string, ctx: OutboxContext): { outbox: Outbox | 
   if (!["complete", "stopped", "incomplete"].includes(o.status)) errors.push("status must be complete, stopped, or incomplete");
   if (o.head !== ctx.head) errors.push(`head must be the head of this run (${ctx.head}), not ${String(o.head)}`);
   if (!text(o.workLog)) errors.push("workLog is empty");
+  const rerun = o.rerun;
+  const required = o.status === "complete" ? ctx.previous.map((f) => f.id) : [];
+  if (rerun == null) {
+    if (required.length > 0) errors.push(`rerun must account for known findings: ${required.join(", ")}`);
+    else if (o.status === "complete" && rerun === undefined) errors.push("rerun must be null when there are no known findings");
+  } else if (!text(rerun.startedAt) || !text(rerun.finishedAt) || !Array.isArray(rerun.findings) || !rerun.findings.every(text)) {
+    errors.push("rerun must give startedAt, finishedAt, and a list of finding IDs");
+  } else {
+    const start = Date.parse(rerun.startedAt);
+    const end = Date.parse(rerun.finishedAt);
+    if (Number.isNaN(start) || Number.isNaN(end) || end < start) errors.push("rerun startedAt and finishedAt must be ISO times, finishedAt not before startedAt");
+    for (const id of required) if (!rerun.findings.includes(id)) errors.push(`${id}: a known finding was not accounted for in rerun`);
+  }
   // 止まった回は作業ログだけを書く（指摘を結論しない）
   if (o.status !== "complete") return { outbox: errors.length === 0 ? { ...o, rerun: o.rerun ?? null, findings: [], triage: [] } : null, errors };
 
@@ -220,19 +233,6 @@ export function readOutbox(raw: string, ctx: OutboxContext): { outbox: Outbox | 
     if (f.firstFound !== ctx.head) errors.push(`${f.id}: a new finding must have firstFound ${ctx.head}`);
     if (f.status === "fixed" || f.status === "deferred") errors.push(`${f.id}: a new finding cannot be ${f.status}`);
     if (f.section === "missed" && ctx.round === 1) errors.push(`${f.id}: round 1 has no previous review to have missed it`);
-  }
-  // 既出の指摘の再実行: 直った指摘のほかは、担当の起動の前に今回の版で再実行する
-  const toRerun = ctx.previous.filter((f) => f.status !== "fixed").map((f) => f.id);
-  if (toRerun.length > 0) {
-    const r = o.rerun;
-    if (r === null || r === undefined || !text(r.startedAt) || !text(r.finishedAt) || !Array.isArray(r.findings)) {
-      errors.push(`rerun must give startedAt, finishedAt, and the findings rerun (${toRerun.join(", ")})`);
-    } else {
-      for (const id of toRerun) if (!r.findings.includes(id)) errors.push(`${id}: a known finding was not rerun`);
-      if (Number.isNaN(Date.parse(r.startedAt)) || Number.isNaN(Date.parse(r.finishedAt)) || Date.parse(r.finishedAt) < Date.parse(r.startedAt)) {
-        errors.push("rerun startedAt and finishedAt must be ISO times, finishedAt not before startedAt");
-      }
-    }
   }
   // PR より前からある問題: まだ Issue にリンクしていないものは、どれも重複の判断（リンクか起票）が要る
   const triage = o.triage;

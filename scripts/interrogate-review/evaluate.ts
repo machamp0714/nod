@@ -25,7 +25,6 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { git } from "../pstack-omp/context";
-import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { within } from "../pstack-omp/places";
 import { readCase } from "./case";
 import {
@@ -51,8 +50,9 @@ import {
   scan,
 } from "./evaluation";
 import { digest } from "./harness";
-import { checkRoot, loadPlaces, newRunId, ReviewError, sha256 } from "./places";
+import { checkRoot, loadPlaces, newRunId, resolvedLocation, ReviewError, sha256 } from "./places";
 import { readRecord } from "./record";
+import { verifySkillName } from "./verify-input";
 
 const USAGE = [
   "使い方:",
@@ -159,8 +159,7 @@ function freezeSkill(repo: string, ref: string, path: string, dest: string): { n
   try {
     const proc = Bun.spawnSync(["bash", "-c", 'set -o pipefail; git -C "$1" archive "$2" -- "$3" | tar -x -C "$4"', "bash", repo, commit.stdout, path, scratch], { stdout: "pipe", stderr: "pipe" });
     if (proc.exitCode !== 0) throw new ReviewError(`${repo} の ${commit.stdout}:${path} を写せません: ${proc.stderr.toString().trim()}`);
-    const named = parseFrontmatter(readFileSync(join(scratch, path, "SKILL.md"), "utf8")).name;
-    const name = typeof named === "string" && named.trim() !== "" ? named.trim() : basename(path);
+    const name = verifySkillName(join(scratch, path), basename(path));
     renameSync(join(scratch, path), join(dest, name));
     return { name, commit: commit.stdout, dir: join(dest, name) };
   } finally {
@@ -186,11 +185,10 @@ async function prepare(argv: string[]): Promise<number> {
   if (ids.length === 0) usage("--case が要ります（評価する事例の case-id。複数なら繰り返す）");
   if (new Set(ids).size !== ids.length) usage("同じ --case を2回渡せません");
   const verifyPath = typeof values["verify-path"] === "string" ? values["verify-path"] : ".omp/skills/verify-nod";
-  const places = loadPlaces();
-  checkRoot(places.root, [join(homedir(), ".local", "share", "nod"), evalDir]);
-  if (within(record, places.root)) throw new ReviewError(`評価の記録の置き場 ${record} が実行の置き場の根 ${places.root} の中にあります（レビューのプロセスから読める）。評価用ディレクトリの runs/ などを指してください`);
+  const runRoot = checkRoot(loadPlaces().root, [join(homedir(), ".local", "share", "nod"), evalDir, record]);
+  if (within(resolvedLocation(record), runRoot)) throw new ReviewError(`評価の記録の置き場 ${record} が実行の置き場の根 ${runRoot} の中にあります（レビューのプロセスから読める）。評価用ディレクトリの runs/ などを指してください`);
   mkdirSync(record, { recursive: true });
-  return withRecordLock(record, () => prepareRecord(values, evalDir, record, ids, verifyPath, places.root));
+  return withRecordLock(record, () => prepareRecord(values, evalDir, record, ids, verifyPath, runRoot));
 }
 
 function prepareRecord(values: Values, evalDir: string, record: string, ids: string[], verifyPath: string, runRoot: string): number {
@@ -255,7 +253,7 @@ async function runCaseLocked(ev: EvaluationRecord, id: string, deps: "auto" | "n
   const now = digest(skill.dir).sha256;
   if (now !== skill.sha256) throw new ReviewError(`固定した verify スキル ${skill.dir} の版 ${now} が、固定した ${skill.sha256} と違います。全事例に同じ版を渡せないので起動しません`);
   const setFile = readSet(ev.set.path);
-  const rules = forbidden(ev.evalDir, ev.record, loadPlaces().root, setFile, ev.cases);
+  const rules = forbidden(ev.evalDir, ev.record, resolvedLocation(loadPlaces().root), setFile, ev.cases);
 
   const startedAt = new Date().toISOString();
   const cliArgs = ["start", "--case", c.staged, "--no-nod-write", "--verify-skill", skill.dir, ...(deps === undefined ? [] : ["--deps", String(deps)])];

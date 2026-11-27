@@ -54,6 +54,23 @@ describe("3体のセッション", () => {
   });
 });
 
+test("round two: remote filesystem URI arguments are refused before tool execution", async () => {
+  const remote = "ssh://fixture.invalid/work";
+  for (const agent of [main, ...SEATS.map(seat)]) {
+    for (const [tool, input] of [
+      ["read", { path: remote }],
+      ["grep", { path: remote, pattern: "fixture" }],
+      ["glob", { path: remote }],
+      ["lsp", { path: remote }],
+      ["write", { path: remote, content: "fixture" }],
+      ["edit", { input: `*** Begin Patch\n[${remote}#ABCD]\nREM\n*** End Patch` }],
+      ["bash", { cwd: remote, command: "pwd" }],
+      ["bash", { command: `printf fixture > ${remote}` }],
+    ] as const) expect((await call(agent, tool, input))?.block).toBe(true);
+    expect(await call(agent, "write", { path: "fixture.txt", content: remote })).toBeUndefined();
+  }
+});
+
 describe("親（メインのセッション）とほかのセッション", () => {
   test("親は担当の一覧に task と todo を足して通し、eval・MCP・custom・拡張のツールは止める", async () => {
     for (const tool of ["read", "grep", "glob", "bash", "edit", "write", "lsp", "wait", "task", "todo"]) expect(await call(main, tool)).toBeUndefined();

@@ -195,7 +195,7 @@ function judge(
     if (seat !== null) changed = compare("resolved model", obs.resolvedModels, expected.model, own, "session_init.resolvedModel") || changed;
     changed = compare("model", obs.modelChanges.map((c) => c.model), expected.model, own, "model_change") || changed;
     if (obs.modelChanges.some((c) => c.fallback === true)) own.push("fallback: resolvedModelIsFallback is true");
-    if (obs.modelChanges.length > 0 && obs.modelChanges.every((c) => c.fallback === null)) own.push("missing: model_change.resolvedModelIsFallback not recorded");
+    if (obs.modelChanges.some((c) => c.fallback === null)) own.push("missing: model_change.resolvedModelIsFallback not recorded");
     changed = compare("effort", obs.efforts, expected.effort, own, "thinking_level_change") || changed;
     const foreign = [...new Set(obs.assistantModels.filter((model) => model !== expected.model))];
     if (obs.assistantModels.length === 0) own.push("missing: no assistant message");
@@ -206,6 +206,7 @@ function judge(
     if (seat !== null || obs.exited) {
       if (obs.ended?.stopReason === "error") own.push(`error: ${obs.ended.error ?? "(no errorMessage recorded)"}`);
       else if (obs.ended !== null && obs.ended.stopReason !== "stop") own.push(`incomplete: the last assistant message ended with stop reason ${obs.ended.stopReason ?? "(none)"}`);
+      else if (seat !== null && obs.ended?.stopReason === "stop" && obs.lastText.trim() === "") own.push("missing: the seat stopped without a final reply");
     }
     reasons.push(...own.map((reason) => prefix + reason));
   }
@@ -216,6 +217,7 @@ function judge(
   if (seat !== null) {
     const assignment = normalize(readFileSync(seat.assignment, "utf8"));
     delivered = seen.length > 0 && seen.every((obs) => obs.task !== null && normalize(obs.task).includes(assignment));
+    if (seen.length > 0 && !delivered) reasons.push("missing: the seat session did not record the supplied assignment");
   }
   return {
     name,

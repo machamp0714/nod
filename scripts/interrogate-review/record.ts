@@ -102,7 +102,7 @@ export interface Guardrails {
     // tools.approval で deny にしたツール
     toolDeny: string[];
     // nod の拡張と、セッションごとに許すツールの名前
-    guard: { file: string; seatAgents: string[]; seatTools: string[]; parentTools: string[] };
+    guard: { file: string; seatAgents: string[]; seatTools: string[]; parentTools: string[]; remotePrefix: string };
     // --no-extensions と -e で読み込ませる拡張（オーバーレイの extensions と同じ）
     extensions: string[];
     // 読み込むスキル（skills.includeSkills）

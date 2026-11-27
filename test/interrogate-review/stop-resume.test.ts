@@ -220,6 +220,14 @@ describe("再開", () => {
     expect(run.stdout).toContain("前の実行の結果を使い直しました: fable、opus");
   });
 
+  test("round two: resume only reuses a result whose assignment was delivered", async () => {
+    const sb = sandbox();
+    const run = await sb.start([], { scenario: { seats: { opus: { dropAssignment: true }, astra: { error: QUOTA } } } });
+    expect(run.exitCode).toBe(1);
+    const { record } = await resumed(sb, onlyRun(sb.runDirs()));
+    expect(record.resume).toMatchObject({ decision: "reuse", reused: ["fable"], started: ["opus", "astra"] });
+  });
+
   test("review regressions: a stop log on an Issue is not a change to the review inputs", async () => {
     const sb = sandbox();
     const issue = { id: "T-1", title: "平均", description: "空の配列は 0", documents: [] };

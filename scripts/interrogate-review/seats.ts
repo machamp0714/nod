@@ -10,14 +10,14 @@
 //   担当に名指して読ませる。渡したスキルが head に無ければ、各 clone の .omp/skills/<名前> に置いて .git/info/exclude で git から外す。
 //   写したスキルの全ファイルの sha256 とスキルの版（一覧の sha256）を記録する（評価の実行は全事例で固定した版と同じことを確かめる）。渡したスキルの手順が
 //   head のコードで使えなければ、対象のコードを置き換えず未確認に残すよう担当の割り当てに書く。
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { git } from "../pstack-omp/context";
-import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { HARNESS, copy, digest } from "./harness";
 import { ReviewError, shellQuote } from "./places";
 import type { Finding } from "./findings";
 import type { Deps, Place, SeatRecord, Target, VerifySkill } from "./record";
+import { checkVerifyTree, verifySkillName } from "./verify-input";
 
 // OMP のプロジェクトのスキルの置き場（対象のリポジトリの根から）
 const SKILL_DIRS = [".omp/skills", ".agents/skills", ".claude/skills"];
@@ -37,11 +37,6 @@ function extract(repo: string, head: string, path: string, dest: string): void {
   if (proc.exitCode !== 0) throw new ReviewError(`${head}:${path} を展開できません: ${proc.stderr.toString().trim()}`);
 }
 
-function skillName(skillMd: string, fallback: string): string {
-  const name = parseFrontmatter(readFileSync(skillMd, "utf8")).name;
-  return typeof name === "string" && name.trim() !== "" ? name.trim() : fallback;
-}
-
 function rootEnv(name: string): string {
   return `${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_ROOT`;
 }
@@ -52,8 +47,7 @@ export function prepareVerifySkills(target: Target, harness: string, explicit: s
   mkdirSync(out, { recursive: true });
   const skills: VerifySkill[] = [];
   for (const dir of explicit) {
-    if (!existsSync(join(dir, "SKILL.md"))) throw new ReviewError(`--verify-skill ${dir} に SKILL.md がありません`);
-    const name = skillName(join(dir, "SKILL.md"), basename(dir));
+    const name = verifySkillName(dir, basename(dir));
     if (skills.some((s) => s.name === name)) throw new ReviewError(`--verify-skill に同じ名前 ${name} のスキルが2つあります`);
     const path = `.omp/skills/${name}`;
     const tracked = gitOr("head のファイルを読めません", target.repo, "ls-tree", "-r", "--name-only", target.head, "--", path);
@@ -61,6 +55,7 @@ export function prepareVerifySkills(target: Target, harness: string, explicit: s
       // head に同じ場所のスキルがあれば、渡したものと同じでなければならない（違えば clone の追跡しているファイルを書き換えることになる）
       const atHead = join(scratch, `head-${name}`);
       extract(target.repo, target.head, path, atHead);
+      checkVerifyTree(join(atHead, path));
       const same = Bun.spawnSync(["diff", "-r", "-q", join(atHead, path), dir], { stdout: "pipe", stderr: "pipe" }).exitCode === 0;
       if (!same) throw new ReviewError(`--verify-skill ${dir} と、head の ${path} が違います。head が持つスキルを差し替えると担当の clone の追跡するファイルが変わるので起動しません`);
     }
@@ -75,7 +70,7 @@ export function prepareVerifySkills(target: Target, harness: string, explicit: s
       if (!git(target.repo, "cat-file", "-e", `${target.head}:${path}/SKILL.md`).ok) continue;
       const tree = join(scratch, `discovered-${skills.length}`);
       extract(target.repo, target.head, path, tree);
-      const name = skillName(join(tree, path, "SKILL.md"), basename(path));
+      const name = verifySkillName(join(tree, path), basename(path));
       if (skills.some((s) => s.name === name)) continue;
       copy(join(tree, path), join(out, name));
       skills.push({ name, source: "head", path, harness: join(out, name), rootEnv: rootEnv(name), ...digest(join(out, name)) });
@@ -113,6 +108,13 @@ function makeClone(target: Target, dest: string, skills: VerifySkill[], runtimeC
   gitOr("clone を head にできません", dest, "checkout", "-q", "--detach", target.head);
   for (const skill of skills.filter((s) => s.source !== "head")) {
     const path = join(dest, skill.path);
+    for (const relative of [".omp", ".omp/skills"]) {
+      const parent = join(dest, relative);
+      const entry = lstatSync(parent, { throwIfNoEntry: false });
+      if (entry !== undefined && !entry.isDirectory()) {
+        throw new ReviewError(`verify スキルのコピー先 ${parent} は通常のディレクトリではありません`);
+      }
+    }
     if (existsSync(path)) continue;
     cpSync(skill.harness, path, { recursive: true });
     runtimeCopies.push(path);

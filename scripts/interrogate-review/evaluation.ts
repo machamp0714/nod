@@ -578,7 +578,9 @@ export function compareEvaluation(
   const misses: Comparison["misses"] = [];
   const newDetections: Comparison["newDetections"] = [];
   const detections = { verified: 0, unverifiedOnly: 0 };
-  const cases = ev.cases.map((c): CaseComparison => {
+  const evaluated = setFile.cases.filter((s) => s.division === "評価用");
+  const evaluatedIds = new Set(evaluated.map((s) => s.id));
+  const cases = ev.cases.filter((c) => evaluatedIds.has(c.id)).map((c): CaseComparison => {
     const run = c.run;
     const status = run?.status ?? "未実施";
     const complete = status === "完了";
@@ -673,7 +675,7 @@ export function compareEvaluation(
       verifySkillSame: run === null ? null : run.verifySkill.same,
     };
   });
-  const missingCases = setFile.cases.filter((s) => s.division === "評価用" && !ev.cases.some((c) => c.id === s.id)).map((s) => s.id);
+  const missingCases = evaluated.filter((s) => !ev.cases.some((c) => c.id === s.id)).map((s) => s.id);
   if (missingCases.length > 0) reasons.push(`評価用の事例のうち、この評価に無いもの: ${missingCases.join("、")}（合否は評価用の全事例で決める）`);
   // 取りこぼしは、未完了・未実施の事例の分は対応表に関わらず確定し、完了した事例の分は対応表を人が確定してから確定する
   const definite = misses.filter((m) => confirmed || cases.find((c) => c.id === m.case)!.status !== "完了");

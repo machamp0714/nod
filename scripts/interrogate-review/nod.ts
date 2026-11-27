@@ -151,6 +151,7 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
   const doc = previous.document;
   const stateProblems: string[] = [];
   if (outbox.status === "incomplete") stateProblems.push(`親の確認が途中で終わりました（${run.outputs.outbox} の workLog を参照）`);
+  if (outbox.status === "stopped" && run.stop === null) stateProblems.push(`outbox status is stopped, but no seat failure was recorded（${run.outputs.outbox} の workLog を参照）`);
   if (run.omitted.length !== 0) stateProblems.push("担当3体が揃わないため、指摘の一覧と前回レビューした版を進めません");
   const complete = outbox.status === "complete" && earlier.length === 0 && stateProblems.length === 0;
   nod.complete = complete;

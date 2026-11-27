@@ -37,16 +37,16 @@ Run the Frame section of `skill://interrogate`, with these changes.
 
 ## 1b. Rerun the known findings
 
-Do this before you start any seat; its time is part of this review. Skip it when `previous-findings.json` has no finding, or only `fixed` ones.
+Do this before you start any seat; its time is part of this review. Skip it only when `previous-findings.json` is empty.
 
-Take the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), rerun each known finding that is not `fixed` with its exact command at this run's head in the rerun workspace, then take the time again. Set each one's status:
+Take the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), rerun each known finding (including `fixed` ones) with its exact command at this run's head in the rerun workspace, then take the time again. Do not run a forbidden command, including a security vulnerability reproduction. Record why it was not run in `note`; treat its status as `undetermined` (or keep `deferred`) and keep `lastChecked` unchanged. Set each one's status:
 
 - `fixed`: only when you can still check its failure condition and the command no longer fails it. When you cannot check the condition any more, it is not fixed.
 - `open`: the failure condition still shows.
 - `undetermined`: you cannot check the failure condition at this version (the command cannot start, a step it needs is gone, its output no longer shows the condition). Say why in `note`.
 - `deferred`: only a person sets it, in the findings list. Keep a deferred finding deferred unless the rerun shows it fixed by the rule above, and record the rerun in `note`.
 
-Set `lastChecked` to the head when the rerun checked the condition; keep it otherwise. A known `fixed` finding stays fixed and is not rerun. Put each rerun under Known findings in the report.
+Set `lastChecked` to the head when the rerun checked the condition; keep it otherwise. Put each rerun and skipped check under Known findings in the report.
 
 ## 2. Fan out
 
@@ -266,7 +266,7 @@ The outbox is one JSON object: everything the launcher writes to nod after you e
 ~~~
 
 - `status`: `complete` when every seat's check is usable and you finished Verify; `stopped` when you stopped because a seat is unusable; `incomplete` otherwise, with the reason in the work log. Only a `complete` outbox changes the findings list and the last reviewed version; for the others, the launcher writes only the work log, and `findings` and `triage` are ignored.
-- `rerun`: null when the brief's previous findings list has no finding to rerun. Otherwise, the time just before the first rerun and just after the last one (take them with `date -u +%Y-%m-%dT%H:%M:%SZ`), and the IDs you reran. Both times fall inside this run.
+- `rerun`: null when the brief's previous findings list is empty. Otherwise, give the time just before and after checking the list (take them with `date -u +%Y-%m-%dT%H:%M:%SZ`) and the IDs of every known finding, including those you could not safely rerun. Both times fall inside this run.
 - `findings`: every known finding, with the status you set in "Rerun the known findings" (never drop one, never change its `id` or `firstFound`, never drop a linked Issue), then every new verified finding. A new finding has `firstFound` and `lastChecked` set to this head and `status` `open`. Leave out unverified checks and dropped findings.
 - `unverified`: the checks under Unverified, with the same IDs and details; use `[]` if there are none. Do not put them in `findings`. The evaluation uses these fields to present the entries for human mapping, not to generate a finding or a Triage Issue.
 - `origin`: null for a regular finding. For `missed`: the command at the previous reviewed version and the line of its output that shows the failure, or `unverified: <why>` when it could not run there. For `preexisting`: the command at the merge-base and the line that shows the failure.

@@ -145,6 +145,53 @@ test("review regressions: incomplete outbox returns failure even when all seats 
   expect(runJson(onlyRun(sb)).nod).toMatchObject({ complete: false, outbox: { valid: true } });
 });
 
+test("round two: a previously fixed finding still requires a rerun", async () => {
+  const sb = sandbox();
+  const previous = sb.head;
+  const seeded = withPrevious(sb, { commit: previous }, [finding("F1", { firstFound: previous, lastChecked: previous, status: "fixed" })]);
+  sb.commit({ "math.js": "export const answer = 42;\n" });
+  const run = await sb.start(["--issue", ISSUE], {
+    scenario: complete({ findings: [finding("F1", { firstFound: previous, lastChecked: previous, status: "fixed" })] }),
+  });
+  expect(run.exitCode).toBe(1);
+  expect(runJson(onlyRun(sb)).nod.outbox?.errors.join("\n")).toContain("F1");
+  expect(machine(readFileSync(seeded.path, "utf8")).reviewed?.commit).toBe(previous);
+});
+
+test("round two: a complete outbox without rerun is rejected without leaving a running record", async () => {
+  const sb = sandbox();
+  const run = await sb.start([], { scenario: { outbox: { status: "complete", head: "{{head}}", findings: [], triage: [], workLog: "Reviewed." } } });
+  expect(run.exitCode).toBe(1);
+  const record = runJson(onlyRun(sb));
+  expect(record.status).toBe("finished");
+  expect(record.nod.outbox?.errors.join("\n")).toContain("rerun");
+});
+
+test("round two: a stopped outbox without an observed seat failure still fails", async () => {
+  const sb = sandbox();
+  const run = await sb.start([], { scenario: complete({ status: "stopped", workLog: "Stopped without a seat failure." }) });
+  expect(run.exitCode).toBe(1);
+  expect(run.stdout).toContain("stopped");
+  expect(runJson(onlyRun(sb)).nod.complete).toBe(false);
+});
+
+test("round two: a generated findings list can be read after a quoted code fence in a command", async () => {
+  const sb = sandbox();
+  sb.nod({ [`--json issue show ${ISSUE}`]: issueShow([]) });
+  const previous = sb.head;
+  const f = finding("F1", { command: "printf '%s\\n' '\n```json interrogate-findings\nexample\n```\n'" });
+  expect((await sb.start(["--issue", ISSUE], { scenario: complete({ findings: [f] }) })).exitCode).toBe(0);
+  const content = readFileSync(sb.nodDocuments()[0]!.path, "utf8");
+  const body = content.slice(content.indexOf("\n") + 1);
+  sb.nod({ [`--json issue show ${ISSUE}`]: issueShow([{ id: 100, kind: "doc", title: TITLE }]) }, [{ title: TITLE, issues: [ISSUE], body }]);
+  sb.commit({ "math.js": "export const answer = 42;\n" });
+  const next = await sb.start(["--issue", ISSUE], { scenario: complete({
+    rerun: { startedAt: "{{now}}", finishedAt: "{{now}}", findings: ["F1"] },
+    findings: [{ ...f, firstFound: previous }],
+  }) });
+  expect(next.exitCode).toBe(0);
+});
+
 describe("入力の書き出しと範囲", () => {
   test("指摘の一覧の Document が無ければ1回目として PR 全体を範囲にし、既出の一覧（空）と重複確認用の Issue の一覧を入力に書く", async () => {
     const sb = sandbox();

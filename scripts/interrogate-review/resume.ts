@@ -62,7 +62,7 @@ function compare(previous: RunRecord, run: RunRecord): { compared: ResumeRecord[
 function reusable(previous: RunRecord, spec: SeatSpec): { result: SeatResult; verdict: Verdict } | null {
   const result = (previous.results ?? []).find((r) => r.name === spec.name);
   const verdict = previous.check?.seats.find((v) => v.name === spec.name);
-  if (result === undefined || verdict === undefined || verdict.verdict !== "usable") return null;
+  if (result === undefined || verdict === undefined || verdict.verdict !== "usable" || verdict.assignmentDelivered !== true) return null;
   if (!result.completed || !result.usable || result.reply === null || result.replySha256 === null || !existsSync(result.reply)) return null;
   if (sha256(readFileSync(result.reply)) !== result.replySha256) return null;
   if (result.model !== spec.model || result.effort !== spec.effort) return null;

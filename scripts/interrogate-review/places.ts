@@ -31,7 +31,7 @@ export function loadPlaces(env: Record<string, string | undefined> = process.env
 }
 
 // まだ存在しない置き場も、実在する親まで遡って別名を解く。
-function resolvedLocation(path: string): string {
+export function resolvedLocation(path: string): string {
   try {
     return realpathSync(path);
   } catch (e) {
@@ -42,7 +42,7 @@ function resolvedLocation(path: string): string {
 }
 
 // 置き場の根が、nod のデータ置き場や対象のリポジトリの中なら止める
-export function checkRoot(root: string, forbidden: string[]): void {
+export function checkRoot(root: string, forbidden: string[]): string {
   const location = resolvedLocation(resolve(root));
   for (const dir of forbidden) {
     const from = relative(resolvedLocation(resolve(dir)), location);
@@ -50,6 +50,7 @@ export function checkRoot(root: string, forbidden: string[]): void {
       throw new ReviewError(`実行ごとの置き場の根 ${root} が ${dir} の中にあります。NOD_INTERROGATE_REVIEW_ROOT で外の置き場を指してください`);
     }
   }
+  return location;
 }
 
 // 実行の ID: UTC の YYYYMMDD-HHMMSS と16進5桁

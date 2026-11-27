@@ -672,6 +672,38 @@ describe("run: 完了しなかった事例と、起動しなかった事例", ()
     expect(json.cases[0]!.causes.map((x) => x.result)).toEqual(["取りこぼし（未完了）", "見落とし（変化なし）"]);
   });
 
+  test("round two: a moved base branch does not add later commits to the evaluation clone", async () => {
+    const f = fixture();
+    const caseDir = join(f.evalDir, "inputs", CASE);
+    writeFileSync(join(caseDir, "case.md"), caseText(f.sb, f.evalDir, f.sb.base).replace(`基点の指定: \`${f.sb.base}\``, "基点の指定: `main`"));
+    writeManifest(caseDir);
+    f.sb.git(f.sb.repo, "checkout", "-q", "main");
+    const baseLater = f.sb.commit({ "fresh-base.txt": "Later base work.\n" });
+    expect((await prepare(f)).exitCode).toBe(0);
+    const ran = await f.sb.evaluate(["run", "--record", f.record, "--case", CASE, "--deps", "none"], { scenario: COMPLETE });
+    expect(ran.exitCode).toBe(0);
+    const record = runJson(evaluation(f).cases[0]!.run!.runDir!);
+    expect(record.target.base).toBe(f.sb.base);
+    for (const place of [...record.seats, record.rerun!]) {
+      expect(() => f.sb.git(place.repo, "cat-file", "-e", `${baseLater}^{commit}`)).toThrow();
+    }
+  });
+
+  test("round two: development cases cannot lower the evaluation verdict or counts", async () => {
+    const f = fixture();
+    expect((await prepare(f)).exitCode).toBe(0);
+    expect((await f.sb.evaluate(["run", "--record", f.record, "--case", CASE, "--deps", "none"], { scenario: COMPLETE })).exitCode).toBe(0);
+    expect((await f.sb.evaluate(["current", "--record", f.record, "--case", CASE, "--usage", usageJson(f, { parent: 500, agents: [100, 100] })])).exitCode).toBe(0);
+    const path = join(f.record, "evaluation.json");
+    const ev = JSON.parse(readFileSync(path, "utf8"));
+    ev.cases.push({ ...ev.cases[0], id: "case-dev", division: "開発用", run: null, current: null });
+    writeFileSync(path, JSON.stringify(ev));
+    const { json } = await compare(f, mapping(f, [{ finding: "F1", cause: "CA-1" }, { finding: "F2", cause: null }]));
+    expect(json.verdict).toBe("合格");
+    expect(json.total).toBe(1);
+    expect(json.cases.map((c) => c.id)).toEqual([CASE]);
+  });
+
   test("事例の merge-base が対象のリポジトリで求めたものと違えば、launcher は起動せず未実施として記録する", async () => {
     const f = fixture({ mergeBase: "0".repeat(40) });
     expect((await prepare(f)).exitCode).toBe(0);

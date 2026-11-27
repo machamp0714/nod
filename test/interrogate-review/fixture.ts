@@ -36,6 +36,7 @@ export interface SeatScenario {
   fallback?: boolean;
   // model_change に resolvedModelIsFallback を書かない
   noFallbackField?: boolean;
+  missingLaterFallback?: boolean;
   // セッション記録を作らない（担当が起動しなかった）
   omit?: boolean;
   // 依頼文に担当の割り当てのファイルを入れない
@@ -183,6 +184,7 @@ export function writeSessions(sessionsDir: string, run: RunJson, scenario: Scena
     if (s.changeTo !== undefined) {
       records.push({ type: "model_change", model: s.changeTo, resolvedModelIsFallback: false }, assistant(...split(s.changeTo), 10));
     }
+    if (s.missingLaterFallback) records.push({ type: "model_change", model });
     const title = seat.name[0]!.toUpperCase() + seat.name.slice(1);
     writeFileSync(join(sessionsDir, stem, `Adv${title}.jsonl`), records.map(line).join(""));
     for (let i = 1; i <= (s.restarts ?? 0); i++) writeFileSync(join(sessionsDir, stem, `Adv${title}-${i + 1}.jsonl`), records.map(line).join(""));

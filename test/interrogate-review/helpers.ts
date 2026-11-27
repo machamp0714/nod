@@ -3,7 +3,7 @@
 // 実行ごとの置き場の根、利用者のホーム、omp の偽物（fake-omp.ts）、gh の偽物、nod の偽物（fake-nod.ts）を作り、環境変数で launcher に渡す。
 // ネットワークとモデルの呼び出しはしない。harness は書き込み不可になるので、テストのファイルごとに afterAll(releaseSandboxes) で書き込みを戻し、
 // tmpdir-preload が一時ディレクトリを丸ごと消せるようにする。
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readRecord, type RunRecord } from "../../scripts/interrogate-review/record";
@@ -111,7 +111,7 @@ export interface Sandbox {
 
 // copyRepo: launcher を nod のリポジトリの写しから起動する（版管理の雛形や拡張を壊して起動しないことを確かめるため）
 export function sandbox({ copyRepo = false, launcherPrefix = [] }: { copyRepo?: boolean; launcherPrefix?: string[] } = {}): Sandbox {
-  const root = mkdtempSync(join(tmpdir(), "nod-interrogate-review-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "nod-interrogate-review-")));
   roots.push(root);
   const nodRepo = copyRepo ? join(root, "nod") : REPO;
   if (copyRepo) for (const dir of ["scripts", "omp"]) cpSync(join(REPO, dir), join(nodRepo, dir), { recursive: true });

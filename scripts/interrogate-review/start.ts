@@ -21,7 +21,7 @@
 //    Issue のないレビューは Triage への起票だけ、--no-nod-write（評価の実行）は何も書かずに書く予定を記録に残す。
 // 評価の実行（evaluate.ts の run が start --case <事例> --no-nod-write --verify-skill <固定した写し> で起動する）も、同じ1〜4を通る。違いは入力の作り方だけで、
 // 対象（基点の指定・head）と要求を評価用の事例の写しから作り（target.ts、case.ts）、nod と gh を読まず、brief に対象リポジトリのパスを書かない。
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { checkOmpVersion, loadContext } from "../pstack-omp/context";
@@ -403,11 +403,19 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   if (kase !== null && target.mergeBase !== kase.mergeBase) {
     throw new ReviewError(`評価用の事例 ${kase.dir} の merge-base ${kase.mergeBase} が、対象のリポジトリで求めた ${target.mergeBase} と違います。事例の入力を固定できないので起動しません`);
   }
-  checkRoot(places.root, [join(homedir(), ".local", "share", "nod"), resolve(ctx.workDir, ".."), target.repo]);
+  if (kase !== null) {
+    if (target.head !== kase.head) throw new ReviewError(`評価用の事例 ${kase.dir} の head は解決済みのコミット ID で固定してください`);
+    // The original base ref is used only to cross-check the recorded merge base.
+    target.base = kase.mergeBase;
+    target.baseRef = kase.mergeBase;
+  }
+  const root = checkRoot(places.root, [join(homedir(), ".local", "share", "nod"), resolve(ctx.workDir, ".."), target.repo]);
 
   const runId = newRunId();
-  const runDir = join(places.root, runId);
-  mkdirSync(runDir, { recursive: true });
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const runDir = join(root, runId);
+  mkdirSync(runDir, { mode: 0o700 });
+  if (realpathSync(runDir) !== runDir) throw new ReviewError("実行の置き場の実体が準備中に変わったため起動しません");
   const harness = join(runDir, "harness");
   const sumsPath = join(runDir, "harness.sha256");
   const out = join(runDir, "out");

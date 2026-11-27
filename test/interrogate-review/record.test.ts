@@ -63,6 +63,13 @@ describe("実行の記録", () => {
     expect(run.stdout).toContain("（書かれていません）");
   });
 
+  test("round two: a stop without a seat reply cannot advance the review", async () => {
+    const { run, record } = await review({ seats: { astra: { reply: " " } } });
+    expect(run.exitCode).toBe(1);
+    expect(record.check!.seats.find((seat) => seat.name === "astra")?.verdict).toBe("unusable");
+    expect(record.nod.complete).toBe(false);
+  });
+
   test("OS harness protection rejects writes and metadata operations in the reviewer and its child", async () => {
     const sb = sandbox({ copyRepo: true });
     const canaries = ["write", "remove", "rename", "chmod", "chflags", "xattr", "child"];
@@ -129,9 +136,17 @@ describe("担当の照合", () => {
     const [fable, opus, astra] = record.check!.seats;
     expect(fable!.reasons).toEqual(["fallback: resolvedModelIsFallback is true"]);
     expect(opus!.reasons).toEqual(["missing: model_change.resolvedModelIsFallback not recorded"]);
-    expect(astra!.reasons).toEqual(["mismatch: effort high, specified xhigh"]);
+    expect(astra!.reasons).toEqual(["mismatch: effort high, specified xhigh", "missing: the seat session did not record the supplied assignment"]);
     expect(astra!.assignmentDelivered).toBe(false);
     expect(record.problems).toContain("担当 astra の依頼文に、割り当てのファイルがそのまま入っていません");
+  });
+
+  test("round two: one missing fallback marker makes the seat unusable", async () => {
+    const { run, record } = await review({ seats: { astra: { missingLaterFallback: true } } });
+    expect(run.exitCode).toBe(1);
+    const seat = record.check!.seats.find((seat) => seat.name === "astra")!;
+    expect(seat.verdict).toBe("unusable");
+    expect(seat.reasons).toEqual(["missing: model_change.resolvedModelIsFallback not recorded"]);
   });
 
   test("親のモデル・effort も照合する", async () => {

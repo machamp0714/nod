@@ -11,7 +11,7 @@ import type { Guardrails } from "./record";
 // 仕組みでは止めない操作（親と担当への依頼文の決まりと、担当ごとの専用の置き場に頼る）。brief と報告にそのまま載るので英語
 export const NOT_ENFORCED = [
   "Network access from inside an allowed program: test runners, the app under test, repository scripts, and `curl`, `bun`, `node`, or `python` one-liners can still reach external hosts and the user's own services.",
-  "Denied commands in forms the deny patterns do not match: wrappers such as `env`, `sh -c`, `xargs`, or `nice` around denied commands other than `git push` and `gh pr`, `gh issue`, or `gh api`, command names built from variables, aliases, and commands inside script files.",
+  "Denied commands in forms the deny patterns do not match: wrappers around commands other than those covered by substring patterns, command names and SSH URLs built by shell expansion, aliases, and commands inside script files.",
   "Port 4700 and `~/.local/share/nod` when the command text does not spell them out, for example through a default setting of the program.",
   "Writes outside the protected harness copies and checksum: the target repository, another seat's directories, and the user's files stay writable using the user's account.",
   "Reads: the `read` tool can read any file of the user and fetch URLs.",
@@ -52,8 +52,9 @@ export async function loadGuardrails(harness: string, protectedTrees: string[], 
   const seatAgents = strings(guard.SEAT_AGENTS);
   const seatTools = strings(guard.SEAT_TOOLS);
   const parentTools = strings(guard.PARENT_TOOLS);
-  if (typeof guard.default !== "function" || seatAgents === undefined || seatTools === undefined || parentTools === undefined) {
-    throw new ReviewError(`nod の拡張 ${guardPath} を拡張として読めません（既定の export の関数と、SEAT_AGENTS・SEAT_TOOLS・PARENT_TOOLS の一覧が要ります）`);
+  const remotePrefix = guard.BLOCKED_REMOTE_PREFIX;
+  if (typeof guard.default !== "function" || seatAgents === undefined || seatTools === undefined || parentTools === undefined || remotePrefix !== "ssh://") {
+    throw new ReviewError(`nod の拡張 ${guardPath} を拡張として読めません（ツール一覧と SSH URL の拒否設定が必要です）`);
   }
   const patterns = record(config.bash).patterns;
   const bashDeny = (Array.isArray(patterns) ? patterns : [])
@@ -69,7 +70,7 @@ export async function loadGuardrails(harness: string, protectedTrees: string[], 
       harnessSandbox: { trees: protectedTrees, checksum },
       bashDeny,
       toolDeny,
-      guard: { file: guardPath, seatAgents, seatTools, parentTools },
+      guard: { file: guardPath, seatAgents, seatTools, parentTools, remotePrefix },
       extensions,
       includeSkills: strings(record(config.skills).includeSkills) ?? [],
     },
@@ -91,7 +92,8 @@ export function guardrailsText(g: Guardrails): string[] {
     `- macOS sandbox-exec denies filesystem writes, removal, rename, and attribute changes to the runtime harness copies and checksum for the parent and its descendants: ${code([...g.enforced.harnessSandbox.trees, g.enforced.harnessSandbox.checksum])}.`,
     `- Bash commands that match a deny pattern of the overlay \`${g.config}\`, as the whole command or as one part split at \`&&\`, \`||\`, \`;\`, \`|\`, or \`&\`: ${code(g.enforced.bashDeny)}`,
     `- Tools denied in every session: ${code(g.enforced.toolDeny)}`,
-    `- The nod guard extension \`${guard.file}\` blocks every tool not on its list, by the session's agent name and the tool name (eval, MCP tools \`mcp__*\`, custom and extension tools, also when called as a bash command). Seats ${code(guard.seatAgents)} and any other subagent: ${code(guard.seatTools)}. You, the parent: ${code(guard.parentTools)}.`,
+    `- The nod guard extension \`${guard.file}\` blocks every tool not on its list, by the session's agent name and the tool name (eval, MCP tools \`mcp__*\`, custom and extension tools). Seats ${code(guard.seatAgents)} and any other subagent: ${code(guard.seatTools)}. You, the parent: ${code(guard.parentTools)}.`,
+    `- The same extension rejects a literal \`${guard.remotePrefix}\` in filesystem tool arguments (only the path for \`write\`). This does not block general network access.`,
     `- Extensions load only from the harness (\`--no-extensions\` with ${code(g.enforced.extensions)}), and only the harness skills load.`,
     "",
     "### Not blocked by the harness (rules and each seat's own directories only)",
