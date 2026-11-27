@@ -92,7 +92,7 @@ export interface Sandbox {
   gh(responses: Record<string, string>): void;
   // 偽の nod の読み取りの応答（引数を空白で繋いだもの → 標準出力）と、前からある Document（本文はタイトルの見出しの後）。書き込みは偽物が真似る
   // （fake-nod.ts）。前からある Document を、id（100 から）とファイルの場所を付けて返す
-  nod(responses: Record<string, string>, documents?: { title: string; kind?: string; issues: string[]; body: string }[]): FakeNodDocument[];
+  nod(responses: Record<string, string | null>, documents?: { title: string; kind?: string; issues: string[]; body: string }[]): FakeNodDocument[];
   // 偽の nod が受けた呼び出し（順に）と、偽の nod の Document
   nodCalls(): FakeNodCall[];
   nodDocuments(): FakeNodDocument[];
@@ -182,7 +182,7 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
   const nodStatePath = join(nodDir, "state.json");
   const nodDocsDir = join(nodDir, "documents");
   mkdirSync(nodDocsDir, { recursive: true });
-  const setNod = (responses: Record<string, string>, documents: { title: string; kind?: string; issues: string[]; body: string }[]): FakeNodDocument[] => {
+  const setNod = (responses: Record<string, string | null>, documents: { title: string; kind?: string; issues: string[]; body: string }[]): FakeNodDocument[] => {
     const seeded = documents.map((d, i) => {
       const path = join(nodDocsDir, `seeded-${i}.md`);
       writeFileSync(path, `# ${d.title}\n${d.body}`);

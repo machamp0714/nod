@@ -78,6 +78,14 @@ export interface TriagePlan {
   duplicateCheck: string;
 }
 
+export interface UnverifiedCheck {
+  id: string;
+  title: string;
+  condition: string | null;
+  behavior: string | null;
+  reason: string;
+}
+
 // 親が書く nod の予定（out/nod-outbox.json）
 export interface Outbox {
   // complete: 3体の結果と親の確認が揃った。stopped: 担当が使えずに止まった。incomplete: それ以外で終われなかった
@@ -87,6 +95,7 @@ export interface Outbox {
   // 既出の指摘の再実行（担当の起動の前）。既出の指摘が無ければ null
   rerun: { startedAt: string; finishedAt: string; findings: string[] } | null;
   findings: Finding[];
+  unverified?: UnverifiedCheck[];
   triage: TriagePlan[];
   workLog: string;
 }
@@ -177,8 +186,25 @@ export function readOutbox(raw: string, ctx: OutboxContext): { outbox: Outbox | 
   if (o.status !== "complete") return { outbox: errors.length === 0 ? { ...o, rerun: o.rerun ?? null, findings: [], triage: [] } : null, errors };
 
   if (!Array.isArray(o.findings)) return { outbox: null, errors: [...errors, "findings must be a list"] };
-  if (!Array.isArray(o.triage)) errors.push("triage must be a list");
+  if (!Array.isArray(o.triage)) return { outbox: null, errors: [...errors, "triage must be a list"] };
   o.findings.forEach((f, i) => errors.push(...findingErrors(f, `findings[${i}]`)));
+  for (const [i, t] of o.triage.entries()) {
+    if (t === null || typeof t !== "object" || Array.isArray(t)) errors.push(`triage[${i}] is not an object`);
+  }
+  if (o.unverified !== undefined) {
+    if (!Array.isArray(o.unverified)) errors.push("unverified must be a list");
+    else {
+      const ids = new Set<string>();
+      for (const [i, u] of o.unverified.entries()) {
+        if (u === null || typeof u !== "object" || !text(u.id) || !/^U[1-9][0-9]*$/.test(u.id) || !text(u.title) || !text(u.reason)
+            || (u.condition !== null && !text(u.condition)) || (u.behavior !== null && !text(u.behavior))) {
+          errors.push(`unverified[${i}] must have a U ID, a title, a reason, and a condition and behavior (text or null)`);
+        } else if (ids.has(u.id)) errors.push(`${u.id}: the ID is used twice`);
+        else ids.add(u.id);
+      }
+    }
+  }
+  if (errors.length > 0) return { outbox: null, errors };
   const ids = o.findings.map((f) => f.id);
   for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) errors.push(`${id}: the ID is used twice`);
   for (const prev of ctx.previous) {
@@ -209,7 +235,7 @@ export function readOutbox(raw: string, ctx: OutboxContext): { outbox: Outbox | 
     }
   }
   // PR より前からある問題: まだ Issue にリンクしていないものは、どれも重複の判断（リンクか起票）が要る
-  const triage = Array.isArray(o.triage) ? o.triage : [];
+  const triage = o.triage;
   for (const f of o.findings.filter((f) => f.section === "preexisting" && (f.linkedIssues ?? []).length === 0)) {
     const plans = triage.filter((t) => t.finding === f.id);
     if (plans.length !== 1) errors.push(`${f.id}: a pre-existing problem needs exactly one triage entry (link to an existing Issue or create one in Triage)`);

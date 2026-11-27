@@ -8,9 +8,9 @@
 //                                   引数をそのまま渡すので、nod の CLI と同じ引数を受ける実行ファイルなら何でもよい（検証では verify-nod の隔離した
 //                                   nod を呼ぶ包み: `cd <nod の作業ツリー> && exec .omp/skills/verify-nod/scripts/verify-nod.ts cli <run> -- "$@"`）
 // 生成済みの pstack のスキル（NOD_DATA_DIR）と固定の記録（NOD_PSTACK_OMP_PIN）は scripts/pstack-omp と同じ環境変数で決まる。
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { within } from "../pstack-omp/places";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export class ReviewError extends Error {}
 
@@ -30,10 +30,25 @@ export function loadPlaces(env: Record<string, string | undefined> = process.env
   };
 }
 
+// まだ存在しない置き場も、実在する親まで遡って別名を解く。
+function resolvedLocation(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (e) {
+    const parent = dirname(path);
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || parent === path) throw e;
+    return join(resolvedLocation(parent), basename(path));
+  }
+}
+
 // 置き場の根が、nod のデータ置き場や対象のリポジトリの中なら止める
 export function checkRoot(root: string, forbidden: string[]): void {
+  const location = resolvedLocation(resolve(root));
   for (const dir of forbidden) {
-    if (within(root, dir)) throw new ReviewError(`実行ごとの置き場の根 ${root} が ${dir} の中にあります。NOD_INTERROGATE_REVIEW_ROOT で外の置き場を指してください`);
+    const from = relative(resolvedLocation(resolve(dir)), location);
+    if (from === "" || (!isAbsolute(from) && from !== ".." && !from.startsWith(`..${sep}`))) {
+      throw new ReviewError(`実行ごとの置き場の根 ${root} が ${dir} の中にあります。NOD_INTERROGATE_REVIEW_ROOT で外の置き場を指してください`);
+    }
   }
 }
 

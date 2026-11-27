@@ -75,6 +75,76 @@ function machine(text: string): { reviewed: Record<string, unknown> | null; roun
 
 const complete = (outbox: Record<string, unknown>): Scenario => ({ outbox: { status: "complete", head: "{{head}}", rerun: null, triage: [], workLog: "Reviewed.", ...outbox } });
 
+test("review regressions: use the canonical Issue ID and find a prior list even if its title has legacy casing", async () => {
+  const sb = sandbox();
+  const previous = sb.head;
+  const legacyTitle = TITLE.toLowerCase();
+  const seeded = sb.nod({
+    "--json issue show t-1": issueShow([{ id: 100, kind: "doc", title: legacyTitle }]),
+    "--json issue list": JSON.stringify([{ id: ISSUE, title: "Current", status: "in_progress" }]),
+  }, [{ title: legacyTitle, issues: [ISSUE], body: previousBody({
+    version: 1, issue: "t-1",
+    reviewed: { commit: previous, baseRef: "main", base: sb.base, mergeBase: sb.base, runId: "prior", round: 1, at: "2026-11-26T00:00:00Z" },
+    rounds: [], findings: [],
+  }) }])[0]!;
+  const head = sb.commit({ "math.js": "export const answer = 42;\n" });
+  const run = await sb.start(["--issue", "t-1"], { scenario: complete({ findings: [] }) });
+  const record = runJson(onlyRun(sb));
+  expect(run.exitCode).toBe(0);
+  expect(record.target).toMatchObject({ issue: ISSUE, scope: "since-previous" });
+  expect(readFileSync(join(record.runDir, "inputs/known-issues.json"), "utf8").trim()).toBe("[]");
+  expect(machine(readFileSync(seeded.path, "utf8")).reviewed).toMatchObject({ commit: head });
+  expect(writes(sb.nodCalls())[0]!.argv[5]).toBe(ISSUE);
+});
+
+test("review regressions: a human edit during the review is not overwritten", async () => {
+  const sb = sandbox();
+  const seeded = withPrevious(sb, { commit: sb.head }, []);
+  const edited = `${readFileSync(seeded.path, "utf8")}\n利用者が追記した理由\n`;
+  sb.commit({ "math.js": "export const answer = 42;\n" });
+  const run = await sb.start(["--issue", ISSUE], {
+    scenario: { ...complete({ findings: [] }), editFindingsDocument: { path: seeded.path, content: edited } },
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stdout).toContain("Document 100");
+  expect(readFileSync(seeded.path, "utf8")).toBe(edited);
+});
+
+test("review regressions: a failed relation is not saved as a linked Issue", async () => {
+  const sb = sandbox();
+  sb.nod({
+    [`--json issue show ${ISSUE}`]: issueShow([]),
+    "--json issue relate T-1 --related=T-9": null,
+  });
+  const run = await sb.start(["--issue", ISSUE], { scenario: complete({
+    findings: [finding("F1", { section: "preexisting", origin: "fails at the base" })],
+    triage: [{ finding: "F1", action: "link", issue: "T-9", duplicateCheck: "T-9 has the same cause" }],
+  }) });
+  expect(run.exitCode).toBe(1);
+  const doc = sb.nodDocuments().find((d) => d.issues.includes(ISSUE))!;
+  expect(machine(readFileSync(doc.path, "utf8")).findings[0]!.linkedIssues).toEqual([]);
+});
+
+test.each([
+  { findings: [null], triage: [] },
+  { findings: [], triage: [null] },
+])("review regressions: malformed outbox elements become validation errors", async (invalid) => {
+  const sb = sandbox();
+  const run = await sb.start([], { scenario: complete(invalid) });
+  expect(run.exitCode).toBe(1);
+  const record = runJson(onlyRun(sb));
+  expect(record.status).not.toBe("running");
+  expect(record.nod.outbox).toMatchObject({ valid: false });
+  expect(record.nod.outbox?.errors.join("\n")).toContain("not an object");
+});
+
+test("review regressions: incomplete outbox returns failure even when all seats responded", async () => {
+  const sb = sandbox();
+  const run = await sb.start([], { scenario: complete({ status: "incomplete", workLog: "Verification did not finish." }) });
+  expect(run.exitCode).toBe(1);
+  expect(runJson(onlyRun(sb)).nod).toMatchObject({ complete: false, outbox: { valid: true } });
+});
+
 describe("入力の書き出しと範囲", () => {
   test("指摘の一覧の Document が無ければ1回目として PR 全体を範囲にし、既出の一覧（空）と重複確認用の Issue の一覧を入力に書く", async () => {
     const sb = sandbox();

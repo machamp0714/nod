@@ -3,8 +3,27 @@
 // 担当は親のセッションのファイル名と同じ名前のディレクトリの下に、session_init（agent・resolvedModel・task）を持つ。
 // assistant のメッセージは stopReason を持ち、担当の最終返答は stopReason が stop の最後のメッセージの本文。回復しなかった失敗は、
 // 最後のメッセージが stopReason error と errorMessage を持つ（OMP の session.md）。
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export function waitForFile(path: string): Promise<void> {
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  const timeout = AbortSignal.timeout(8000);
+  const watcher = watch(dirname(path), check);
+  function check() {
+    if (!existsSync(path)) return;
+    watcher.close();
+    timeout.removeEventListener("abort", expired);
+    resolve();
+  }
+  function expired() {
+    watcher.close();
+    reject(new Error(`test did not create ${path}`));
+  }
+  timeout.addEventListener("abort", expired, { once: true });
+  check();
+  return promise;
+}
 
 export interface SeatScenario {
   // 既定は run.json の指定のモデル・effort
@@ -39,6 +58,8 @@ export interface Scenario {
   outputs?: boolean;
   // nod の予定の中身（既定は、指摘なしで終わった回）。文字列ならそのまま書く。値の文字列の {{head}} はこの回の head、{{now}} は書いた時刻に置き換える
   outbox?: Record<string, unknown> | string;
+  editFindingsDocument?: { path: string; content: string };
+  pause?: { started: string; release: string };
   // harness のファイルを書き換える
   tamper?: boolean;
   exit?: number;

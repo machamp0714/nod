@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { counts, documentName, documentTitle, type Finding, type FindingsList, type Outbox, readOutbox, renderList, renderPrReport, type Round } from "./findings";
-import { runTool, type ToolResult } from "./places";
+import { runTool, sha256, type ToolResult } from "./places";
 import type { NodOperation, NodRecord, RunRecord } from "./record";
 import { PREVIOUS_FINDINGS, type PreviousFindings } from "./target";
 
@@ -92,13 +92,13 @@ class Writer {
 function workLogText(run: RunRecord, outbox: Outbox, round: Round, nod: NodRecord): string {
   const t = run.target;
   const head = [
-    `interrogate review ${run.runId}（受入評価の前で、採用されていない）: ${outbox.status === "complete" ? "完了" : outbox.status === "stopped" ? "止まりました" : "終われませんでした"}`,
+    `interrogate review ${run.runId}（受入評価の前で、採用されていない）: ${round.complete ? "完了" : outbox.status === "stopped" ? "止まりました" : "終われませんでした"}`,
     `範囲: ${round.round} 回目、${t.scope === "whole-pr" ? `PR 全体（${t.range}。理由: ${t.scopeReasons.join("; ")}）` : `前回レビューした版からの差分（${t.range}）`}`,
   ];
   if (nod.counts !== null) {
     const c = nod.counts;
     const created = nod.triage.filter((x) => x.action === "create").map((x) => x.issue ?? `${x.finding}（未起票）`);
-    const linked = nod.triage.filter((x) => x.action === "link").map((x) => x.issue!);
+    const linked = nod.triage.filter((x) => x.action === "link" && x.issue !== null).map((x) => x.issue!);
     head.push(
       `指摘: 残っている ${c.open}、判定できない ${c.undetermined}、見送り ${c.deferred}、直った ${c.fixed}（この回に新しく見つけた ${c.new}）`,
       `前回のレビューが見逃した指摘: ${c.missed} 件`,
@@ -117,6 +117,12 @@ function workLogText(run: RunRecord, outbox: Outbox, round: Round, nod: NodRecor
   if ([...text].length <= WORK_LOG_MAX) return text;
   const mark = `…（作業ログの上限 ${WORK_LOG_MAX} 字で切りました。全文は ${run.outputs.outbox}）`;
   return [...text].slice(0, WORK_LOG_MAX - [...mark].length).join("") + mark;
+}
+
+function checkDocumentUnchanged(doc: NonNullable<PreviousFindings["document"]>): void {
+  if (sha256(readFileSync(doc.path)) !== doc.sha256) {
+    throw new Error(`指摘の一覧の Document ${doc.id} がレビューの実行中に変わったので、上書きしません`);
+  }
 }
 
 // 仕上げで nod に書く。run.nod と out/ の指摘の一覧・PR の本文用の報告を埋め、人が見るべきことを返す。earlier はここまでに見つかった人が見るべきこと
@@ -142,8 +148,20 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
     return [`nod の予定 ${run.outputs.outbox} が決まりに合わないので、nod に書かず指摘の一覧も作りませんでした（既出の指摘の再実行の時刻を含む）: ${errors.join("; ")}`];
   }
 
-  const complete = outbox.status === "complete" && earlier.length === 0;
+  const doc = previous.document;
+  const stateProblems: string[] = [];
+  if (outbox.status === "incomplete") stateProblems.push(`親の確認が途中で終わりました（${run.outputs.outbox} の workLog を参照）`);
+  if (run.omitted.length !== 0) stateProblems.push("担当3体が揃わないため、指摘の一覧と前回レビューした版を進めません");
+  const complete = outbox.status === "complete" && earlier.length === 0 && stateProblems.length === 0;
   nod.complete = complete;
+  if (complete && nod.mode === "issue" && doc !== null) {
+    try {
+      checkDocumentUnchanged(doc);
+    } catch (e) {
+      nod.complete = false;
+      return [`指摘の一覧の Document ${doc.id} の更新を中止しました: ${(e as Error).message}`];
+    }
+  }
   const writer = new Writer(nodBin, t.repo, nod.mode === "off");
   const issue = t.issue;
   const findings: Finding[] = complete ? outbox.findings.map((f) => ({ ...f, linkedIssues: [...f.linkedIssues] })) : previous.findings;
@@ -156,10 +174,12 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
         if (id !== null) f.linkedIssues.push(id);
         nod.triage.push({ finding: f.id, action: "create", issue: id });
       } else {
-        if (issue === null) writer.note("triage-link", [], null, "recorded", `Issue のないレビューなので関連付けず、${f.id} に ${plan.issue} を記録しました`);
-        else writer.call("issue-relate", ["--json", "issue", "relate", issue, `--related=${plan.issue}`]);
-        f.linkedIssues.push(plan.issue!);
-        nod.triage.push({ finding: f.id, action: "link", issue: plan.issue! });
+        const id = plan.issue!;
+        let linked = true;
+        if (issue === null) writer.note("triage-link", [], null, "recorded", `Issue のないレビューなので関連付けず、${f.id} に ${id} を記録しました`);
+        else linked = writer.call("issue-relate", ["--json", "issue", "relate", issue, `--related=${id}`]) !== null;
+        if (linked) f.linkedIssues.push(id);
+        nod.triage.push({ finding: f.id, action: "link", issue: linked ? id : null });
       }
     }
     const known = new Set(previous.findings.map((f) => f.id));
@@ -184,7 +204,6 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
   writeFileSync(run.outputs.prReport, renderPrReport(findings, { runId: run.runId, issue, head: t.head, round, seats, findingsFile: run.outputs.findings, report: run.outputs.report }));
 
   if (issue !== null && complete) {
-    const doc = previous.document;
     if (doc === null) {
       const created = writer.call("doc-create", ["--json", "doc", "create", documentName(issue), "--title", title, "--kind", "doc", "--issue", issue, "--body", "-"], body);
       nod.document = { id: typeof created?.id === "number" ? created.id : null, path: typeof created?.path === "string" ? created.path : null, created: true };
@@ -192,6 +211,7 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
       const op = writer.note("doc-update", [doc.path], content, "written", null);
       if (op.status === "written") {
         try {
+          if (outbox.triage.length !== 0) checkDocumentUnchanged(doc);
           writeFileSync(doc.path, content);
           op.id = doc.id;
         } catch (e) {
@@ -222,5 +242,5 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
     nod.workLog = { id: typeof logged?.id === "number" ? logged.id : null, text };
   }
   nod.operations = writer.operations;
-  return writer.problems;
+  return [...stateProblems, ...writer.problems];
 }

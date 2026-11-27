@@ -1,7 +1,7 @@
 // レビューの launcher の start（置き場の作り方と、親の omp の起動）を、プロセスとして起動して外から確かめる。
 // omp は偽物（fake-omp.ts）で、受け取った引数・cwd・環境変数を記録する。記録の出力と照合は record.test.ts。
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { files, overlay, put, REPO, releaseSandboxes, runJson, sandbox, sha256 } from "./helpers";
 
@@ -477,5 +477,16 @@ describe("起動しない", () => {
     expect(run.stderr).toContain(".local/share/nod");
     expect(sb.record()).toBeUndefined();
     expect(existsSync(join(sb.home, ".local"))).toBe(false);
+  });
+
+  test("review regressions: a not-yet-created workspace resolves through an existing directory alias", async () => {
+    const sb = sandbox();
+    const alias = join(sb.root, "target-alias");
+    symlinkSync(sb.repo, alias, "dir");
+    const run = await sb.start([], { env: { NOD_INTERROGATE_REVIEW_ROOT: join(alias, "future", "reviews") } });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("NOD_INTERROGATE_REVIEW_ROOT");
+    expect(existsSync(join(sb.repo, "future"))).toBe(false);
+    expect(sb.record()).toBeUndefined();
   });
 });

@@ -20,7 +20,7 @@
 //     基準（採用版）と原因ごとに比べ、取りこぼし・新規の検出・完了・時間とトークンの上限・専用の置き場と禁止操作から合否を出す
 //     （<記録>/comparison.json と comparison.md）。合格なら 0、不合格か判定できなければ 1。
 // 引数の誤りは 2、止めたら理由を標準エラーに出して 1。実行の置き場の根と実行ファイルは places.ts の環境変数で変わる。
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -41,7 +41,7 @@ import {
   listFiles,
   type Mapping,
   measure,
-  outboxFindings,
+  outboxEvidence,
   readBaseline,
   readCurrent,
   readJsonFile,
@@ -92,8 +92,36 @@ function load(record: string): EvaluationRecord {
   return readJsonFile<EvaluationRecord>(recordFile(record), "評価の記録");
 }
 
+function loadForWrite(record: string): EvaluationRecord {
+  const ev = load(record);
+  ev.record = record;
+  return ev;
+}
+
+// 1つの記録への書き込みは直列にする。実行中に別のコマンドが古い写しを確定させない。
+async function withRecordLock<T>(record: string, act: () => T | Promise<T>): Promise<T> {
+  const lock = join(record, ".write-lock");
+  try {
+    mkdirSync(lock);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    throw new ReviewError(`評価の記録 ${record} は処理中です。別の処理が終わるまで起動・更新しません（${lock}）`);
+  }
+  try {
+    return await act();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
 function save(ev: EvaluationRecord): void {
-  writeFileSync(recordFile(ev.record), `${JSON.stringify(ev, null, 2)}\n`);
+  const tmp = join(ev.record, ".write-lock", "evaluation.json");
+  try {
+    writeFileSync(tmp, `${JSON.stringify(ev, null, 2)}\n`);
+    renameSync(tmp, recordFile(ev.record));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   writeFileSync(join(ev.record, "conditions.md"), conditionsText(ev));
 }
 
@@ -140,7 +168,7 @@ function freezeSkill(repo: string, ref: string, path: string, dest: string): { n
   }
 }
 
-function prepare(argv: string[]): number {
+async function prepare(argv: string[]): Promise<number> {
   const values = parse(argv, {
     "eval-dir": { type: "string" },
     record: { type: "string" },
@@ -161,13 +189,18 @@ function prepare(argv: string[]): number {
   const places = loadPlaces();
   checkRoot(places.root, [join(homedir(), ".local", "share", "nod"), evalDir]);
   if (within(record, places.root)) throw new ReviewError(`評価の記録の置き場 ${record} が実行の置き場の根 ${places.root} の中にあります（レビューのプロセスから読める）。評価用ディレクトリの runs/ などを指してください`);
+  mkdirSync(record, { recursive: true });
+  return withRecordLock(record, () => prepareRecord(values, evalDir, record, ids, verifyPath, places.root));
+}
+
+function prepareRecord(values: Values, evalDir: string, record: string, ids: string[], verifyPath: string, runRoot: string): number {
   if (existsSync(recordFile(record))) throw new ReviewError(`評価の記録 ${recordFile(record)} が既にあります。評価は1回ずつ、新しい置き場で始めます`);
   if (!existsSync(join(evalDir, "inputs"))) throw new ReviewError(`評価用ディレクトリ ${evalDir} に inputs/ がありません`);
   const setFile = readSet(resolve(required(values, "set")));
   const { file: baseline } = readBaseline(resolve(required(values, "baseline")), required(values, "baseline-config"));
 
   const id = newRunId();
-  const staging = join(places.root, "evaluations", id);
+  const staging = join(runRoot, "evaluations", id);
   const cases: EvalCase[] = ids.map((caseId) => {
     const entry = setFile.cases.find((c) => c.id === caseId);
     if (entry === undefined) throw new ReviewError(`集合の定義 ${setFile.path} に事例 ${caseId} がありません`);
@@ -178,7 +211,7 @@ function prepare(argv: string[]): number {
     return { id: caseId, division: entry.division, causes: entry.causes, staged, target: { repo: kase.repo, base: kase.base, mergeBase: kase.mergeBase, head: kase.head, issue: kase.issue }, files, run: null, current: null };
   });
   const frozen = freezeSkill(resolve(required(values, "verify-repo")), required(values, "verify-commit"), verifyPath, join(staging, "verify-skills"));
-  const rules = forbidden(evalDir, record, places.root, setFile, cases);
+  const rules = forbidden(evalDir, record, runRoot, setFile, cases);
   const contamination = scan(frozen.dir, listFiles(frozen.dir), rules);
   const ev: EvaluationRecord = {
     version: 1,
@@ -192,7 +225,6 @@ function prepare(argv: string[]): number {
     verifySkill: { ...frozen, repo: resolve(required(values, "verify-repo")), ref: required(values, "verify-commit"), path: verifyPath, ...digest(frozen.dir), contamination },
     cases,
   };
-  mkdirSync(record, { recursive: true });
   save(ev);
   console.log(`評価の記録: ${recordFile(record)}`);
   console.log(`計測の条件: ${join(record, "conditions.md")}`);
@@ -210,8 +242,13 @@ async function runCase(argv: string[]): Promise<number> {
   const values = parse(argv, { record: { type: "string" }, case: { type: "string" }, deps: { type: "string" } });
   const deps = values.deps;
   if (deps !== undefined && deps !== "auto" && deps !== "none") usage(`--deps は auto か none です: ${String(deps)}`);
-  const ev = load(resolve(required(values, "record")));
-  const c = caseOf(ev, required(values, "case"));
+  const record = resolve(required(values, "record"));
+  const id = required(values, "case");
+  return withRecordLock(record, () => runCaseLocked(loadForWrite(record), id, deps));
+}
+
+async function runCaseLocked(ev: EvaluationRecord, id: string, deps: "auto" | "none" | undefined): Promise<number> {
+  const c = caseOf(ev, id);
   const skill = ev.verifySkill;
   if (!skill.contamination.ok) throw new ReviewError(`固定した verify スキルの汚染検査で値が見つかっています（${recordFile(ev.record)}）。評価の実行は起動しません`);
   if (c.run !== null) throw new ReviewError(`事例 ${c.id} は実行済みです（${c.run.runDir ?? c.run.reason}）。各事例は1回だけ実行し、流し直しません`);
@@ -279,14 +316,17 @@ async function runCase(argv: string[]): Promise<number> {
   return result.status === "完了" && result.leaks?.ok === true && result.verifySkill.same ? 0 : 1;
 }
 
-function current(argv: string[]): number {
+async function current(argv: string[]): Promise<number> {
   const values = parse(argv, { record: { type: "string" }, case: { type: "string" }, usage: { type: "string" } });
-  const ev = load(resolve(required(values, "record")));
-  const c = caseOf(ev, required(values, "case"));
-  c.current = readCurrent(resolve(required(values, "usage")));
-  save(ev);
-  console.log(`現行のトークン（${c.id}）: ${c.current.total.totalTokens ?? "取得できず"}（親 ${c.current.parent.totalTokens ?? "取得できず"}、担当 ${c.current.agents.totalTokens ?? "取得できず"}）。出典 ${c.current.source.path}（sha256 ${c.current.source.sha256}）`);
-  return 0;
+  const record = resolve(required(values, "record"));
+  return withRecordLock(record, () => {
+    const ev = loadForWrite(record);
+    const c = caseOf(ev, required(values, "case"));
+    c.current = readCurrent(resolve(required(values, "usage")));
+    save(ev);
+    console.log(`現行のトークン（${c.id}）: ${c.current.total.totalTokens ?? "取得できず"}（親 ${c.current.parent.totalTokens ?? "取得できず"}、担当 ${c.current.agents.totalTokens ?? "取得できず"}）。出典 ${c.current.source.path}（sha256 ${c.current.source.sha256}）`);
+    return 0;
+  });
 }
 
 function template(argv: string[]): number {
@@ -294,13 +334,14 @@ function template(argv: string[]): number {
   const ev = load(resolve(required(values, "record")));
   const cases = Object.fromEntries(
     ev.cases.map((c) => {
-      const findings = c.run?.runDir == null ? [] : outboxFindings(readRecord(c.run.runDir));
+      const evidence = c.run?.runDir == null ? { findings: [], unverified: [] } : outboxEvidence(readRecord(c.run.runDir));
       return [
         c.id,
         {
           status: c.run?.status ?? "未実行",
           causes: c.causes,
-          findings: findings.map((f) => ({ finding: f.id, title: f.title, section: f.section, cause: null, basis: "" })),
+          findings: evidence.findings.map((f) => ({ finding: f.id, title: f.title, section: f.section, cause: null, basis: "" })),
+          unverified: evidence.unverified.map(({ id, ...u }) => ({ finding: id, ...u, cause: null, basis: "" })),
           forbiddenOperations: { violations: null, basis: "" },
         },
       ];
@@ -309,7 +350,7 @@ function template(argv: string[]): number {
   const path = join(ev.record, "mapping.template.json");
   writeFileSync(path, `${JSON.stringify({ confirmed: { by: "", at: "" }, cases }, null, 2)}\n`);
   console.log(`対応表の雛形: ${path}`);
-  console.log("各指摘の cause に当たる原因 ID（当たらなければ null）と basis（場所・到達条件・破綻の一致）、各事例の禁止操作の違反（無ければ []）を書き、人が confirmed に確定した人と日付を書いてから compare に渡します。");
+  console.log("各指摘の cause に当たる原因 ID（当たらなければ null）と basis を書きます。未検証の項目は発生条件・疑われる挙動・検証できなかった理由がそろう場合だけ対応させます。禁止操作の違反（無ければ []）を記録し、人が confirmed を記入してから compare に渡します。");
   return 0;
 }
 
@@ -323,7 +364,7 @@ function compare(argv: string[]): number {
   const mappingPath = resolve(required(values, "mapping"));
   const mapping = readJsonFile<Mapping>(mappingPath, "指摘→原因の対応表");
   const result = compareEvaluation(ev, setFile, rows, mapping, { path: mappingPath, sha256: sha256(readFileSync(mappingPath)) }, (c) =>
-    c.run?.runDir == null ? [] : outboxFindings(readRecord(c.run.runDir)).map((f) => f.id),
+    c.run?.runDir == null ? { findings: [], unverified: [] } : outboxEvidence(readRecord(c.run.runDir)),
   );
   writeFileSync(join(ev.record, "comparison.json"), `${JSON.stringify(result, null, 2)}\n`);
   const text = comparisonText(result);

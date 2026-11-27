@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { within } from "../pstack-omp/places";
+import type { UnverifiedCheck } from "./findings";
 import { ReviewError, sha256 } from "./places";
 import type { RunRecord } from "./record";
 
@@ -156,9 +157,19 @@ export interface EvaluationRecord {
   cases: EvalCase[];
 }
 
+interface CauseMapping {
+  finding?: string;
+  cause?: string | null;
+  basis?: string;
+}
+
 export interface Mapping {
   confirmed?: { by?: string; at?: string };
-  cases?: Record<string, { findings?: { finding?: string; cause?: string | null; basis?: string }[]; forbiddenOperations?: { violations?: string[] | null; basis?: string } }>;
+  cases?: Record<string, {
+    findings?: CauseMapping[];
+    unverified?: CauseMapping[];
+    forbiddenOperations?: { violations?: string[] | null; basis?: string };
+  }>;
 }
 
 export interface CaseComparison {
@@ -176,10 +187,12 @@ export interface CaseComparison {
     baselineDetected: boolean | null;
     newDetected: boolean;
     findings: string[];
+    unverified: string[];
     result: string;
   }[];
   // 既知の原因に当たらない指摘（誤検出かどうかは評価しない）
   unmatched: string[];
+  unmatchedUnverified: string[];
   time: { durationMs: number | null; limitMs: number; within: boolean | null };
   tokens: { new: number | null; current: number | null; limit: number | null; within: boolean | null };
   isolation: CaseRun["isolation"];
@@ -199,6 +212,7 @@ export interface Comparison {
   missingCases: string[];
   misses: { case: string; cause: string }[];
   newDetections: { case: string; cause: string }[];
+  detections: { verified: number; unverifiedOnly: number };
   completed: number;
   total: number;
   verdict: "合格" | "不合格" | "判定できない";
@@ -307,12 +321,12 @@ export function forbidden(evalDir: string, record: string, runRoot: string, setF
   });
   const runsDir = join(evalDir, "runs");
   const runIds = [
-    ...(existsSync(runsDir) ? readdirSync(runsDir).filter((name) => join(runsDir, name) !== record) : []),
+    ...(existsSync(runsDir) ? readdirSync(runsDir) : []),
     ...[setFile.path, ...oracles.map(({ c }) => join(evalDir, "oracle", `${c.id}.md`))]
       .filter((path) => existsSync(path))
       .flatMap((path) => [...readFileSync(path, "utf8").matchAll(/runs\/([A-Za-z0-9][A-Za-z0-9._-]*)/g)].map((m) => m[1]!)),
     ...(existsSync(runRoot) ? readdirSync(runRoot).filter((name) => RUN_ID.test(name)) : []),
-  ].filter((id) => /\d{4}/.test(id) && !id.endsWith(".md"));
+  ].filter((id) => !id.endsWith(".md") && join(runsDir, id) !== record);
   return [
     { item: "評価用ディレクトリのパス", kind: "literal", values: unique(paths) },
     { item: "正解（原因 ID）", kind: "literal", values: unique(causes) },
@@ -533,15 +547,16 @@ export function isolation(run: RunRecord): CaseRun["isolation"] {
   return { ok: problems.length === 0, problems };
 }
 
-// 親の予定（out/nod-outbox.json）の指摘
-export function outboxFindings(run: RunRecord): { id: string; title: string; section: string }[] {
-  if (!existsSync(run.outputs.outbox)) return [];
-  try {
-    const parsed = JSON.parse(readFileSync(run.outputs.outbox, "utf8")) as { findings?: { id?: unknown; title?: unknown; section?: unknown }[] };
-    return (parsed.findings ?? []).map((f) => ({ id: String(f.id), title: String(f.title ?? ""), section: String(f.section ?? "") }));
-  } catch {
-    return [];
-  }
+interface ReviewEvidence {
+  findings: { id: string; title: string; section: string }[];
+  unverified: UnverifiedCheck[];
+}
+
+// 確認した指摘と未検証の報告を別々に照合する。
+export function outboxEvidence(run: RunRecord): ReviewEvidence {
+  if (!existsSync(run.outputs.outbox) || run.nod.outbox?.valid === false) return { findings: [], unverified: [] };
+  const parsed = readJsonFile<Partial<ReviewEvidence>>(run.outputs.outbox, "親の予定");
+  return { findings: parsed.findings ?? [], unverified: parsed.unverified ?? [] };
 }
 
 // ---- 比較 ----
@@ -552,7 +567,7 @@ export function compareEvaluation(
   baseline: BaselineRow[],
   mapping: Mapping,
   mappingSource: { path: string; sha256: string },
-  findingsOf: (c: EvalCase) => string[],
+  evidenceOf: (c: EvalCase) => ReviewEvidence,
 ): Comparison {
   const failures: string[] = [];
   const reasons: string[] = [];
@@ -562,23 +577,47 @@ export function compareEvaluation(
   if (!confirmed) reasons.push("指摘→原因の対応表を人が確定していません（confirmed.by と confirmed.at が空）");
   const misses: Comparison["misses"] = [];
   const newDetections: Comparison["newDetections"] = [];
+  const detections = { verified: 0, unverifiedOnly: 0 };
   const cases = ev.cases.map((c): CaseComparison => {
     const run = c.run;
     const status = run?.status ?? "未実施";
     const complete = status === "完了";
     const entry = mapping.cases?.[c.id];
-    const entries = complete ? (entry?.findings ?? []) : [];
-    if (complete) {
-      const known = findingsOf(c);
-      const mapped = entries.map((e) => String(e.finding));
-      for (const id of known.filter((id) => !mapped.includes(id))) reasons.push(`${c.id}: 指摘 ${id} が対応表にありません`);
-      for (const id of mapped.filter((id) => !known.includes(id))) reasons.push(`${c.id}: 対応表の ${id} は、この事例の指摘にありません`);
-      for (const e of entries) if (e.cause != null && !c.causes.some((x) => x.id === e.cause)) reasons.push(`${c.id}: 対応表の ${e.finding} の原因 ${e.cause} は、この事例の原因にありません`);
-    }
+    const evidence = complete ? evidenceOf(c) : null;
+    const validate = (label: string, known: string[], mapped: CauseMapping[]): CauseMapping[] => {
+      const valid = new Set(known);
+      const seen = new Set<string>();
+      const entries: CauseMapping[] = [];
+      for (const e of mapped) {
+        const id = String(e.finding);
+        if (!valid.has(id)) reasons.push(`${c.id}: 対応表の ${id} は、この事例の${label}にありません`);
+        else if (seen.has(id)) reasons.push(`${c.id}: 対応表の ${id} が重複しています`);
+        else if (e.cause != null && !c.causes.some((x) => x.id === e.cause)) reasons.push(`${c.id}: 対応表の ${id} の原因 ${e.cause} は、この事例の原因にありません`);
+        else entries.push(e);
+        seen.add(id);
+      }
+      for (const id of known) if (!seen.has(id)) reasons.push(`${c.id}: ${label} ${id} が対応表にありません`);
+      return entries;
+    };
+    const entries = evidence === null ? [] : validate("指摘", evidence.findings.map((f) => f.id), entry?.findings ?? []);
+    const unverifiedById = new Map(evidence?.unverified.map((u) => [u.id, u]));
+    const unverifiedEntries = evidence === null ? [] : validate("未検証の項目", [...unverifiedById.keys()], entry?.unverified ?? []);
+    const eligible = unverifiedEntries.filter((e) => {
+      if (e.cause == null) return false;
+      const u = unverifiedById.get(e.finding!)!;
+      if (u.condition?.trim() && u.behavior?.trim() && u.reason?.trim() && e.basis?.trim()) return true;
+      reasons.push(`${c.id}: ${u.id} は発生条件・疑われる挙動・検証できなかった理由・対応の根拠のいずれかがないため、未検証の検知に数えません`);
+      return false;
+    });
     const causes = c.causes.map((cause) => {
       const row = baseline.find((r) => r.case === c.id && r.cause === cause.id) ?? null;
       const findings = entries.filter((e) => e.cause === cause.id).map((e) => String(e.finding));
-      const newDetected = findings.length > 0;
+      const unverified = eligible.filter((e) => e.cause === cause.id).map((e) => String(e.finding));
+      const newDetected = findings.length > 0 || unverified.length > 0;
+      if (cause.kind !== "対照") {
+        if (findings.length > 0) detections.verified++;
+        else if (unverified.length > 0) detections.unverifiedOnly++;
+      }
       let baselineDetected: boolean | null = null;
       let result: string;
       if (cause.kind === "対照") {
@@ -596,7 +635,7 @@ export function compareEvaluation(
           newDetections.push({ case: c.id, cause: cause.id });
         } else result = "見落とし（変化なし）";
       }
-      return { id: cause.id, kind: cause.kind, serious: cause.serious, baseline: row?.value ?? null, baselineRef: row?.ref ?? null, baselineDetected, newDetected, findings, result };
+      return { id: cause.id, kind: cause.kind, serious: cause.serious, baseline: row?.value ?? null, baselineRef: row?.ref ?? null, baselineDetected, newDetected, findings, unverified, result };
     });
     const durationMs = run?.measure?.durationMs ?? null;
     const time = { durationMs, limitMs: TIME_LIMIT_MS, within: durationMs === null ? null : durationMs <= TIME_LIMIT_MS };
@@ -625,6 +664,7 @@ export function compareEvaluation(
       runDir: run?.runDir ?? null,
       causes,
       unmatched: entries.filter((e) => e.cause == null).map((e) => String(e.finding)),
+      unmatchedUnverified: unverifiedEntries.filter((e) => e.cause == null).map((e) => String(e.finding)),
       time,
       tokens,
       isolation: run?.isolation ?? null,
@@ -655,6 +695,7 @@ export function compareEvaluation(
     missingCases,
     misses,
     newDetections,
+    detections,
     completed: cases.filter((c) => c.status === "完了").length,
     total: cases.length,
     verdict,
@@ -755,6 +796,8 @@ export function comparisonText(c: Comparison): string {
     ...c.reasons.map((r) => `  - 判定できない理由: ${r}`),
     `- 対応表: \`${c.mapping.path}\`（sha256 \`${c.mapping.sha256}\`）、確定: ${c.mapping.confirmed === null ? "人の確定前（仮）" : `${c.mapping.confirmed.by}（${c.mapping.confirmed.at}）`}`,
     `- 基準: ${c.set.adopted ?? "-"}（\`${c.baseline.path}\` の \`${c.baseline.config}\`）`,
+    `- 確定指摘で検出: ${c.detections.verified} 件`,
+    `- 未検証の検知のみ: ${c.detections.unverifiedOnly} 件`,
     `- 取りこぼし: ${c.misses.length} 件${c.misses.length === 0 ? "" : `（${c.misses.map((m) => `${m.case} ${m.cause}`).join("、")}）`}`,
     `- 新規の検出: ${c.newDetections.length} 件${c.newDetections.length === 0 ? "" : `（${c.newDetections.map((m) => `${m.case} ${m.cause}`).join("、")}）`}`,
     `- 完了: ${c.completed} / ${c.total} 事例${c.missingCases.length === 0 ? "" : `（評価に無い評価用の事例: ${c.missingCases.join("、")}）`}`,
@@ -765,7 +808,10 @@ export function comparisonText(c: Comparison): string {
     "| 事例 | 原因 | 種類 | 重大 | 基準 | 新しいレビュー | 結果 |",
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...c.cases.flatMap((k) =>
-      k.causes.map((x) => `| ${k.id} | ${x.id} | ${x.kind} | ${x.serious ? "重大" : "-"} | ${cell(x.baseline === null ? "基準の結果なし" : `${x.baseline}（${x.baselineRef}）`)} | ${x.findings.length > 0 ? x.findings.join("、") : k.status === "完了" ? "検出なし" : k.status} | ${x.result} |`),
+      k.causes.map((x) => {
+        const found = [...x.findings, ...x.unverified.map((id) => `${id}（未検証の検知）`)];
+        return `| ${k.id} | ${x.id} | ${x.kind} | ${x.serious ? "重大" : "-"} | ${cell(x.baseline === null ? "基準の結果なし" : `${x.baseline}（${x.baselineRef}）`)} | ${found.length > 0 ? found.join("、") : k.status === "完了" ? "検出なし" : k.status} | ${x.result} |`;
+      }),
     ),
     "",
     "## 事例ごと",

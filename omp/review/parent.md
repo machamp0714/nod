@@ -125,6 +125,8 @@ The acceptance evaluation covers the three seats on the models and efforts of th
 
 When the brief has the section, copy it into the report under the same heading, keep its words "outside the acceptance-evaluated configuration", and add, for each seat, the specified model and effort (the definition), the model and effort of this run, and the actual model and effort from the check table. Name the missing seats, the reason, and who approved it. A substitute seat's check compares it with its substitute model; when that check is `unusable`, stop as above.
 
+A review with an omitted seat remains incomplete even when you finish verifying findings from the available seats. Keep that work in the report, state the missing coverage in the work log, and do not advance the last reviewed version.
+
 ## Excerpt rules
 
 Apply these to every finding: in the seats' reports and in your report. In the outbox, `command` is the exact command too.
@@ -137,6 +139,8 @@ Apply these to every finding: in the seats' reports and in your report. In the o
 ## Unverified
 
 Every check that a seat or you wanted to run but could not run goes under Unverified: a command that could not start, a missing tool or dependency, a verification-skill step that could not be reached, a run that ran out of time. Give what was attempted, the exact command if there was one, and why it could not run. Never report an unverified check as passed, and never leave one out.
+
+Number these checks U1, U2, … in report order. For a suspected problem, record the condition that would trigger it, the suspected observable behavior, and why verification was not possible. Use only what the review actually established or suspected. If the condition or behavior is not known, say so: an item can count in evaluation only when a person matches all the required evidence to a known cause. Unverified checks are never verified findings.
 
 A verification skill that the launcher gave the run, rather than one from the head (an evaluation run passes the same fixed version to every case), can have steps that need a script, a command, or a feature the code at the head does not have. Never replace or add code from another version, in a clone or anywhere else, to make such a step work. Put the step under Unverified with what it needed.
 
@@ -198,7 +202,7 @@ When none survives, write `No verified findings.` When the review stopped, write
 
 ## Unverified
 
-<each unverified check, or none>
+<each U<n> unverified check, with triggering condition, suspected behavior, exact command if applicable, and reason it could not be verified, or none>
 
 ## Guardrails
 
@@ -244,6 +248,15 @@ The outbox is one JSON object: everything the launcher writes to nod after you e
       "note": ""
     }
   ],
+  "unverified": [
+    {
+      "id": "U1",
+      "title": "<same as the report>",
+      "condition": "<triggering condition, or null>",
+      "behavior": "<suspected observable behavior, or null>",
+      "reason": "<why verification was not possible>"
+    }
+  ],
   "triage": [
     { "finding": "F3", "action": "link", "issue": "<existing Issue ID>", "duplicateCheck": "<which Issues you compared and why this one has the same cause>" },
     { "finding": "F4", "action": "create", "title": "<Issue title>", "description": "<Issue body>", "duplicateCheck": "<which Issues you compared and why none has the same cause>" }
@@ -255,6 +268,7 @@ The outbox is one JSON object: everything the launcher writes to nod after you e
 - `status`: `complete` when every seat's check is usable and you finished Verify; `stopped` when you stopped because a seat is unusable; `incomplete` otherwise, with the reason in the work log. Only a `complete` outbox changes the findings list and the last reviewed version; for the others, the launcher writes only the work log, and `findings` and `triage` are ignored.
 - `rerun`: null when the brief's previous findings list has no finding to rerun. Otherwise, the time just before the first rerun and just after the last one (take them with `date -u +%Y-%m-%dT%H:%M:%SZ`), and the IDs you reran. Both times fall inside this run.
 - `findings`: every known finding, with the status you set in "Rerun the known findings" (never drop one, never change its `id` or `firstFound`, never drop a linked Issue), then every new verified finding. A new finding has `firstFound` and `lastChecked` set to this head and `status` `open`. Leave out unverified checks and dropped findings.
+- `unverified`: the checks under Unverified, with the same IDs and details; use `[]` if there are none. Do not put them in `findings`. The evaluation uses these fields to present the entries for human mapping, not to generate a finding or a Triage Issue.
 - `origin`: null for a regular finding. For `missed`: the command at the previous reviewed version and the line of its output that shows the failure, or `unverified: <why>` when it could not run there. For `preexisting`: the command at the merge-base and the line that shows the failure.
 - `linkedIssues`: the Issues already linked (keep them). The launcher adds the Issue of each triage entry.
 - `triage`: exactly one entry for each pre-existing problem that has no linked Issue yet, and none for any other finding.

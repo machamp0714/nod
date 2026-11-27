@@ -3,7 +3,7 @@
 // FAKE_OMP_SCENARIO（JSON の Scenario）があれば、--session-dir の親（実行の置き場）の run.json に従ってセッション記録と親の出力を書く。
 import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type RunJson, type Scenario, writeOutputs, writeSessions } from "./fixture";
+import { type RunJson, type Scenario, waitForFile, writeOutputs, writeSessions } from "./fixture";
 
 const argv = process.argv.slice(2);
 if (argv[0] === "--version") {
@@ -25,6 +25,15 @@ if (raw) {
   const run = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8")) as RunJson;
   writeSessions(value("--session-dir")!, run, scenario);
   if (scenario.outputs !== false) writeOutputs(run, scenario);
+  if (scenario.editFindingsDocument) {
+    const { path, content } = scenario.editFindingsDocument;
+    writeFileSync(path, content);
+  }
+  if (scenario.pause) {
+    const { started, release } = scenario.pause;
+    writeFileSync(started, "");
+    await waitForFile(release);
+  }
   if (scenario.tamper) {
     const target = join(run.harness.dir, "omp/review/parent.md");
     chmodSync(target, 0o644);

@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { git } from "../pstack-omp/context";
 import type { Case } from "./case";
 import { documentTitle, type Finding, type FindingsList, parseList } from "./findings";
-import { type Places, ReviewError, runTool, type ToolResult } from "./places";
+import { type Places, ReviewError, runTool, sha256, type ToolResult } from "./places";
 import type { Target } from "./record";
 
 export interface TargetArgs {
@@ -36,7 +36,7 @@ export interface PullRequest {
 // 起動の前に読んだ指摘の一覧（inputs/previous-findings.json。1回目と Issue のないレビューは document が null で findings が空）
 export interface PreviousFindings {
   issue: string | null;
-  document: { id: number; title: string; path: string } | null;
+  document: { id: number; path: string; sha256: string } | null;
   reviewed: FindingsList["reviewed"];
   rounds: FindingsList["rounds"];
   findings: Finding[];
@@ -157,14 +157,14 @@ export const EVALUATION_SCOPE = "an evaluation run of a fixed past case is alway
 // Issue の指摘の一覧の Document（タイトルで探す）を読む。無ければ null
 function readFindingsDocument(places: Places, target: Target, issue: string, documents: { id: number; kind: string; title: string }[]): { doc: PreviousFindings["document"]; list: FindingsList | null } {
   const title = documentTitle(issue);
-  const found = documents.filter((d) => d.title === title);
+  const found = documents.filter((d) => d.kind === "doc" && d.title.toUpperCase() === title.toUpperCase());
   if (found.length > 1) throw new ReviewError(`Issue ${issue} に指摘の一覧の Document（${title}）が ${found.length} つあります（${found.map((d) => d.id).join("、")}）。1つにしてください`);
   if (found.length === 0) return { doc: null, list: null };
   const id = found[0]!.id;
   const shown = readJson(places.nodBin, ["--json", "doc", "show", String(id)], target.repo, `Document ${id} `) as { path?: unknown; content?: unknown };
   if (typeof shown.content !== "string" || typeof shown.path !== "string") throw new ReviewError(`Issue ${issue} の指摘の一覧の Document ${id} の本文を読めません（ファイルが見つからない）`);
   try {
-    return { doc: { id, title, path: shown.path }, list: parseList(shown.content) };
+    return { doc: { id, path: shown.path, sha256: sha256(shown.content) }, list: parseList(shown.content) };
   } catch (e) {
     throw new ReviewError(`Issue ${issue} の指摘の一覧の Document ${id}（${shown.path}）を読めません: ${(e as Error).message}。直してから起動してください`);
   }
@@ -201,11 +201,15 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
     target.scopeReasons = [EVALUATION_SCOPE];
   } else if (target.issue !== null) {
     const issue = readJson(places.nodBin, ["--json", "issue", "show", target.issue], target.repo, `Issue ${target.issue} `) as {
+      id?: string;
       title?: string;
       description?: string;
       documents?: { id: number; kind: string; title: string }[];
     };
-    put("issue.json", JSON.stringify(issue, null, 2));
+    if (typeof issue.id !== "string" || issue.id.toUpperCase() !== target.issue.toUpperCase()) {
+      throw new ReviewError(`nod の応答に Issue ${target.issue} の ID がありません`);
+    }
+    target.issue = issue.id;
     put("issue.md", [`# ${target.issue}: ${issue.title ?? ""}`, "", issue.description ?? ""].join("\n"));
     for (const doc of (issue.documents ?? []).filter((d) => d.kind === "spec" || d.kind === "plan")) {
       const shown = readJson(places.nodBin, ["--json", "doc", "show", String(doc.id)], target.repo, `Document ${doc.id} `) as { content?: unknown };
@@ -213,7 +217,7 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
     }
     const { doc, list } = readFindingsDocument(places, target, target.issue, issue.documents ?? []);
     decideScope(target, list, args.wholePr);
-    Object.assign(previous, { document: doc, reviewed: list?.reviewed ?? null, rounds: list?.rounds ?? [], findings: list?.findings ?? [] });
+    Object.assign(previous, { issue: target.issue, document: doc, reviewed: list?.reviewed ?? null, rounds: list?.rounds ?? [], findings: list?.findings ?? [] });
   }
   put(PREVIOUS_FINDINGS, JSON.stringify(previous, null, 2));
   // 評価の実行は、今の nod の Issue の一覧（事例より後の Issue を含む）を読まない

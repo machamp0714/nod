@@ -220,6 +220,18 @@ describe("再開", () => {
     expect(run.stdout).toContain("前の実行の結果を使い直しました: fable、opus");
   });
 
+  test("review regressions: a stop log on an Issue is not a change to the review inputs", async () => {
+    const sb = sandbox();
+    const issue = { id: "T-1", title: "平均", description: "空の配列は 0", documents: [] };
+    sb.nod({ "--json issue show T-1": JSON.stringify({ ...issue, activity: [] }) });
+    const previous = await stopped(sb, ["--issue", "T-1"]);
+    const log = sb.nodCalls().find((c) => c.argv[2] === "log");
+    expect(log).toBeDefined();
+    sb.nod({ "--json issue show T-1": JSON.stringify({ ...issue, updatedAt: "2026-11-27", activity: [{ body: log!.argv[6] }] }) });
+    const { record } = await resumed(sb, previous.dir);
+    expect(record.resume).toMatchObject({ decision: "reuse", reused: ["fable", "opus"], started: ["astra"] });
+  });
+
   test("対象のコミットが変わっていれば、3体とも取り直す", async () => {
     const sb = sandbox();
     const previous = await stopped(sb);
@@ -289,7 +301,7 @@ describe("受入評価の外の構成", () => {
     const { run, dir, record } = await resumed(sb, previous.dir, ["--without", "astra", "--approved-by", "ooide", "--reason", "astra の利用枠が戻るのを待たない"]);
 
     expect(run.stderr).toBe("");
-    expect(run.exitCode).toBe(0);
+    expect(run.exitCode).toBe(1);
     expect(record.outsideConfig).toMatchObject({
       label: "outside the acceptance-evaluated configuration",
       approvedBy: "ooide",
@@ -312,6 +324,23 @@ describe("受入評価の外の構成", () => {
     expect(brief).toContain("## Outside the acceptance-evaluated configuration");
     expect(brief).toContain("ooide");
     for (const text of ["受入評価の外の構成", "ooide", "astra の利用枠が戻るのを待たない", "欠けた担当: astra"]) expect(run.stdout).toContain(text);
+  });
+
+  test("review regressions: an approved two-seat run does not advance the last reviewed version", async () => {
+    const sb = sandbox();
+    const issue = { id: "T-1", title: "平均", description: "空の配列は 0", documents: [{ id: 100, title: "T-1 interrogate review findings", kind: "doc" }] };
+    const reviewed = { commit: sb.head, baseRef: "main", base: sb.base, mergeBase: sb.base, runId: "prior", round: 1, at: "2026-11-26T00:00:00Z" };
+    const [doc] = sb.nod({ "--json issue show T-1": JSON.stringify(issue) }, [{
+      title: "T-1 interrogate review findings", issues: ["T-1"],
+      body: `\n\`\`\`json interrogate-findings\n${JSON.stringify({ version: 1, issue: "T-1", reviewed, rounds: [], findings: [] })}\n\`\`\`\n`,
+    }]);
+    const before = readFileSync(doc!.path, "utf8");
+    sb.commit({ "math.js": "export const answer = 42;\n" });
+    const previous = await stopped(sb, ["--issue", "T-1"]);
+    const { run, record } = await resumed(sb, previous.dir, ["--without", "astra", "--approved-by", "test", "--reason", "unavailable"]);
+    expect(run.exitCode).toBe(1);
+    expect(record.nod.complete).toBe(false);
+    expect(readFileSync(doc!.path, "utf8")).toBe(before);
   });
 
   test("人が代わりのモデルで続けると選んだ回は、その担当だけオーバーレイでモデルを替え、指定と実際を記録する", async () => {

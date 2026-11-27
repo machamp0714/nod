@@ -15,7 +15,7 @@ export interface FakeNodDocument {
 }
 
 export interface FakeNodState {
-  responses: Record<string, string>;
+  responses: Record<string, string | null>;
   docsDir: string;
   documents: FakeNodDocument[];
   nextDocument: number;
@@ -58,6 +58,7 @@ function option(rest: string[], name: string): string[] {
 
 const key = args.join(" ");
 if (key in state.responses) {
+  if (state.responses[key] === null) fail(`forced failure: ${key}`);
   process.stdout.write(state.responses[key]!);
   process.exit(0);
 }

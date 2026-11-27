@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Scenario } from "./fixture";
+import { type Scenario, waitForFile } from "./fixture";
 import { files, put, releaseSandboxes, type Run, runJson, type Sandbox, sandbox, sha256 } from "./helpers";
 
 afterAll(releaseSandboxes);
@@ -402,6 +402,79 @@ describe("prepare: 事例の入力の写しと verify スキルの固定", () =>
     expect(withBase.stderr).toContain("--base");
     expect(f.sb.runDirs()).toEqual([]);
   });
+});
+
+test("review regressions: scans historical run identifiers without consecutive digits", async () => {
+  const f = fixture({ skill: () => ({ ...SKILL, "features/README.md": "Prior run: paired-review.\n" }) });
+  mkdirSync(join(f.evalDir, "runs", "paired-review"));
+  const result = await prepare(f);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toContain("過去のレビューの run ID");
+  expect(result.stderr).toContain("features/README.md");
+});
+
+test("review regressions: a second command cannot start an already running case", async () => {
+  const f = fixture();
+  expect((await prepare(f)).exitCode).toBe(0);
+  const args = ["run", "--record", f.record, "--case", CASE, "--deps", "none"];
+  const started = join(f.sb.root, "parent-started");
+  const release = join(f.sb.root, "parent-release");
+  const first = f.sb.evaluate(args, { scenario: { ...COMPLETE, pause: { started, release } } });
+  try {
+    await waitForFile(started);
+    const second = await f.sb.evaluate(args, { scenario: COMPLETE });
+    expect(second.exitCode).toBe(1);
+    expect(second.stderr).toContain("処理中");
+    const current = await f.sb.evaluate(["current", "--record", f.record, "--case", CASE, "--usage", usageJson(f, { parent: 500, agents: [100, 100] })]);
+    expect(current.exitCode).toBe(1);
+    expect(current.stderr).toContain("処理中");
+    expect(f.sb.runDirs().filter((dir) => !dir.endsWith("evaluations"))).toHaveLength(1);
+  } finally {
+    writeFileSync(release, "");
+    expect((await first).exitCode).toBe(0);
+  }
+  expect(evaluation(f).cases[0]!.run?.status).toBe("完了");
+});
+
+test("review regressions: only complete unverified evidence can count separately from verified findings", async () => {
+  const f = fixture();
+  expect((await prepare(f)).exitCode).toBe(0);
+  const evidence = [
+    { id: "U1", title: "Suspected stale total", condition: "repeat loading after an earlier result", behavior: "the previous total stays visible", reason: "fixture had no browser" },
+    { id: "U2", title: "Check second display", condition: "repeat loading from an empty view", behavior: null, reason: "fixture had no browser" },
+  ];
+  const ran = await f.sb.evaluate(["run", "--record", f.record, "--case", CASE, "--deps", "none"], {
+    scenario: { ...COMPLETE, outbox: { ...(COMPLETE.outbox as Record<string, unknown>), unverified: evidence } },
+  });
+  expect(ran.exitCode).toBe(0);
+  expect((await f.sb.evaluate(["current", "--record", f.record, "--case", CASE, "--usage", usageJson(f, { parent: 500, agents: [100, 100] })])).exitCode).toBe(0);
+  expect((await f.sb.evaluate(["template", "--record", f.record])).exitCode).toBe(0);
+  const template = JSON.parse(readFileSync(join(f.record, "mapping.template.json"), "utf8"));
+  expect(template.cases[CASE].unverified).toEqual(evidence.map(({ id, ...check }) => ({ finding: id, ...check, cause: null, basis: "" })));
+  const path = mapping(f, [{ finding: "F1", cause: CAUSES[1]! }, { finding: "F2", cause: null }]);
+  const confirmed = JSON.parse(readFileSync(path, "utf8"));
+  confirmed.cases[CASE].unverified = [{ finding: "U1", cause: CAUSES[0], basis: "same conditions and behavior" }, { finding: "U2", cause: CAUSES[1], basis: "condition only" }];
+  writeFileSync(path, JSON.stringify(confirmed));
+  const { json, md } = await compare(f, path);
+  expect(json.verdict).toBe("判定できない");
+  expect(json.misses).toEqual([]);
+  expect(json.cases[0]!.causes).toMatchObject([
+    { id: CAUSES[0], findings: [], unverified: ["U1"], newDetected: true },
+    { id: CAUSES[1], findings: ["F1"], unverified: [], newDetected: true },
+  ]);
+  expect(json.reasons.join("\n")).toContain("U2");
+  expect(md).toContain("確定指摘で検出: 1 件");
+  expect(md).toContain("未検証の検知のみ: 1 件");
+  confirmed.cases[CASE].unverified[1].cause = null;
+  writeFileSync(path, JSON.stringify(confirmed));
+  expect((await compare(f, path)).json.verdict).toBe("合格");
+
+  confirmed.cases[CASE].unverified[0].cause = null;
+  confirmed.cases[CASE].unverified[1].cause = CAUSES[0];
+  writeFileSync(path, JSON.stringify(confirmed));
+  const missed = await compare(f, path);
+  expect(missed.json.verdict).toBe("不合格");
+  expect(missed.json.misses).toEqual([{ case: CASE, cause: "CA-1" }]);
 });
 
 describe("run: 通常の start と同じ入口で動かし、nod に書かずにファイルに残す", () => {
