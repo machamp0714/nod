@@ -95,6 +95,8 @@ export interface Guardrails {
   // レビューのプロセスに渡したオーバーレイ（harness の中）
   config: string;
   enforced: {
+    // 親プロセスと子孫に対する macOS の実行時の書き込み制御
+    harnessSandbox: { trees: string[]; checksum: string };
     // bash.patterns の deny の match
     bashDeny: string[];
     // tools.approval で deny にしたツール

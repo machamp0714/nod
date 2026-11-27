@@ -489,4 +489,16 @@ describe("起動しない", () => {
     expect(existsSync(join(sb.repo, "future"))).toBe(false);
     expect(sb.record()).toBeUndefined();
   });
+
+  test("OS harness protection fails closed if the platform cannot apply it", async () => {
+    const sb = sandbox({ launcherPrefix: [
+      "/usr/bin/sandbox-exec", "-p",
+      '(version 1) (allow default) (deny process-exec (literal "/usr/bin/sandbox-exec"))',
+    ] });
+    const run = await sb.start([], { scenario: {} });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("sandbox-exec");
+    expect(sb.record()).toBeUndefined();
+    expect(runJson(onlyRun(sb.runDirs())).status).toBe("not-started");
+  });
 });

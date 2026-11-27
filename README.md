@@ -178,7 +178,7 @@ nod への書き込みは、レビューのプロセスの外で launcher の仕
 
 | パス | 中身 |
 | --- | --- |
-| `harness/` | 版管理の写し（`omp/content` の3体の定義と入口、`omp/review` の親の手順・担当の割り当ての雛形・オーバーレイの雛形・nod の拡張 `guard.ts`、launcher）、生成済みの pstack のスキル、verify スキル、実行ごとのオーバーレイ `config.yml`。書き込み不可 |
+| `harness/` | 版管理の写し（`omp/content` の3体の定義と入口、`omp/review` の親の手順・担当の割り当ての雛形・オーバーレイの雛形・nod の拡張 `guard.ts`、launcher）、生成済みの pstack のスキル、verify スキル、実行ごとのオーバーレイ `config.yml`。実行時の書き込みは OS が拒否 |
 | `harness.sha256` | harness の全ファイルの sha256。起動の直前と終了後に取り直し、起動の直前に合わなければ起動せず、終了後の改変の有無を記録します。ハーネスの版は、この一覧から `config.yml` の行を除いたものの sha256 です（`config.yml` だけが実行の置き場のパスと人が選んだ外の構成を持つので、同じ版管理の写しと生成物なら実行ごとに同じ版になり、再開で比べられます） |
 | `harness/config.yml` | `omp --config` で親のプロセスだけに渡すオーバーレイ（`extensions`・`skills.customDirectories`・`skills.manualSkills`・`skills.includeSkills` を harness の写しに差し替え、`retry.modelFallback: false`、禁止操作の deny。人が代わりのモデルで続けると選んだ回だけ `task.agentModelOverrides`。検査の実行（`--fault`）だけ障害の注入）。利用者の設定は変えません |
 | `inputs/` | 意図の材料（依頼文、PR 全体のコミット、範囲の差分の統計、PR の説明、Issue と spec・plan）、既出の指摘 `previous-findings.json`、重複確認用の Issue の一覧 `known-issues.json`（再開では比べません）と、親への依頼 `brief.md` |
@@ -198,8 +198,14 @@ nod への書き込みは、レビューのプロセスの外で launcher の仕
 
 対象のリポジトリの head に verify スキル（`.omp/skills/verify-*` など。nod なら `verify-nod`）があれば harness に写し、担当の割り当てで名指して読ませます。禁止操作（push、外部への書き込み、本番や利用者の nod への接続、担当の置き場の外への書き込み、脆弱性の再現・悪用と exploit・攻撃のワークフロー）の決まりが verify スキルより優先します。依存は、head の根に bun の lockfile があれば、各 clone に bun の手元の cache だけから入れます（`bun install --frozen-lockfile --ignore-scripts --offline`。ネットワークに頼らず、どの担当にも同じ依存が揃うため。入れられなければ起動しません。`--deps none` で入れずに起動します）。生成物の pin が `scripts/pstack-omp/pin.json` と違う、OMP の版が違う、harness を作れない、範囲に差分が無い、前回レビューした版が head と同じ、Issue の指摘の一覧の Document が読めない、重複確認用の Issue の一覧を nod から読めない（対象のリポジトリが nod の Workspace でない）ときは起動しません。harness は書き込み不可なので、要らなくなった実行の置き場は `chmod -R u+w <置き場> && rm -rf <置き場>` で消してください。
 
-禁止操作は、レビューのプロセス（親と3体）だけで、次の3つで仕組みで止めます。利用者の global の設定とほかのセッションには効かず、メインのシェルからの push と PR の作成は今までどおりできます。
+次の制御はレビューの親とその子孫に適用します。
+利用者の global の設定とほかのセッションには適用しません。
 
+- macOS の `/usr/bin/sandbox-exec`：実行時の `harness/`、`harness.sha256`、launcher が clone に追加した固定 verify スキルの写しへの書き込み、削除、改名、属性変更を OS が拒否します。
+  対象パスの祖先ディレクトリ自体も変更できませんが、その下にある作業ファイルや出力先は書き込めます。
+  コピー元の作業ツリーや、対象が元から持つ検証スクリプトは保護しません。
+  `sandbox-exec` は非推奨で、使えないか起動前の合成検査に失敗した場合はレビューを起動しません。
+  この制御は同じ利用者の別セッションや既存サービスには及ばず、レビューのネットワークを止める仕組みでもありません。
 - オーバーレイ `omp/review/overlay.yml` の `bash.patterns` の deny: push（`*git push*`・`*git * push*`。`env`・`sh -c` の包みや `git -C <dir>` の形も）、`gh`（`gh pr`・`gh issue`・`gh api` は包みの中も）、PATH の `nod`、ポート 4700 と `~/.local/share/nod` を文字列に含むコマンド、別のエージェントの CLI（`omp`・`claude`・`codex`・`orca`）、外のマシンへの接続と公開（`ssh`・`npm publish`・`aws` など）。止める理由は雛形のコメントにあります。overlay の項目は利用者の global の項目の前に足されます（allow は書きません）。
 - オーバーレイの `tools.approval` の deny: `eval`、`web_search`、`github`。
 - nod の拡張 `omp/review/guard.ts`: `tool_call` で、セッションの定義の名前（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`、ほかの子、親）とツールの名前だけを見て、許す名前の一覧に無いツール（eval、MCP の `mcp__*`、custom・拡張のツール。bash からコマンドとして呼ぶ MCP も含む）を止めます。担当は定義の `tools` と `wait`、親はそれに `task` と `todo` を足したものだけを使えます。bash のコマンドの中身は解釈しません。launcher は `--no-extensions` と `-e` で harness の拡張だけを読み込ませ（利用者の `~/.omp/agent/extensions` などの自動の探索を止める）、`skills.includeSkills` で harness のスキルだけを読ませます。

@@ -91,7 +91,7 @@ function olderVersions(target: Target): string[] {
 }
 
 // 対象のリポジトリから head と基点・前回の版だけを持つ独立した clone を作る
-function makeClone(target: Target, dest: string, skills: VerifySkill[]): void {
+function makeClone(target: Target, dest: string, skills: VerifySkill[], runtimeCopies: string[]): void {
   mkdirSync(dest, { recursive: true });
   gitOr("clone を作れません（git init）", dest, "init", "-q");
   gitOr(
@@ -112,8 +112,10 @@ function makeClone(target: Target, dest: string, skills: VerifySkill[]): void {
   );
   gitOr("clone を head にできません", dest, "checkout", "-q", "--detach", target.head);
   for (const skill of skills.filter((s) => s.source !== "head")) {
-    if (existsSync(join(dest, skill.path))) continue;
-    cpSync(skill.harness, join(dest, skill.path), { recursive: true });
+    const path = join(dest, skill.path);
+    if (existsSync(path)) continue;
+    cpSync(skill.harness, path, { recursive: true });
+    runtimeCopies.push(path);
     appendFileSync(join(dest, ".git/info/exclude"), `/${skill.path}/\n`);
   }
 }
@@ -169,9 +171,9 @@ function envFile(name: string, runId: string, place: Place, skills: VerifySkill[
 }
 
 // 置き場（clone・データの置き場・環境のファイル）を作る
-export function makePlace(dir: string, name: string, runId: string, port: number, target: Target, skills: VerifySkill[], deps: Deps): Place {
+export function makePlace(dir: string, name: string, runId: string, port: number, target: Target, skills: VerifySkill[], deps: Deps, runtimeCopies: string[]): Place {
   const place: Place = { dir, repo: join(dir, "repo"), data: join(dir, "data"), port, env: join(dir, "env.sh") };
-  makeClone(target, place.repo, skills);
+  makeClone(target, place.repo, skills, runtimeCopies);
   mkdirSync(join(place.data, "tmp"), { recursive: true });
   writeFileSync(place.env, envFile(name, runId, place, skills));
   installDeps(deps, place);

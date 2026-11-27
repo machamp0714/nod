@@ -110,7 +110,7 @@ export interface Sandbox {
 }
 
 // copyRepo: launcher を nod のリポジトリの写しから起動する（版管理の雛形や拡張を壊して起動しないことを確かめるため）
-export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sandbox {
+export function sandbox({ copyRepo = false, launcherPrefix = [] }: { copyRepo?: boolean; launcherPrefix?: string[] } = {}): Sandbox {
   const root = mkdtempSync(join(tmpdir(), "nod-interrogate-review-"));
   roots.push(root);
   const nodRepo = copyRepo ? join(root, "nod") : REPO;
@@ -256,7 +256,7 @@ export function sandbox({ copyRepo = false }: { copyRepo?: boolean } = {}): Sand
       return (JSON.parse(readFileSync(nodStatePath, "utf8")) as FakeNodState).documents;
     },
     start(args = [], { scenario, env = {}, cwd = repo } = {}) {
-      return spawn([process.execPath, cli, "start", ...args], cwd, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
+      return spawn([...launcherPrefix, process.execPath, cli, "start", ...args], cwd, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });
     },
     resume(runDir, args = [], { scenario, env = {} } = {}) {
       return spawn([process.execPath, cli, "resume", runDir, ...args], repo, { ...(scenario ? { FAKE_OMP_SCENARIO: JSON.stringify(scenario) } : {}), ...env });

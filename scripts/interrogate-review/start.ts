@@ -4,11 +4,11 @@
 // 2. 実行ごとの置き場を作り、harness（版管理の写し・生成済みのスキル・verify スキル・オーバーレイ config.yml、書き込み不可、sha256 の一覧）、
 //    禁止操作の止め方の記録（guardrails.ts。nod の拡張を harness の写しから読み込んで確かめる）、入力（意図の材料）、
 //    担当ごとの seats/<名前>/ と親の rerun/（clone・データの置き場・ポート・環境）、担当の割り当て、親への依頼（brief）を作り、
-//    起動の直前に harness の sha256 を一覧と比べる。ここで止まったら run.json に not-started と理由を残し、omp を起動しない。
+//    sandbox-exec の書き込み拒否を合成ファイルで確かめ、起動直前に harness の sha256 を照合する。失敗時は not-started と理由を記録する。
 //    resume では、担当の置き場を作る前に、前の実行と対象のコミット・ハーネスの版・依頼の入力を比べ、使い直す担当・起動する担当・人が外した担当を
 //    決める（resume.ts）。担当の置き場は起動する担当だけに作り、使い直す担当の最終返答は brief で親に渡す。
 //    検査の実行（--fault <名前>）だけ、障害の注入の設定と検査用の拡張を harness に写してオーバーレイに足す（fault.ts）。通常の実行には入らない。
-// 3. 親を起動する: omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/harness/config.yml
+// 3. 検査と同じ sandbox-exec プロファイルの中で、omp -p --mode json --wait-async --no-title --model anthropic/claude-opus-5-5 --thinking high --config <run>/harness/config.yml
 //    --no-extensions -e <harness/omp/content> -e <harness/omp/review/guard.ts>（オーバーレイの extensions と同じ。利用者の拡張の自動の探索を止める）
 //    --cwd <run>/parent（リポジトリの外の空のディレクトリ）--no-context-files --no-rules --session-dir <run>/sessions
 //    --append-system-prompt <harness の親の手順の本文> <brief>。brief の最初の文で、harness の親の手順のファイルを read させる（読んだ証拠が
@@ -31,6 +31,7 @@ import { agentSettings } from "../pstack-omp/places";
 import { applyFault, copyFault } from "./fault";
 import { guardrailsText, loadGuardrails } from "./guardrails";
 import { copySources, HARNESS, recheck, seal } from "./harness";
+import { protectHarness } from "./harness-sandbox";
 import { finishNod, nodMode, nodNote } from "./nod";
 import { fillActual, seatResults, stopRecord } from "./outcome";
 import { checkRoot, loadPlaces, newRunId, type Places, ReviewError } from "./places";
@@ -481,6 +482,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
 
   let procedure: string;
   let prompt: string;
+  let sandboxPrefix: string[];
   try {
     mkdirSync(harness);
     copySources(harness, generated);
@@ -498,7 +500,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     writeFileSync(join(harness, HARNESS.config), overlay(harness, manifest.names, run.verifySkills.map((s) => s.name), overrides, run.fault));
     const sealed = seal(harness, sumsPath);
     run.harness = { dir: harness, sums: sumsPath, version: sealed.version, files: sealed.files, pin: { ...manifest.pin }, ompVersion, afterRun: null };
-    run.guardrails = await loadGuardrails(harness);
+    const runtimeCopies = [harness];
     procedure = join(harness, HARNESS.review, "parent.md");
     const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
 
@@ -516,8 +518,8 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     const deps = planDeps(target, args.deps);
     run.deps = deps;
     const ports = freePorts(plan.start.length + 1);
-    const seatPlaces: Place[] = plan.start.map((spec, i) => makePlace(join(runDir, "seats", spec.name), spec.name, runId, ports[i]!, target, run.verifySkills, deps));
-    run.rerun = makePlace(join(runDir, "rerun"), "rerun", runId, ports[plan.start.length]!, target, run.verifySkills, deps);
+    const seatPlaces: Place[] = plan.start.map((spec, i) => makePlace(join(runDir, "seats", spec.name), spec.name, runId, ports[i]!, target, run.verifySkills, deps, runtimeCopies));
+    run.rerun = makePlace(join(runDir, "rerun"), "rerun", runId, ports[plan.start.length]!, target, run.verifySkills, deps, runtimeCopies);
     deps.prepared = deps.command !== null;
     run.seats = plan.start.map((spec, i) =>
       seatRecord(spec.name, { name: spec.agent, model: spec.model, effort: spec.effort }, seatPlaces[i]!, template, { runId, target, skills: run.verifySkills, deps, known: inputs.previous.findings }),
@@ -527,6 +529,8 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     mkdirSync(join(runDir, "parent"));
     mkdirSync(join(runDir, "sessions"));
     mkdirSync(join(runDir, "logs"));
+    sandboxPrefix = protectHarness(runDir, run.rerun.data, runtimeCopies, [sumsPath]);
+    run.guardrails = await loadGuardrails(harness, runtimeCopies, sumsPath);
     const checkCommand = `${process.execPath} ${join(harness, HARNESS.launcher, "cli.ts")} check-seats ${runDir}`;
     prompt = brief(run, procedure, checkCommand);
     writeFileSync(join(runDir, "inputs", "brief.md"), prompt);
@@ -546,6 +550,7 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   const procedureText = readFileSync(procedure, "utf8");
   const parentDir = join(runDir, "parent");
   const argv = [
+    ...sandboxPrefix,
     places.ompBin,
     "-p",
     "--mode",
@@ -587,9 +592,18 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
   run.status = "running";
   run.launchedAt = new Date().toISOString();
   writeRecord(run);
-  console.log(`親の omp を起動しました（${PARENT_MODEL}、${PARENT_THINKING}）。実行の置き場: ${runDir}`);
-
-  const proc = Bun.spawn(argv, { cwd: parentDir, env, stdin: "ignore", stdout: Bun.file(run.logs.parentStdout), stderr: Bun.file(run.logs.parentStderr) });
+  let proc;
+  try {
+    proc = Bun.spawn(argv, { cwd: parentDir, env, stdin: "ignore", stdout: Bun.file(run.logs.parentStdout), stderr: Bun.file(run.logs.parentStderr) });
+  } catch (e) {
+    run.status = "not-started";
+    run.launchedAt = null;
+    run.reason = `sandbox-exec でレビューの親を起動できません: ${(e as Error).message}`;
+    writeRecord(run);
+    console.error(`止めました: ${run.reason}\n実行の記録: ${recordPath(runDir)}`);
+    return 1;
+  }
+  console.log(`親の omp を sandbox-exec 内で起動しました（${PARENT_MODEL}、${PARENT_THINKING}）。実行の置き場: ${runDir}`);
   const interrupt = (signal: NodeJS.Signals) => {
     run.status = "interrupted";
     proc.kill(signal);

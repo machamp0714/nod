@@ -60,8 +60,7 @@ export interface Scenario {
   outbox?: Record<string, unknown> | string;
   editFindingsDocument?: { path: string; content: string };
   pause?: { started: string; release: string };
-  // harness のファイルを書き換える
-  tamper?: boolean;
+  harnessProbe?: { result: string };
   exit?: number;
 }
 

@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Scenario } from "./fixture";
-import { releaseSandboxes, runJson, sandbox } from "./helpers";
+import { put, releaseSandboxes, runJson, sandbox } from "./helpers";
 
 afterAll(releaseSandboxes);
 
@@ -63,12 +63,31 @@ describe("実行の記録", () => {
     expect(run.stdout).toContain("（書かれていません）");
   });
 
-  test("実行中に harness が書き換えられたら、変わったファイルを記録する", async () => {
-    const { run, record } = await review({ tamper: true });
-
-    expect(run.exitCode).toBe(1);
-    expect(record.harness!.afterRun).toEqual({ intact: false, changed: ["omp/review/parent.md"] });
-    expect(run.stdout).toContain("実行中に harness が変わりました");
+  test("OS harness protection rejects writes and metadata operations in the reviewer and its child", async () => {
+    const sb = sandbox({ copyRepo: true });
+    const canaries = ["write", "remove", "rename", "chmod", "chflags", "xattr", "child"];
+    for (const name of canaries) put(join(sb.nodRepo, "omp/review", `${name}.canary`), name);
+    const skill = join(sb.root, "verify-fixture");
+    put(join(skill, "SKILL.md"), "---\nname: verify-fixture\ndescription: fixture\n---\n");
+    put(join(skill, "probe.txt"), "verify fixture");
+    const result = join(sb.root, "probe.json");
+    const run = await sb.start(["--verify-skill", skill], { scenario: { harnessProbe: { result } } });
+    const probe = JSON.parse(readFileSync(result, "utf8"));
+    expect(probe.parent).toEqual({ write: true, remove: true, rename: true, chmod: true, chflags: true, xattr: true });
+    expect(probe.childExit).toBe(0);
+    expect(probe.verifyCopies).toEqual([true, true, true, true]);
+    expect(probe.port).toBeGreaterThan(0);
+    expect(run.exitCode).toBe(0);
+    const dir = sb.runDirs()[0]!;
+    expect(readFileSync(join(dir, "rerun/repo/allowed.txt"), "utf8")).toBe("workspace");
+    expect(readFileSync(join(dir, "rerun/data/child.txt"), "utf8")).toBe("child data");
+    for (const name of canaries) expect(readFileSync(join(dir, "harness/omp/review", `${name}.canary`), "utf8")).toBe(name);
+    const recorded = runJson(dir);
+    expect(recorded.harness!.afterRun).toEqual({ intact: true, changed: [] });
+    expect(recorded.guardrails!.enforced.harnessSandbox.trees).toEqual([
+      join(dir, "harness"),
+      ...[...recorded.seats, recorded.rerun!].map((place) => join(place.repo, ".omp/skills/verify-fixture")),
+    ]);
   });
 
   test("親の omp が失敗で終われば、終了コードを記録する", async () => {
