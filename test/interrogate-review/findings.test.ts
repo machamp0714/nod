@@ -12,6 +12,7 @@ afterAll(releaseSandboxes);
 
 const ISSUE = "T-1";
 const TITLE = `${ISSUE} interrogate review findings`;
+const ALL_ISSUES = "--json issue list --status triage,backlog,needs_clarification,todo,in_progress,in_review,done,canceled";
 const BLOCK = "```json interrogate-findings";
 
 function issueShow(documents: { id: number; kind: string; title: string }[]): string {
@@ -81,7 +82,7 @@ test("review regressions: use the canonical Issue ID and find a prior list even 
   const legacyTitle = TITLE.toLowerCase();
   const seeded = sb.nod({
     "--json issue show t-1": issueShow([{ id: 100, kind: "doc", title: legacyTitle }]),
-    "--json issue list": JSON.stringify([{ id: ISSUE, title: "Current", status: "in_progress" }]),
+    [ALL_ISSUES]: JSON.stringify([{ id: ISSUE, title: "Current", status: "in_progress" }]),
   }, [{ title: legacyTitle, issues: [ISSUE], body: previousBody({
     version: 1, issue: "t-1",
     reviewed: { commit: previous, baseRef: "main", base: sb.base, mergeBase: sb.base, runId: "prior", round: 1, at: "2026-11-26T00:00:00Z" },
@@ -197,7 +198,7 @@ describe("入力の書き出しと範囲", () => {
     const sb = sandbox();
     sb.nod({
       [`--json issue show ${ISSUE}`]: issueShow([]),
-      "--json issue list": JSON.stringify([{ id: "T-9", title: "古い不具合", status: "triage", description: "x".repeat(2000) }]),
+      [ALL_ISSUES]: JSON.stringify([{ id: "T-9", title: "古い不具合", status: "triage", description: "x".repeat(2000) }]),
     });
     await sb.start(["--issue", ISSUE]);
     const dir = onlyRun(sb);
@@ -214,6 +215,39 @@ describe("入力の書き出しと範囲", () => {
     expect(brief).toContain(join(dir, "inputs/previous-findings.json"));
     expect(brief).toContain(join(dir, "inputs/known-issues.json"));
     for (const seat of record.seats) expect(readFileSync(seat.assignment, "utf8")).toContain("Known findings: none");
+  });
+
+  test("round three: duplicate-check input includes done and canceled Issues", async () => {
+    const sb = sandbox();
+    sb.nod({
+      [`--json issue show ${ISSUE}`]: issueShow([]),
+      [ALL_ISSUES]: JSON.stringify([
+        { id: ISSUE, title: "Current", status: "in_progress" },
+        { id: "T-8", title: "Handled", status: "done" },
+        { id: "T-9", title: "Dismissed", status: "canceled" },
+      ]),
+    });
+    await sb.start(["--issue", ISSUE], { scenario: complete({ findings: [] }) });
+    const file = join(onlyRun(sb), "inputs/known-issues.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([
+      { id: "T-8", title: "Handled", status: "done", summary: "" },
+      { id: "T-9", title: "Dismissed", status: "canceled", summary: "" },
+    ]);
+  });
+
+  test.each([["spec", undefined], ["plan", " \n"]] as const)("round three: missing %s body prevents launch", async (kind, content) => {
+    const sb = sandbox();
+    sb.nod({
+      [`--json issue show ${ISSUE}`]: issueShow([{ id: 41, kind, title: "Requirements" }]),
+      "--json doc show 41": JSON.stringify({ id: 41, content }),
+    });
+    const run = await sb.start(["--issue", ISSUE], { scenario: complete({ findings: [] }) });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Document 41");
+    expect(run.stderr).toContain(kind);
+    expect(runJson(onlyRun(sb)).status).toBe("not-started");
+    expect(sb.record()).toBeUndefined();
+    expect(writes(sb.nodCalls())).toEqual([]);
   });
 
   test("2回目は前回レビューした版からの差分を範囲にし、既出の一覧を入力と担当の割り当てに渡し、clone に前回の版と基点の版を含める", async () => {
@@ -309,7 +343,7 @@ describe("入力の書き出しと範囲", () => {
 describe("親の予定から nod への書き込み", () => {
   test("1回目: PR より前からある問題を Triage に起票して関連付け、既存の Issue にはリンクし、指摘の一覧の Document を作って Issue にリンクし、作業ログに件数を残す", async () => {
     const sb = sandbox();
-    sb.nod({ [`--json issue show ${ISSUE}`]: issueShow([]), "--json issue list": JSON.stringify([{ id: "T-9", title: "古い不具合", status: "triage", description: "d" }]) });
+    sb.nod({ [`--json issue show ${ISSUE}`]: issueShow([]), [ALL_ISSUES]: JSON.stringify([{ id: "T-9", title: "古い不具合", status: "triage", description: "d" }]) });
     const run = await sb.start(["--issue", ISSUE], {
       scenario: complete({
         findings: [
@@ -484,6 +518,25 @@ describe("親の予定から nod への書き込み", () => {
     expect(run.stdout).not.toContain("作れませんでした");
     expect(run.stdout).not.toContain("前回レビューした版をこの回の head に進めました");
     expect(run.stdout).toContain("この回は揃いましたが、nod に書かないので、指摘の一覧と前回レビューした版を変えていません。");
+  });
+
+  test("round three: dry-run records the existing Issue link without writing it", async () => {
+    const sb = sandbox();
+    sb.nod({ [`--json issue show ${ISSUE}`]: issueShow([]) });
+    const run = await sb.start(["--issue", ISSUE, "--no-nod-write"], {
+      scenario: complete({
+        findings: [finding("F1", { section: "preexisting", origin: "fails at the base" })],
+        triage: [{ finding: "F1", action: "link", issue: "T-9", duplicateCheck: "Matches T-9." }],
+      }),
+    });
+    const record = runJson(onlyRun(sb));
+    expect(run.exitCode).toBe(0);
+    expect(writes(sb.nodCalls())).toEqual([]);
+    expect(machine(readFileSync(record.outputs.findings, "utf8")).findings[0]!.linkedIssues).toEqual(["T-9"]);
+    expect(record.nod.triage).toEqual([{ finding: "F1", action: "link", issue: "T-9" }]);
+    expect(record.nod.operations[0]).toMatchObject({ op: "issue-relate", status: "skipped", id: null });
+    expect(record.nod.workLog?.text).toContain("既存の Issue にリンク予定 T-9");
+    expect(record.nod.workLog?.id).toBeNull();
   });
 
   test.each([

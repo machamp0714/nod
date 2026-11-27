@@ -4,7 +4,7 @@
 //   Document（findings.ts）にある前回レビューした版から head までを範囲にする。前回の版が無ければ1回目として PR 全体。前回の版を取り出せない、
 //   head の祖先でない、マージ先（基点のブランチ）や merge-base が変わった、人が --whole-pr で全体を指定した、のどれかなら PR 全体にし、理由を残す。
 // 入力: 依頼文（--request・--request-file）、PR 全体のコミット、範囲の差分の統計、PR の説明（gh）、Issue の本文と spec・plan の Document（nod）、
-//   既出の指摘の一覧（previous-findings.json）、重複の確認に使う未完了の Issue の一覧（known-issues.json）。ここでは nod を読むだけで書かない。
+//   既出の指摘の一覧（previous-findings.json）、重複の確認に使う完了・中止を含む Issue の一覧（known-issues.json）。ここでは nod を読むだけで書かない。
 // 評価の実行（start --case）: 依頼文・PR・Issue・Document・Issue の一覧を nod と gh から読まず、事例の target.md（先頭の項目と要求の写しの節）と
 //   requirements/・standards/ の写しを入力にし、既出の指摘と重複確認用の Issue の一覧は空にする（毎回1回目）。
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -45,6 +45,7 @@ export interface PreviousFindings {
 // 入力のファイルの名前（resume は重複確認用の Issue の一覧を比べない。担当の結果に効かず、Issue が増えるたびに変わるため）
 export const KNOWN_ISSUES = "known-issues.json";
 export const PREVIOUS_FINDINGS = "previous-findings.json";
+const DUPLICATE_CHECK_STATUSES = "triage,backlog,needs_clarification,todo,in_progress,in_review,done,canceled";
 
 function gitOr(what: string, cwd: string, ...args: string[]): string {
   const result = git(cwd, ...args);
@@ -212,8 +213,10 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
     target.issue = issue.id;
     put("issue.md", [`# ${target.issue}: ${issue.title ?? ""}`, "", issue.description ?? ""].join("\n"));
     for (const doc of (issue.documents ?? []).filter((d) => d.kind === "spec" || d.kind === "plan")) {
-      const shown = readJson(places.nodBin, ["--json", "doc", "show", String(doc.id)], target.repo, `Document ${doc.id} `) as { content?: unknown };
-      put(`doc-${doc.id}-${doc.kind}.md`, typeof shown.content === "string" ? shown.content : "");
+      const what = `Document ${doc.id}（${doc.kind}）`;
+      const shown = readJson(places.nodBin, ["--json", "doc", "show", String(doc.id)], target.repo, what) as { content?: unknown } | null;
+      if (typeof shown?.content !== "string" || shown.content.trim() === "") throw new ReviewError(`${what} の本文を取得できません（本文がありません）`);
+      put(`doc-${doc.id}-${doc.kind}.md`, shown.content);
     }
     const { doc, list } = readFindingsDocument(places, target, target.issue, issue.documents ?? []);
     decideScope(target, list, args.wholePr);
@@ -221,7 +224,7 @@ export function writeInputs(dir: string, target: Target, args: InputArgs, pr: Pu
   }
   put(PREVIOUS_FINDINGS, JSON.stringify(previous, null, 2));
   // 評価の実行は、今の nod の Issue の一覧（事例より後の Issue を含む）を読まない
-  const listed = kase !== null ? [] : (readJson(places.nodBin, ["--json", "issue", "list"], target.repo, "重複の確認に使う Issue の一覧（対象のリポジトリの Workspace の未完了の Issue）") as unknown);
+  const listed = kase !== null ? [] : readJson(places.nodBin, ["--json", "issue", "list", "--status", DUPLICATE_CHECK_STATUSES], target.repo, "重複の確認に使う Issue の一覧（対象のリポジトリの Workspace）");
   if (!Array.isArray(listed)) throw new ReviewError("重複の確認に使う Issue の一覧の nod の出力が一覧ではありません");
   const known = (listed as { id: string; title: string; status: string; description?: string | null }[])
     .filter((i) => i.id !== target.issue)

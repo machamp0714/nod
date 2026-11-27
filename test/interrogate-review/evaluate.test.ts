@@ -54,7 +54,7 @@ interface EvaluationJson {
     id: string;
     staged: string;
     run: {
-      exitCode: number;
+      exitCode: number | null;
       runDir: string | null;
       status: string;
       reason: string | null;
@@ -116,8 +116,8 @@ function caseText(sb: Sandbox, evalDir: string, mergeBase: string): string {
   ].join("\n");
 }
 
-function writeManifest(dir: string): void {
-  const rows = ["case.md", "requirements/issue.md"].map((path) => `| \`${path}\` | \`${sha256(readFileSync(join(dir, path)))}\` | test |`);
+function writeManifest(dir: string, paths = ["requirements/issue.md"]): void {
+  const rows = ["case.md", ...paths].map((path) => `| \`${path}\` | \`${sha256(readFileSync(join(dir, path)))}\` | test |`);
   writeFileSync(join(dir, "manifest.md"), ["# 入力の指紋", "", "| ファイル | sha256 | 出典 |", "|---|---|---|", ...rows, ""].join("\n"));
 }
 
@@ -422,6 +422,7 @@ test("review regressions: a second command cannot start an already running case"
   const first = f.sb.evaluate(args, { scenario: { ...COMPLETE, pause: { started, release } } });
   try {
     await waitForFile(started);
+    expect(evaluation(f).cases[0]!.run).toMatchObject({ status: "未完了", exitCode: null, runDir: null });
     const second = await f.sb.evaluate(args, { scenario: COMPLETE });
     expect(second.exitCode).toBe(1);
     expect(second.stderr).toContain("処理中");
@@ -656,6 +657,42 @@ describe("run: 通常の start と同じ入口で動かし、nod に書かずに
 });
 
 describe("run: 完了しなかった事例と、起動しなかった事例", () => {
+  test("round three: an evaluation attempt remains recorded after launcher log persistence fails", async () => {
+    const f = fixture();
+    expect((await prepare(f)).exitCode).toBe(0);
+    mkdirSync(join(f.record, "cases", CASE, "launcher.log"), { recursive: true });
+    const args = ["run", "--record", f.record, "--case", CASE, "--deps", "none"];
+    const ran = await f.sb.evaluate(args, { scenario: COMPLETE });
+    expect(ran.exitCode).toBe(1);
+    const record = evaluation(f).cases[0]!.run;
+    expect(record).toMatchObject({ exitCode: 0, runDir: expect.any(String), status: "未完了" });
+    expect(record?.reason).toContain("後処理");
+    const again = await f.sb.evaluate(args, { scenario: COMPLETE });
+    expect(again.exitCode).toBe(1);
+    expect(again.stderr).toContain("1回だけ");
+    expect(f.sb.runDirs().filter((dir) => !dir.endsWith("evaluations"))).toEqual([record!.runDir!]);
+  });
+
+  test("round three: resume detects a changed input whose basename is shared", async () => {
+    const f = fixture();
+    const dir = join(f.evalDir, "inputs", CASE);
+    const overrides = "standards/issue.md";
+    put(join(dir, overrides), "Kept across both runs.");
+    writeManifest(dir, ["requirements/issue.md", overrides]);
+    const args = ["--case", dir, "--no-nod-write", "--deps", "none"];
+    const prior = await f.sb.start(args, { scenario: { seats: { astra: { error: "Temporary fixture failure" } } } });
+    expect(prior.exitCode).toBe(1);
+    const previous = f.sb.runDirs()[0]!;
+    expect(runJson(previous).stop).not.toBeNull();
+    put(join(dir, "requirements/issue.md"), "Updated wording with the same file name.");
+    writeManifest(dir, ["requirements/issue.md", overrides]);
+    const next = await f.sb.resume(previous, [], { scenario: COMPLETE });
+    expect(next.exitCode).toBe(0);
+    const record = runJson(f.sb.runDirs().find((path) => path !== previous)!);
+    expect(record.resume).toMatchObject({ decision: "retake-all", compared: { inputs: { changed: ["requirements/issue.md"] } } });
+    expect(Object.keys(record.inputSums)).toContain(overrides);
+  });
+
   test("親が止まった（未完了の）事例は、基準で検出した原因を見落としたものとして数える", async () => {
     const f = fixture();
     expect((await prepare(f)).exitCode).toBe(0);

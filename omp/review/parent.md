@@ -32,7 +32,7 @@ Run the Frame section of `skill://interrogate`, with these changes.
   - The changes since the previous reviewed version, `<previous>..<head>`: a later round of an Issue whose findings list records the last version that the three seats and you finished reviewing. The seats can run the whole tree, and a failure that these changes cause is a finding wherever it shows.
 - The clones are clean at the head, so the scope has no uncommitted changes to copy. Each clone also holds the base and the previous reviewed version, when there is one, so you and the seats can check them out and rerun a command there (`git checkout -q --detach <commit>`, then back to the head). Never create worktrees.
 - Build the intent from the input files: the request, the commit messages, the PR description, and, when the brief names an Issue, its body, spec, and plan. You cannot ask the user. When the intent is unclear, take the most literal reading, and write each ambiguity under Intent in the report.
-- The input files also hold `previous-findings.json` (the known findings from the Issue's findings list, empty in round one) and `known-issues.json` (the target workspace's open Issues, for the duplicate check of pre-existing problems).
+- The input files also hold `previous-findings.json` (the known findings from the Issue's findings list, empty in round one) and `known-issues.json` (the target workspace's Issues, including done and canceled, for the duplicate check of pre-existing problems).
 - Read code in the rerun workspace's clone, not in the target repository.
 
 ## 1b. Rerun the known findings

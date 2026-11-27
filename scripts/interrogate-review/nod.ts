@@ -102,7 +102,7 @@ function workLogText(run: RunRecord, outbox: Outbox, round: Round, nod: NodRecor
     head.push(
       `指摘: 残っている ${c.open}、判定できない ${c.undetermined}、見送り ${c.deferred}、直った ${c.fixed}（この回に新しく見つけた ${c.new}）`,
       `前回のレビューが見逃した指摘: ${c.missed} 件`,
-      `PR より前からある問題: ${c.preexisting} 件（Triage に起票 ${created.join("、") || "なし"}、既存の Issue にリンク ${linked.join("、") || "なし"}）`,
+      `PR より前からある問題: ${c.preexisting} 件（Triage に起票 ${created.join("、") || "なし"}、既存の Issue に${nod.mode === "off" ? "リンク予定" : "リンク"} ${linked.join("、") || "なし"}）`,
     );
   }
   const r = nod.rerun;
@@ -176,11 +176,11 @@ export function finishNod(run: RunRecord, nodBin: string, earlier: string[]): st
         nod.triage.push({ finding: f.id, action: "create", issue: id });
       } else {
         const id = plan.issue!;
-        let linked = true;
+        let recorded = true;
         if (issue === null) writer.note("triage-link", [], null, "recorded", `Issue のないレビューなので関連付けず、${f.id} に ${id} を記録しました`);
-        else linked = writer.call("issue-relate", ["--json", "issue", "relate", issue, `--related=${id}`]) !== null;
-        if (linked) f.linkedIssues.push(id);
-        nod.triage.push({ finding: f.id, action: "link", issue: linked ? id : null });
+        else recorded = writer.call("issue-relate", ["--json", "issue", "relate", issue, `--related=${id}`]) !== null || nod.mode === "off";
+        if (recorded) f.linkedIssues.push(id);
+        nod.triage.push({ finding: f.id, action: "link", issue: recorded ? id : null });
       }
     }
     const known = new Set(previous.findings.map((f) => f.id));

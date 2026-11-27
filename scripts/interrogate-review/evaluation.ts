@@ -90,9 +90,9 @@ export interface Measure {
 
 export interface CaseRun {
   startedAt: string;
-  finishedAt: string;
+  finishedAt: string | null;
   argv: string[];
-  exitCode: number;
+  exitCode: number | null;
   // launcher の標準出力と標準エラー
   log: string;
   runDir: string | null;

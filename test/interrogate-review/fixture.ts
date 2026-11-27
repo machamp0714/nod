@@ -62,6 +62,7 @@ export interface Scenario {
   editFindingsDocument?: { path: string; content: string };
   pause?: { started: string; release: string };
   harnessProbe?: { result: string };
+  gitEnvProbe?: string;
   exit?: number;
 }
 

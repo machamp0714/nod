@@ -23,7 +23,7 @@
 // 対象（基点の指定・head）と要求を評価用の事例の写しから作り（target.ts、case.ts）、nod と gh を読まず、brief に対象リポジトリのパスを書かない。
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { checkOmpVersion, loadContext } from "../pstack-omp/context";
 import { parseFrontmatter } from "../pstack-omp/frontmatter";
 import { generatedDir, readManifest, samePin } from "../pstack-omp/generate";
@@ -68,8 +68,9 @@ interface Resuming {
 }
 
 // 親のプロセスに渡さない環境変数: 親のセッション（OMP の PI_SESSION_*・PI_TOOL_CALL_ID・PI_TERMINAL_*）、nod の書き手の判定（OMPCODE・CLAUDECODE・
-// CODEX_THREAD_ID）、Claude Code と Orca の連携（CLAUDE_CODE_*・ORCA_*）、nod と verify スキルの置き場（NOD_*・VERIFY_*）。認証の置き場などほかは渡す
-const PARENT_ENV_DROP = /^(PI_SESSION|PI_TOOL_CALL|PI_TERMINAL|OMPCODE$|CLAUDECODE$|CLAUDE_CODE_|CODEX_THREAD_ID$|ORCA_|NOD_|VERIFY_)/;
+// CODEX_THREAD_ID）、Claude Code と Orca の連携（CLAUDE_CODE_*・ORCA_*）、nod と verify スキルの置き場（NOD_*・VERIFY_*）、
+// 呼び出し元の Git の設定（GIT_*）。認証の置き場などほかは渡す
+const PARENT_ENV_DROP = /^(PI_SESSION|PI_TOOL_CALL|PI_TERMINAL|OMPCODE$|CLAUDECODE$|CLAUDE_CODE_|CODEX_THREAD_ID$|ORCA_|NOD_|VERIFY_|GIT_)/;
 
 // harness のエージェント定義から、担当の指定（モデル1つと effort）を読む
 function seatAgent(harness: string, name: string): SeatSpec {
@@ -512,12 +513,13 @@ async function launch(args: StartArgs, resuming: Resuming | null): Promise<numbe
     procedure = join(harness, HARNESS.review, "parent.md");
     const template = readFileSync(join(harness, HARNESS.review, "seat.md"), "utf8");
 
-    const inputs = writeInputs(join(runDir, "inputs"), target, { ...args, case: kase }, pr, places);
+    const inputDir = join(runDir, "inputs");
+    const inputs = writeInputs(inputDir, target, { ...args, case: kase }, pr, places);
     run.inputs = inputs.files;
     run.nod.previous = { documentId: inputs.previous.document?.id ?? null, path: inputs.previous.document?.path ?? null, reviewed: inputs.previous.reviewed?.commit ?? null, findings: inputs.previous.findings.length };
     writeRecord(run);
     // 重複確認用の Issue の一覧は再開で比べない（担当の結果に効かず、Issue が増えるたびに変わる）
-    run.inputSums = inputSums(run.inputs.filter((path) => basename(path) !== KNOWN_ISSUES));
+    run.inputSums = inputSums(inputDir, run.inputs.filter((path) => path !== join(inputDir, KNOWN_ISSUES)));
     const plan = planSeats(run, definitions, resuming?.previous ?? null, resuming?.outside ?? null);
     run.reused = plan.reused;
     run.omitted = plan.omitted;

@@ -25,6 +25,13 @@ if (raw) {
   const run = JSON.parse(readFileSync(join(runDir, "run.json"), "utf8")) as RunJson;
   writeSessions(value("--session-dir")!, run, scenario);
   if (scenario.outputs !== false) writeOutputs(run, scenario);
+  if (scenario.gitEnvProbe) {
+    const child = Bun.spawnSync([
+      process.execPath, "-e", 'console.log(JSON.stringify(Object.keys(process.env).filter((key) => key.startsWith("GIT_"))))',
+    ], { cwd: join(runDir, "seats/fable/repo") });
+    if (child.exitCode !== 0) throw new Error("Could not read the synthetic seat environment");
+    writeFileSync(scenario.gitEnvProbe, child.stdout);
+  }
   if (scenario.editFindingsDocument) {
     const { path, content } = scenario.editFindingsDocument;
     writeFileSync(path, content);

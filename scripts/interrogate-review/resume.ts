@@ -6,7 +6,7 @@
 //   代わりのモデルは実行ごとのオーバーレイの task.agentModelOverrides でその担当だけに効かせ（retry.modelFallback: false はそのまま）、
 //   担当ごとの指定と実際、欠けた担当、理由、認めた人を run.json の outsideConfig に残す。
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join, relative } from "node:path";
 import { sha256 } from "./places";
 import type { OmittedSeat, OutsideConfig, ResumeRecord, ReusedSeat, RunRecord, SeatResult, SeatSpec, Verdict } from "./record";
 
@@ -20,9 +20,9 @@ export interface OutsideChoice {
 
 export const OUTSIDE_LABEL = "outside the acceptance-evaluated configuration";
 
-// 入力のファイルの名前 → sha256
-export function inputSums(paths: string[]): Record<string, string> {
-  return Object.fromEntries(paths.map((path) => [basename(path), sha256(readFileSync(path))]));
+// inputs/ からの相対パス → sha256
+export function inputSums(dir: string, paths: string[]): Record<string, string> {
+  return Object.fromEntries(paths.map((path) => [relative(dir, path), sha256(readFileSync(path))]));
 }
 
 // 担当ごとの、この実行の指定（定義に、人が選んだ代わりのモデルを当てたもの）

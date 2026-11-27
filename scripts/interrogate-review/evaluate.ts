@@ -114,7 +114,7 @@ async function withRecordLock<T>(record: string, act: () => T | Promise<T>): Pro
   }
 }
 
-function save(ev: EvaluationRecord): void {
+function saveRecord(ev: EvaluationRecord): void {
   const tmp = join(ev.record, ".write-lock", "evaluation.json");
   try {
     writeFileSync(tmp, `${JSON.stringify(ev, null, 2)}\n`);
@@ -122,6 +122,10 @@ function save(ev: EvaluationRecord): void {
   } finally {
     rmSync(tmp, { force: true });
   }
+}
+
+function save(ev: EvaluationRecord): void {
+  saveRecord(ev);
   writeFileSync(join(ev.record, "conditions.md"), conditionsText(ev));
 }
 
@@ -255,46 +259,61 @@ async function runCaseLocked(ev: EvaluationRecord, id: string, deps: "auto" | "n
   const setFile = readSet(ev.set.path);
   const rules = forbidden(ev.evalDir, ev.record, resolvedLocation(loadPlaces().root), setFile, ev.cases);
 
-  const startedAt = new Date().toISOString();
   const cliArgs = ["start", "--case", c.staged, "--no-nod-write", "--verify-skill", skill.dir, ...(deps === undefined ? [] : ["--deps", String(deps)])];
   const argvRun = [process.execPath, join(import.meta.dir, "cli.ts"), ...cliArgs];
-  console.log(`通常の入口で起動します: bun scripts/interrogate-review/cli.ts ${cliArgs.join(" ")}`);
-  const proc = Bun.spawn(argvRun, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  process.stdout.write(stdout);
-  process.stderr.write(stderr);
   const logDir = join(ev.record, "cases", c.id);
-  mkdirSync(logDir, { recursive: true });
-  const log = join(logDir, "launcher.log");
-  writeFileSync(log, `$ ${argvRun.join(" ")}\n# stdout\n${stdout}\n# stderr\n${stderr}\nexit ${exitCode}\n`);
-
-  const runDir = /実行の記録: (.+)\/run\.json\s*$/m.exec(`${stdout}\n${stderr}`)?.[1] ?? null;
   const result: CaseRun = {
-    startedAt,
-    finishedAt: new Date().toISOString(),
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
     argv: argvRun,
-    exitCode,
-    log,
-    runDir,
-    status: "未実施",
-    reason: null,
+    exitCode: null,
+    log: join(logDir, "launcher.log"),
+    runDir: null,
+    status: "未完了",
+    reason: "起動を記録しましたが、launcher の終了をまだ記録していません",
     verifySkill: { sha256: null, same: false },
     leaks: null,
     isolation: null,
     measure: null,
   };
-  if (runDir === null) {
-    result.reason = stderr.trim().split("\n").slice(-3).join(" ") || `launcher が ${exitCode} で終わり、実行の置き場を作りませんでした`;
-  } else {
-    const run = readRecord(runDir);
-    Object.assign(result, runStatus(run));
-    const recorded = run.verifySkills.find((s) => s.name === skill.name)?.sha256 ?? null;
-    result.verifySkill = { sha256: recorded, same: recorded === skill.sha256 };
-    if (run.harness !== null) result.leaks = scan(runDir, reviewInputs(run), rules);
-    result.isolation = isolation(run);
-    result.measure = measure(run);
-  }
+  // Reserve the sole attempt before launching, while holding the same record lock.
   c.run = result;
+  saveRecord(ev);
+  try {
+    console.log(`通常の入口で起動します: bun scripts/interrogate-review/cli.ts ${cliArgs.join(" ")}`);
+    const proc = Bun.spawn(argvRun, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const runDir = /実行の記録: (.+)\/run\.json\s*$/m.exec(`${stdout}\n${stderr}`)?.[1] ?? null;
+    Object.assign(result, {
+      finishedAt: new Date().toISOString(),
+      exitCode,
+      runDir,
+      status: runDir === null ? "未実施" : "未完了",
+      reason: runDir === null
+        ? stderr.trim().split("\n").slice(-3).join(" ") || `launcher が ${exitCode} で終わり、実行の置き場を作りませんでした`
+        : "launcher は終了しましたが、後処理が完了していません",
+    });
+    saveRecord(ev);
+    process.stdout.write(stdout);
+    process.stderr.write(stderr);
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(result.log, `$ ${argvRun.join(" ")}\n# stdout\n${stdout}\n# stderr\n${stderr}\nexit ${exitCode}\n`);
+    if (runDir !== null) {
+      const run = readRecord(runDir);
+      const recorded = run.verifySkills.find((s) => s.name === skill.name)?.sha256 ?? null;
+      Object.assign(result, {
+        ...runStatus(run),
+        verifySkill: { sha256: recorded, same: recorded === skill.sha256 },
+        leaks: run.harness === null ? null : scan(runDir, reviewInputs(run), rules),
+        isolation: isolation(run),
+        measure: measure(run),
+      });
+    }
+  } catch (e) {
+    result.reason = `${result.exitCode === null ? "launcher の起動・終了確認" : "後処理"}に失敗しました: ${(e as Error).message}`;
+    saveRecord(ev);
+    throw new ReviewError(`事例 ${c.id} の${result.reason}（再実行しません）`);
+  }
   save(ev);
 
   const m = result.measure;

@@ -67,6 +67,22 @@ describe("起動", () => {
     expect(run.exitCode).toBe(1); // 偽物が報告を書かないので、記録は不完全として 1 で終わる（record.test.ts）
   });
 
+  test("round three: the parent and its child do not inherit Git overrides", async () => {
+    const sb = sandbox();
+    const result = join(sb.root, "child-git-env.json");
+    const env = {
+      GIT_DIR: join(sb.repo, ".git"),
+      GIT_WORK_TREE: sb.repo,
+      GIT_INDEX_FILE: join(sb.repo, ".git/index"),
+      GIT_OPTIONAL_LOCKS: "0",
+    };
+    const run = await sb.start([], { env, scenario: { gitEnvProbe: result } });
+    expect(run.exitCode).toBe(0);
+    expect(Object.keys(sb.record()!.env).filter((key) => key.startsWith("GIT_"))).toEqual([]);
+    expect(JSON.parse(readFileSync(result, "utf8"))).toEqual([]);
+    expect(runJson(onlyRun(sb.runDirs())).parent!.envRemoved).toEqual(expect.arrayContaining(Object.keys(env)));
+  });
+
   test("harness に版管理の写しと生成済みのスキルを置き、sha256 の一覧を記録して書き込み不可にする", async () => {
     const sb = sandbox();
     await sb.start();

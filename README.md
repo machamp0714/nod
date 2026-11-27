@@ -170,9 +170,24 @@ bun scripts/interrogate-review/evaluate.ts prepare|run|current|template|compare 
 
 `start` はレビューの1回を、別の `omp` プロセスで動かします。その親は Claude Opus 5.5（effort high）に固定し、`omp/review/parent.md`（英語のレビューの親の手順）を、システムプロンプトへの追記と、最初の依頼での `read` の2つで必ず読ませます。親は生成物の `/interrogate` に従って3体を1回の `task` で起動し、各担当の実際のモデル・effort・途中の切り替えを `check-seats` で指定と照合して、結果を報告に載せます。PR 全体は、基点（既定は `--pr` の基点、無ければデフォルトブランチ）と head（既定は `HEAD`。未コミットの変更は入れません）の merge-base から head までです。Issue のないレビューは毎回1回目として PR 全体を範囲にします。
 
-Issue のあるレビュー（`--issue <ID>`）は、Issue ごとの指摘の一覧を nod の Document（タイトル `<ID> interrogate review findings`、ファイル `<id>-interrogate-findings.md`、kind doc、Issue にリンク）に持ちます。本文は人が読む Markdown と、launcher が読む JSON の部分（`` ```json interrogate-findings ``）で、各指摘の ID・タイトル・原因・再現の正確なコマンド・元の失敗の条件・状態（open 残っている、fixed 直った、undetermined 判定できない、deferred 見送り）・最初に見つけた版・最後に確かめた版・欄（regular 通常、missed 前回のレビューが見逃した指摘、preexisting PR より前からある問題）・リンクした Issue と、前回レビューした版（3体の結果と親の確認が揃った直近の版）、回ごとの範囲を持ちます。見送りは人が JSON の部分の `status` を `deferred` に変えて決めます。launcher は起動の前に、この Document を読んで既出の指摘（`inputs/previous-findings.json`）と範囲を決め、重複の確認に使う対象のリポジトリの Workspace の未完了の Issue の一覧（`inputs/known-issues.json`）を書き出します。2回目以降は前回レビューした版から head までの差分を範囲にし（担当は木の全体を実行でき、差分が壊したものはどこで表れても指摘になります）、前回の版を取り出せない・head の祖先でない・基点のブランチや merge-base が変わった・人が `--whole-pr` で全体を指定した、のどれかなら PR 全体にして、理由を `run.json` の `target.scopeReasons`・親への依頼・PR の本文用の報告に残します。担当の clone には head に加えて基点の版と前回の版を入れ、担当の割り当てに既出の指摘を載せます。親は担当の起動の前に既出の指摘を今回の版で再実行して状態を更新し（「直った」は元の失敗の条件を今も確かめられて失敗しなくなったときだけ）、新しい指摘を、既出と同じ原因なら新しい指摘にせず、基点の版でも失敗するものを PR より前からある問題、前回の版でも失敗するもの（実行できなければ発生した時点が未確認）を前回の見逃しに分けます。決まりは親の手順にあります。
+呼び出し元の `GIT_*` 環境変数はレビューの親に渡さないため、担当も引き継ぎません。
+
+Issue のあるレビュー（`--issue <ID>`）は、指摘の一覧を nod の Document（タイトル `<ID> interrogate review findings`、ファイル `<id>-interrogate-findings.md`、kind doc、Issue にリンク）に持ちます。
+本文は人が読む Markdown と、launcher が読む JSON の部分（`` ```json interrogate-findings ``）で、各指摘の ID・タイトル・原因・再現の正確なコマンド・元の失敗の条件・状態（open 残っている、fixed 直った、undetermined 判定できない、deferred 見送り）・最初に見つけた版・最後に確かめた版・欄（regular 通常、missed 前回のレビューが見逃した指摘、preexisting PR より前からある問題）・リンクした Issue と、前回レビューした版（3体の結果と親の確認が揃った直近の版）、回ごとの範囲を持ちます。
+見送りは人が JSON の部分の `status` を `deferred` に変えて決めます。
+launcher は起動前にこの Document から既出の指摘（`inputs/previous-findings.json`）と範囲を決め、対象の Workspace にある完了・中止を含む Issue の一覧（`inputs/known-issues.json`）を重複確認用に書き出します。
+リンク済みの仕様書または計画書の本文を取得できなければ、取得できなかった Document を示して起動を止めます。
+
+2回目以降は前回レビューした版から head までの差分を範囲にします（担当は木の全体を実行でき、差分が壊したものはどこで表れても指摘になります）。
+前回の版を取り出せない、head の祖先でない、基点のブランチや merge-base が変わった、人が `--whole-pr` で全体を指定した、のどれかなら PR 全体にして、理由を `run.json` の `target.scopeReasons`、親への依頼、PR の本文用の報告に残します。
+担当の clone には head に加えて基点の版と前回の版を入れ、担当の割り当てに既出の指摘を載せます。
+親は担当の起動前、既出の指摘を今回の版で再実行して状態を更新します（「直った」は元の失敗の条件を今も確かめられて失敗しなくなったときだけ。禁止操作を伴う確認は実行しません）。
+既出と同じ原因は新しい指摘にせず、基点の版でも失敗するものを PR より前からある問題に、前回の版でも失敗するものを前回の見逃しに分けます（実行できなければ発生した時点は未確認）。
+決まりは親の手順にあります。
 
 nod への書き込みは、レビューのプロセスの外で launcher の仕上げが行います（親と3体は nod を使えません）。親は `out/nod-outbox.json`（指摘の一覧の新しい版、PR より前からある問題の重複の判断と起票の本文、既出の指摘の再実行の時刻、作業ログの文）を書き、launcher はそれを確かめてから、3体の結果と親の確認が揃った回だけ、PR より前からある問題を Triage に起票（Issue があれば `--discovered-from` で関連付け）または既存の Issue にリンク（`issue relate --related`）し、指摘の一覧の Document を作るか書き換えて前回レビューした版を進めます。Issue があれば作業ログを1件書きます（前回の見逃しと PR より前からある問題の件数、既出の指摘の再実行の件数と時間、担当の照合）。止まった回は作業ログだけを書きます。予定が決まりに合わなければ何も書かず、人が見るべきことに理由を出します。Issue のないレビューは Document と作業ログを書かず、Triage への起票だけを書きます。`--no-nod-write`（評価の実行）は何も書かず、書く予定の操作（引数と本文）を `run.json` の `nod.operations` に、Document と同じ本文を `out/findings.md` に残します。書いた ID は `run.json` の `nod`（`document`・`triage`・`workLog`・`operations`）に残ります。nod の呼び出しは `NOD_INTERROGATE_REVIEW_NOD_BIN`（nod の CLI と同じ引数を受ける実行ファイル）で差し替えられ、検証では verify-nod の隔離した nod を呼ぶ包み（`cd <作業ツリー> && exec .omp/skills/verify-nod/scripts/verify-nod.ts cli <run> -- "$@"`）を指します。確かめた記録は `~/.local/share/nod/review-evaluation/pstack-research/probe-nod125/task6-findings/` にあります。
+
+`--no-nod-write` のリンク予定は、指摘の一覧、`nod.triage`、作業ログの予定にリンク先を残します。実際の書き込みは `nod.operations` で `skipped` と記録します。
 
 実行ごとの置き場は `~/.local/state/nod-interrogate-review/<実行の ID>/` です（`NOD_INTERROGATE_REVIEW_ROOT` で変えられます。`~/.local/share/nod` と対象のリポジトリの中は拒みます）。中身は次のとおりです。
 
@@ -191,6 +206,8 @@ nod への書き込みは、レビューのプロセスの外で launcher の仕
 担当が使えなかったとき（照合で、指定と違う、途中で替わった・代わりのモデルの印がある、確かめる情報がない、同じモデルの再試行とアカウントの切り替えでも回復しない失敗で終わった、最後まで終わらなかった、1回の実行で起動し直された）は、代わりのモデルや別の担当で補わずに止まります（`retry.modelFallback: false` のまま。止まり方・再開・結果の採否の決まりは親の手順 `omp/review/parent.md`）。launcher は `run.json` の `stop` に、使えなかった担当、理由、失敗の文言、回復の見込み時刻（失敗の文言にある時刻・epoch 秒・待つ時間から読む。読めなければ不明とその理由）、結果を残した担当、再開のコマンドを書き、標準出力にも出して 1 で終わります。
 
 `resume <前の実行の置き場>` は、前の実行と同じ引数と依頼文で新しい実行を作り、対象のコミット（head・merge-base）、ハーネスの版、依頼の入力（入力のファイルの sha256）を前の実行と比べます。全部同じなら、前の実行で完了して照合が usable だった担当の最終返答を写して使い直し、欠けた担当だけを起動します。どれかが違えば3体とも取り直します。比べた値と判断は `run.json` の `resume` に残ります。人が「代わりのモデルで続ける」（`--substitute`）か「残りの2体で続ける」（`--without`）と選んだときだけ、認めた人（`--approved-by`）と理由（`--reason`）を付けて再開します。その回は受入評価の外の構成（outside the acceptance-evaluated configuration）として、担当ごとの指定と実際のモデル・effort、欠けた担当、理由、認めた人が `run.json` の `outsideConfig`・標準出力・報告に残ります。この指定なしに代わりのモデルや2体で続けることはありません。
+
+入力の指紋は `inputs/` からの相対パスをキーにするので、別のディレクトリにある同名ファイルも個別に比べます。
 
 止まり方は、検査の実行で障害を注入して確かめます（入口のスキルは使いません）。`start` に `--fault <名前>` を足すと、版管理の `omp/review/fault/<名前>.yml`（オーバーレイに重ねる設定と、足す検査用の拡張）を、その実行の harness の `omp/review/fault/` に写してオーバーレイに重ね、拡張を `extensions` と `-e` の一覧の後ろに足します。通常の実行は `omp/review/fault/` を harness に写さず、オーバーレイにも何も足しません。`run.json` の `fault` と標準出力に注入の名前が残り、`resume` は同じ注入で取り直します。`no-credentials` は `interrogate-astra` の provider（`openai-codex`）のアカウントプールを空にします（資格情報の無いモデル）。`usage-limit` は検査用の拡張 `usage-limit.ts` で `openai-codex` の応答の生成を差し替え、`interrogate-astra` の正常な応答の後から、そのモデルの要求に利用枠の上限のエラー（HTTP 429）を返し続けます（実行中に利用枠が尽きたモデル。OMP は利用者の資格情報の記録にも数分の利用枠の印を付けうる）。確かめた記録は `~/.local/share/nod/review-evaluation/pstack-research/probe-nod125/task5-fault/` にあります。
 

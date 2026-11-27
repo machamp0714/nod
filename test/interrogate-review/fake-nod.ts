@@ -93,6 +93,6 @@ if (command === "doc create") {
   const id = state.nextLog++;
   save();
   console.log(JSON.stringify({ id, issue: positional[0], body: positional[1], logKind: option(rest, "--kind")[0] ?? "progress" }));
-} else if (key === "--json issue list") {
+} else if (command === "issue list") {
   console.log("[]");
 } else fail(`unexpected: ${key}`);
