@@ -4,10 +4,10 @@
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
 //   cursor-team-kit/skills、skills.manualSkills に読み込む全スキルの名前（生成物の manifest の、生成したスキルの名前だけ）。
-//   パスは ~ を展開し別名を解いて比べ、名前は OMP 19.1.0 と同じく skills.manualSkills の各項目を Bun.Glob のパターンとして当てる。
+//   パスは ~ を展開し別名を解いて比べ、名前は OMP 19.4.0 と同じく skills.manualSkills の各項目を Bun.Glob のパターンとして当てる。
 //   欠けていれば、欠けているものと、一度だけ登録する値（そのまま貼れる YAML）を出す。
-// - 通常の omp でどの tdd が使われるか（通常の omp が実行したディレクトリで実際に読むスキル（omp-skills.ts の normalOmpSkills: OMP 19.1.0 と
-//   同じ provider の置き場・読み込みの条件・同じ名前の優先の順。path で範囲指定した設定の範囲の判定だけは OMP 19.2.1 に合わせた）から、
+// - 通常の omp でどの tdd が使われるか（OMP 19.4.0 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順を
+//   omp-skills.ts の normalOmpSkills でたどり、
 //   裸の名前 tdd を取るものを選ぶ。それが生成先の pstack の tdd なら、生成先と OMP 向けのディレクトリを除いて選んだ利用者・プロジェクトの
 //   tdd が名前空間つきになることも出す。
 //   生成物の manifest に pstack の tdd の改名（rules.yml の rename）があれば、pstack の tdd を呼ぶ改名の後の名前と、その名前を通常の omp で
@@ -103,10 +103,10 @@ export function status(ctx: Context, cwd: string): string[] {
   let assumed = "";
   try {
     if (settings === undefined) throw new Error("OMP の設定を読めません");
-    normal = normalOmpSkills(agentDir, ctx.home, settings, [], cwd, process.env);
-    user = normalOmpSkills(agentDir, ctx.home, settings, [generated, ctx.packageDir], cwd, process.env);
+    normal = normalOmpSkills(agentDir, ctx.home, settings, [], cwd);
+    user = normalOmpSkills(agentDir, ctx.home, settings, [generated, ctx.packageDir], cwd);
   } catch {
-    normal = normalOmpSkills(agentDir, ctx.home, { path: settingsPath, data: {} }, [], cwd, process.env);
+    normal = normalOmpSkills(agentDir, ctx.home, { path: settingsPath, data: {} }, [], cwd);
     user = normal;
     assumed = "（OMP の設定を読めないので、OMP の既定の設定で選びました）";
   }

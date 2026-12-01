@@ -1,7 +1,7 @@
-// OMP の定義のファイル（スキルの SKILL.md・エージェント定義）の frontmatter を、OMP 19.1.0 と同じ形で読む（omp-skills.ts・places.ts が使う）。
+// OMP の定義のファイル（スキルの SKILL.md・エージェント定義）の frontmatter を、OMP 19.4.0 と同じ形で読む（omp-skills.ts・places.ts が使う）。
 import { isMapping } from "./config";
 
-// @oh-my-pi/pi-utils@19.1.0 の parseFrontmatter のうち、name・description・enabled を読むのに要る部分: 改行を \n にそろえ、frontmatter の前の
+// @oh-my-pi/pi-utils@19.4.0 の parseFrontmatter のうち、name・description・enabled を読むのに要る部分: 改行を \n にそろえ、frontmatter の前の
 // HTML のコメントを除き、--- で始まらなければ無し。最初の \n--- までを YAML として読み（タブは空白2つに、コメントは除く）、読めなければ
 // 「キー: 値」の曖昧な値を引用符で囲んで読み直し、それでも読めなければ行ごとの「キー: 値」として読む。キーの kebab-case の読み替えはしない
 export function parseFrontmatter(text: string): Record<string, unknown> {

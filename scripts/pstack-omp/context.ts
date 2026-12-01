@@ -68,8 +68,8 @@ export function userAgentDir(ctx: Context): string {
 // OMP の名前つきの profile の名前の形（これに合わない名前は、OMP がどう扱うかを固定版の契約から決められない）
 const PROFILE_NAME = /^[a-z0-9][a-z0-9_-]*$/u;
 
-// いまの OMP の設定の置き場の実パス。OMP 19.1.0 の契約（Document 1683 の論点 12、settings.md、
-// config-usage.md）から決まる範囲だけで決め、決められなければ理由を返す。
+// いまの OMP の設定の置き場の実パス。OMP 19.4.0 の pi-utils の dirs.ts に従い、既定の profile と設定の根についてだけ決める。
+// 決められなければ理由を返す。
 // - PI_CONFIG_DIR が空でも .omp でもなければ決めない（OMP の設定の根が ~/.omp から変わる）。
 // - profile は、定義された（空でも）OMP_PROFILE、無ければ PI_PROFILE で選ぶ。空・空白だけ・default は既定の profile。ほかは名前つきの
 //   profile で、決めない（名前つきの profile は OMP の利用者の根を移し、その置き場を契約から決められない）。
@@ -117,7 +117,7 @@ function loadPin(path: string): Pin {
   return pin;
 }
 
-// omp --version（omp/19.1.0 の形）の版。確かめられなければ止める
+// omp --version（omp/19.4.0 の形）の版。確かめられなければ止める
 export function readOmpVersion(ctx: Context): string {
   const bin = ctx.ompBin;
   const proc = (() => {
