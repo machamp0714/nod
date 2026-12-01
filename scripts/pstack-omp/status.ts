@@ -14,12 +14,14 @@
 //   生成先の pstack の tdd が取るかも出す。
 //   設定は OMP が読むファイルの値で決め、そのファイルを読めないか値の形が正しくなければ、OMP の既定の設定で選んだことを添える。
 //   プロジェクトの設定の層は見ない。プラグインの登録などの中を調べない読み込み元が、選んだものより先に tdd を取りうるなら、そのことを添える）。
+// - global の設定ファイルにある /interrogate の専用ロールの値と形の問題（モデルの解決はしない）と、task.maxRecursionDepth が許す起動の範囲。
 // - 実行したディレクトリのプロジェクトの置き場（スキルは通常の omp がプロジェクトの置き場として読むもの（omp-skills.ts。git の外ではホームの
 //   手前までの祖先も読む）、エージェント定義は OMP と同じく実行したディレクトリから遡って最も近い .omp/agents（places.ts の projectAgents））
 //   にある、OMP 向けのディレクトリのエージェント定義（poteto-agent）や生成したスキルと同じ名前のもの。置き場の定義やスキルのファイルが在るのに
 //   読めなければ、名前を確かめられないことをそのファイルごとに出す。
 import { basename, resolve } from "node:path";
-import { globalConfigPath, type OmpConfig, readConfig, stringList, yamlConfigPath } from "./config";
+import { INTERROGATE_ROUTES, parseInterrogateRoleValue } from "../../omp/content/interrogate/roles";
+import { globalConfigPath, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
 import { type Context, readOmpVersion, userAgentDir } from "./context";
 import { generatedDir, readManifest, samePin, skillDirs } from "./generate";
 import { bareSkill, findRepoRoot, normalOmpSkills, type OmpSkills } from "./omp-skills";
@@ -75,7 +77,7 @@ export function status(ctx: Context, cwd: string): string[] {
     gaps = loadingGaps(settings, loading, ctx.home);
     hidingTdd = (stringList(settings, "skills.manualSkills") ?? []).filter((pattern) => new Bun.Glob(pattern).match("tdd"));
   } catch (e) {
-    settings = undefined;
+    gaps = undefined;
     lines.push(`  OMP の設定 ${settingsPath}: 読めません（${(e as Error).message}）`);
   }
   const howTo =
@@ -102,7 +104,7 @@ export function status(ctx: Context, cwd: string): string[] {
   let user: OmpSkills;
   let assumed = "";
   try {
-    if (settings === undefined) throw new Error("OMP の設定を読めません");
+    if (settings === undefined || gaps === undefined) throw new Error("OMP の設定を読めません");
     normal = normalOmpSkills(agentDir, ctx.home, settings, [], cwd);
     user = normalOmpSkills(agentDir, ctx.home, settings, [generated, ctx.packageDir], cwd);
   } catch {
@@ -149,6 +151,8 @@ export function status(ctx: Context, cwd: string): string[] {
   // 利用者の置き場の読めないファイル（生成先と OMP 向けのディレクトリの中は除く）。プロジェクトの置き場の読めないファイルは下のプロジェクトの節で出す
   for (const { path } of user.unreadable.filter((u) => !u.project)) lines.push(`  利用者の置き場の ${path} は読めないので、名前（tdd か）を確かめられません`);
 
+  showTaskSettings(lines, settingsPath, settings);
+
   // プロジェクトの根（git の作業ツリーの根。git の外なら実行したディレクトリ）と、そのエージェント定義と、通常の omp がプロジェクトの置き場として読むスキル
   const root = real(findRepoRoot(resolve(cwd)) ?? cwd);
   const agents = projectAgents(cwd);
@@ -165,6 +169,38 @@ export function status(ctx: Context, cwd: string): string[] {
   for (const d of clashes) lines.push(`  ${d.path}: ${explain(d)}`);
   for (const path of unreadable) lines.push(`  ${path}: 読めないので、今回の定義やスキルと同じ名前かを確かめられません`);
   return lines;
+}
+
+function showTaskSettings(lines: string[], path: string, settings: OmpConfig | undefined): void {
+  lines.push(`interrogate と task の設定（global: ${path}。--config などのオーバーレイは対象外）:`);
+  if (settings === undefined) {
+    lines.push("  設定ファイルを読めないため、値を確かめられません。");
+    return;
+  }
+
+  lines.push("  専用ロールは値の形のみを確認します（モデルの解決や対応する effort は確認しません）。");
+  for (const { key } of INTERROGATE_ROUTES) {
+    const id = `modelRoles.${key}`;
+    const value = valueAt(settings.data, id);
+    const { problem } = parseInterrogateRoleValue(value);
+    const display = value === undefined ? problem : `${JSON.stringify(value)}${problem === undefined ? "" : `（${problem}）`}`;
+    lines.push(`  ${id}: ${display}`);
+  }
+
+  const id = "task.maxRecursionDepth";
+  const configured = valueAt(settings.data, id) ?? undefined;
+  const depth = configured ?? 1;
+  if (typeof depth !== "number" || !Number.isInteger(depth)) {
+    lines.push(`  ${id}: ${JSON.stringify(configured)}。整数で設定してください`);
+    return;
+  }
+  const qualifier = configured === undefined ? "（未設定。OMP 19.4.0 の既定）" : depth === -1 ? "（無制限）" : "";
+  const guidance = depth === 0
+    ? "子を起動できません"
+    : depth === 1
+      ? "親から子までは起動できますが、子から孫は起動できません"
+      : "子から孫も起動できます";
+  lines.push(`  ${id}: ${depth}${qualifier}。${guidance}`);
 }
 
 // 設定の項目 entry（~ を含みうる）が dir と同じディレクトリか（別名を解いて比べる）

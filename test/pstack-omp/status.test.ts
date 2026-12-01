@@ -101,6 +101,74 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain("  OMP の版: 19.4.0（固定の記録 19.4.0）\n");
   });
 
+  test("global の設定ファイルから interrogate の専用ロールの値と問題を表示する", async () => {
+    const sb = sandbox();
+    const config = join(sb.agentDir, "config.yaml");
+    const contents = [
+      "modelRoles:",
+      "  interrogate-fable: fixture/fable:medium",
+      "  interrogate-astra: fixture/astra",
+      "skills:",
+      "  customDirectories: /somewhere",
+      "",
+    ].join("\n");
+    put(config, contents);
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`global: ${realpathSync(config)}`);
+    expect(run.stdout).toContain('  modelRoles.interrogate-fable: "fixture/fable:medium"\n');
+    expect(run.stdout).toContain("  modelRoles.interrogate-opus: 未設定");
+    expect(run.stdout).toContain('  modelRoles.interrogate-astra: "fixture/astra"（effort がありません。');
+    expect(readFileSync(config, "utf8")).toBe(contents);
+  });
+
+  test.each([
+    ["fixture/astra:low,fixture/fallback:high", "候補列は使えません"],
+    ["@task", "別のロールの別名ではなく"],
+    ["fixture/astra:auto", "具体的な effort を指定してください"],
+    ["fixture/astra:off", "具体的な effort を指定してください"],
+    ["fixture/astra:inherit", "具体的な effort を指定してください"],
+  ])("interrogate の専用ロールの値 %s を設定の問題として表示する", async (value, issue) => {
+    const sb = sandbox();
+    put(sb.configPath, `modelRoles:
+  interrogate-fable: fixture/fable:low
+  interrogate-opus: fixture/opus:medium
+  interrogate-astra: "${value}"
+  review-spec: "@task"
+`);
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain('  modelRoles.interrogate-fable: "fixture/fable:low"\n');
+    expect(run.stdout).toContain('  modelRoles.interrogate-opus: "fixture/opus:medium"\n');
+    expect(run.stdout).toContain(`  modelRoles.interrogate-astra: "${value}"（${issue}`);
+    expect(run.stdout).not.toContain("modelRoles.review-spec");
+  });
+
+  test.each([
+    [undefined, "1（未設定。OMP 19.4.0 の既定）", "親から子までは起動できますが、子から孫は起動できません"],
+    [0, "0", "子を起動できません"],
+    [1, "1", "親から子までは起動できますが、子から孫は起動できません"],
+    [2, "2", "子から孫も起動できます"],
+    [-1, "-1（無制限）", "子から孫も起動できます"],
+    [-2, "-2", "子から孫も起動できます"],
+  ])("global の task.maxRecursionDepth が %s のときに起動できる深さを表示する", async (depth, shown, guidance) => {
+    const sb = sandbox();
+    const overlay = join(sb.root, "overlay.yml");
+    put(overlay, "task:\n  maxRecursionDepth: 9\n");
+    put(sb.configPath, depth === undefined ? "task: {}\n" : `task:\n  maxRecursionDepth: ${depth}\n`);
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined, PI_CONFIG_FILES: overlay } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("--config などのオーバーレイは対象外");
+    expect(run.stdout).toContain(`  task.maxRecursionDepth: ${shown}。${guidance}\n`);
+    expect(run.stdout).not.toContain("task.maxRecursionDepth: 9");
+  });
+
   test("登録していなければ、欠けている3つの読み込みの設定と、一度だけ登録する値をそのまま貼れる YAML（正確なパスと名前。pstack-tdd を含み tdd は含まない）で表示し、利用者の置き場の tdd が使われ、pstack の pstack-tdd は読み込まれないと表示する", async () => {
     const sb = await synced();
     const userTdd = join(sb.home, ".agents", "skills", "tdd", "SKILL.md");

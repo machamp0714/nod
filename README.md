@@ -149,11 +149,31 @@ skills:
 
 登録は一度だけです。以後は `sync` し直せば、同じ生成先が更新されます。固定の記録を変えてスキルの名前が増減したときは、`status` が欠けた名前を表示します（上の一覧も、`status` が表示する名前とコミットに合わせて更新します）。登録を手で外せば、次に始める `omp` のセッションから pstack は読み込まれません（生成先と上流の clone は残ります。要らなければ `~/.local/share/nod/pstack-omp` を手で消してください）。
 
+`/skill:interrogate` を使う場合は、同じ設定ファイルの `modelRoles` に次の3つの専用ロールを追加します。
+振り分けの拡張は上の `extensions` の登録で読み込むので、拡張の追加登録は要りません。
+
+```yaml
+modelRoles:
+  interrogate-fable: anthropic/claude-fable-5-2:high
+  interrogate-opus: anthropic/claude-opus-5-5:high
+  interrogate-astra: openai-codex/gpt-6.2-astra:xhigh
+```
+
+上は推奨の値で、未設定のロールに使われる代わりの値ではありません。
+各ロールには、使うモデルと具体的な effort を1つの `provider/model:effort` で指定します。
+
+OMP 19.4.0 では `task.maxRecursionDepth` の既定が `1` になり、親から子までは起動できますが、子から孫は起動できません。
+メインのセッションから `/skill:interrogate` を使うなら `1` で足ります。
+`spec-planner`、`issue-implementer`、`poteto-agent` など、子がさらに子を起動する使い方には `2` 以上か `-1`（無制限）を設定してください。
+
 以前 `apply` を使っていた場合、道具は以前の登録と写しを扱わないので、手で外してください: `extensions`・`skills.customDirectories` のうち `~/.local/share/nod/pstack-omp/omp` を指す項目と、`apply` が `skills.manualSkills` に足した名前（`pstack-omp` のほかは上の登録でも同じ名前を使うので、続けて登録するなら残せます）を外し、写し `~/.local/share/nod/pstack-omp/omp` を消します。
 
 pstack 専用の制限（専用ランチャー、制御の拡張、サンドボックス、ツールや bash の deny）は置きません。何を制限するかは別に決めます。通常の OMP・GitHub の既存のルール（`config.yml` の既存の値、ブランチ保護など）は変えません。
 
 `status` は読むだけで、OMP の設定とデータ置き場に何も書きません。生成物の pin が固定の記録と一致するかと OMP の版を表示し、OMP が読む設定ファイルに3つの読み込みの設定が揃っているかを表示します（パスは `~` を展開し、別名を解いて比べます。`skills.manualSkills` は OMP と同じくパターンとしても当てます）。欠けていれば、欠けているものと一度だけ登録する値を表示します。
+
+`status` は同じ global の設定ファイルで `/interrogate` の専用ロールの値と形の問題を表示します（モデルが解決できるか、そのモデルが指定した effort に対応するかは調べません）。
+`task.maxRecursionDepth` も global の設定ファイルの値から、どこまで子を起動できるかを案内します。`--config` などのオーバーレイは調べません。
 
 続けて、固定の記録の OMP 19.4.0 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順に沿って、裸の名前 `tdd` をどのスキルが取るかと、`pstack-tdd` の名前で生成先のスキルを呼べるかを表示します。`skills.manualSkills` が裸の名前 `tdd` に合えば、その `tdd` がスキルの一覧から外れることを添えます。改名していない生成物で生成先の pstack の `tdd` が裸の名前を取れば、利用者やプロジェクトの `tdd` が `<名前空間>/tdd` になることも添えます。
 
