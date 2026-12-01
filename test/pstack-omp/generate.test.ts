@@ -1040,8 +1040,14 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(run.exitCode).toBe(0);
     const generated = readGenerated(sb, path);
     const [fanOut, output] = generated.split("\n## Output\n");
-    expect(fanOut).toMatch(/Call `interrogate_check_routes`[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`[\s\S]+`problem`[\s\S]+without calling `task`[\s\S]+one `task` call/);
-    const batch = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(fanOut!)![1]!) as { context: string; tasks: Record<string, string>[] };
+    const [preflight, dispatch] = fanOut!.split("\n### Dispatch (only after preflight passes)\n");
+    expect(preflight).toMatch(/### Required routing preflight[\s\S]+Call `interrogate_check_routes` with `\{\}` before inspecting or creating worktrees or calling `task`/);
+    expect(preflight).toMatch(/all three named routes \(`InterrogateFable`, `InterrogateOpus`, and `InterrogateAstra`\), each with `problem: null`/);
+    expect(preflight).toMatch(/stop immediately[\s\S]+Do not inspect or create worktrees or call `task`, even if one or two routes are valid/);
+    expect(preflight).toMatch(/tool is unavailable[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`/);
+    expect(preflight).toMatch(/call fails or an expected route is missing[\s\S]+Report every non-null `problem`[\s\S]+end the run/);
+    expect(dispatch).toContain("Use one `task` call");
+    const batch = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(dispatch!)![1]!) as { context: string; tasks: Record<string, string>[] };
     expect(batch.context).toBeString();
     expect(batch).not.toHaveProperty("agent");
     expect(batch.tasks).toMatchObject([
@@ -1056,6 +1062,8 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(fanOut).toContain("the scope's uncommitted changes into each worktree");
     expect(fanOut).toContain("Verify each finding per arena Phase F by rerunning its command.");
     expect(fanOut).toMatch(/call `wait` with `\{\}`[\s\S]+exact agent ID from this launch[\s\S]+`-2`/);
+    expect(dispatch).toContain("After dispatch, continue with available reports only if a reviewer that passed preflight fails to start or complete");
+    expect(dispatch).toContain("A missing, unresolved, or invalid route is a preflight failure, never a dropout.");
     expect(generated).not.toMatch(/Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
     expect(output).toMatch(/- \*\*Dropped\*\*:[\s\S]+\*\*Model comparison\*\*/);
     expect(output).toContain("| Adversary | Role | Specified | Actual | Comparison |");

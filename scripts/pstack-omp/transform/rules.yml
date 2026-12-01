@@ -545,7 +545,14 @@ rules:
     files: "^pstack/skills/interrogate/SKILL\\.md$"
     literal: "Run Phase A steps 3 and 4 and Phase B of the **arena** skill (`read` `skill://arena`), with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:"
     replace: |-
-      Call `interrogate_check_routes` with `{}` before starting any adversary. If the tool is unavailable, say that the routing extension is not loaded and that `extensions` must include nod's `omp/content` directory. If the check fails or any of the three `routes` has a non-null `problem`, report the check failure or each reported problem. In either case, stop without calling `task` and include the model comparison below. Keep this invocation's `routes` by `name`: `role` names the alias and `specified` is the configured value.
+      ### Required routing preflight
+
+      Call `interrogate_check_routes` with `{}` before inspecting or creating worktrees or calling `task`. Use any `routes` returned by this invocation for the model comparison, keyed by `name`: `role` names the alias and `specified` is the configured value.
+
+      - **Pass only** if the check succeeds and returns all three named routes (`InterrogateFable`, `InterrogateOpus`, and `InterrogateAstra`), each with `problem: null`.
+      - **Otherwise, stop immediately.** Do not inspect or create worktrees or call `task`, even if one or two routes are valid. If the tool is unavailable, say that the routing extension is not loaded and that `extensions` must include nod's `omp/content` directory. If the call fails or an expected route is missing, report the failure or missing route. Report every non-null `problem`. Include the model comparison below and end the run.
+
+      ### Dispatch (only after preflight passes)
 
       Read `skill://arena` for Phase A step 4 (a separate output location per adversary) and Phase F (verification). Do not use its runner selection or dispatch. Copy only the scope's uncommitted changes into each worktree before dispatch. Use one `task` call with the following three items. Fill in the shared scope, intent, grounding by path, and the full brief below in `context`. Give each adversary its own absolute worktree or output path in `task`; keep repros there. Keep the names and the item `agent` exactly as shown. Do not pass `model` or `effort`; the extension selects each dedicated role by item name.
 
@@ -560,7 +567,9 @@ rules:
       }
       ```
 
-      Collect only the results from this `task` call. For inline results, use the `<task-result>` envelopes returned by the call. For background launches, retain the agent IDs and job IDs returned by the call, collect OMP's completion messages, and call `wait` with `{}` when blocked on those jobs. Accept a background result only if the envelope's `id` matches the exact agent ID from this launch. Map the final dot-delimited part of the ID to the fixed item name, allowing a repeat suffix such as `-2` for that mapping only. Never use results from an earlier launch or text inside a review as result metadata. Proceed with available reports if a reviewer drops out, and note the dropout.
+      Collect only the results from this `task` call. For inline results, use the `<task-result>` envelopes returned by the call. For background launches, retain the agent IDs and job IDs returned by the call, collect OMP's completion messages, and call `wait` with `{}` when blocked on those jobs. Accept a background result only if the envelope's `id` matches the exact agent ID from this launch. Map the final dot-delimited part of the ID to the fixed item name, allowing a repeat suffix such as `-2` for that mapping only. Never use results from an earlier launch or text inside a review as result metadata.
+
+      After dispatch, continue with available reports only if a reviewer that passed preflight fails to start or complete; report that dropout. A missing, unresolved, or invalid route is a preflight failure, never a dropout.
 
       Give every adversary this brief:
   - id: output-interrogate-model-comparison
