@@ -547,10 +547,12 @@ rules:
     replace: |-
       ### Required routing preflight
 
-      Call `interrogate_check_routes` with `{}` before inspecting or creating worktrees or calling `task`. Use any `routes` returned by this invocation for the model comparison, keyed by `name`: `role` names the alias and `specified` is the configured value.
+      Check the tool list already provided to you without calling any tools. If `interrogate_check_routes` is not listed, do not attempt to call it. Otherwise, call it with `{}` before inspecting or creating worktrees or calling `task`. Use any `routes` returned by this invocation for the model comparison, keyed by `name`: `role` names the alias and `specified` is the configured value.
 
       - **Pass only** if the check succeeds and returns all three named routes (`InterrogateFable`, `InterrogateOpus`, and `InterrogateAstra`), each with `problem: null`.
-      - **Otherwise, stop immediately.** Do not inspect or create worktrees or call `task`, even if one or two routes are valid. If the tool is unavailable, say that the routing extension is not loaded and that `extensions` must include nod's `omp/content` directory. If the call fails or an expected route is missing, report the failure or missing route. Report every non-null `problem`. Include the model comparison below and end the run.
+      - **Otherwise, stop immediately.** Do not inspect or create worktrees or call `task`, even if one or two routes are valid. If the tool is unavailable, say that the routing extension is not loaded and that `extensions` must include nod's `omp/content` directory. If the call fails or an expected route is missing, report the failure or missing route. Use the final reply format below and end the run.
+
+      **Final preflight failure format:** Before the model comparison table, copy each non-null `problem` verbatim, one bullet per problem. Preserve the affected name, the full literal `modelRoles.<key>`, and any supplied values exactly as returned. Do not paraphrase the problem or shorten the key. Then include the model comparison table.
 
       ### Dispatch (only after preflight passes)
 

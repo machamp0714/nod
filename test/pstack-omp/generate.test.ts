@@ -1041,11 +1041,13 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     const generated = readGenerated(sb, path);
     const [fanOut, output] = generated.split("\n## Output\n");
     const [preflight, dispatch] = fanOut!.split("\n### Dispatch (only after preflight passes)\n");
-    expect(preflight).toMatch(/### Required routing preflight[\s\S]+Call `interrogate_check_routes` with `\{\}` before inspecting or creating worktrees or calling `task`/);
+    expect(preflight).toMatch(/### Required routing preflight[\s\S]+If `interrogate_check_routes` is not listed, do not attempt to call it\. Otherwise, call it with `\{\}` before inspecting or creating worktrees or calling `task`/);
     expect(preflight).toMatch(/all three named routes \(`InterrogateFable`, `InterrogateOpus`, and `InterrogateAstra`\), each with `problem: null`/);
     expect(preflight).toMatch(/stop immediately[\s\S]+Do not inspect or create worktrees or call `task`, even if one or two routes are valid/);
     expect(preflight).toMatch(/tool is unavailable[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`/);
-    expect(preflight).toMatch(/call fails or an expected route is missing[\s\S]+Report every non-null `problem`[\s\S]+end the run/);
+    expect(preflight).toMatch(/call fails or an expected route is missing[\s\S]+report the failure or missing route[\s\S]+end the run/);
+    expect(preflight).toMatch(/Before the model comparison table, copy each non-null `problem` verbatim, one bullet per problem/);
+    expect(preflight).toMatch(/affected name, the full literal `modelRoles\.<key>`, and any supplied values/);
     expect(dispatch).toContain("Use one `task` call");
     const batch = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(dispatch!)![1]!) as { context: string; tasks: Record<string, string>[] };
     expect(batch.context).toBeString();
