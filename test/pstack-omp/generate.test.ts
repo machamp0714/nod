@@ -1006,6 +1006,65 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     // 規則の当たらない babysit は上流のまま
     expect(out("pstack/skills/poteto-mode/playbooks/babysit.md")).toBe(BABYSIT);
   });
+
+  test("生成した interrogate は起動前に経路を確かめ、同じ定義の3項目を一度に起動し、今回の実際のモデルと effort を最終出力で照合する", async () => {
+    const path = "pstack/skills/interrogate/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      "pstack/skills/arena/SKILL.md": skillMd("arena", "Phases A, B, and F."),
+      [path]: skillMd("interrogate", [
+        "## Fan out",
+        "",
+        "Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:",
+        "",
+        "> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.",
+        "",
+        "## Verify",
+        "",
+        "Verify each finding per arena Phase F by rerunning its command.",
+        "",
+        "## Output",
+        "",
+        "- **Intent**: the restatement.",
+        "- **Findings**: for each verified finding, the command, its output, how it breaks the intent, and the adversaries that found it. Say \"no verified findings\" when none survive.",
+        "- **Dropped**: for each adversary, the count of dropped findings and why.",
+      ].join("\n")),
+    });
+    sb.pin();
+    rules(sb, repo.rules.filter((rule) => rule.id === "ref-section-of-skill" || rule.files === "^pstack/skills/interrogate/SKILL\\.md$"));
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    const [fanOut, output] = generated.split("\n## Output\n");
+    expect(fanOut).toMatch(/Call `interrogate_check_routes`[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`[\s\S]+`problem`[\s\S]+without calling `task`[\s\S]+one `task` call/);
+    const batch = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(fanOut!)![1]!) as { context: string; tasks: Record<string, string>[] };
+    expect(batch.context).toBeString();
+    expect(batch).not.toHaveProperty("agent");
+    expect(batch.tasks).toMatchObject([
+      { name: "InterrogateFable", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
+      { name: "InterrogateOpus", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
+      { name: "InterrogateAstra", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
+    ]);
+    for (const item of batch.tasks) {
+      expect(item).not.toHaveProperty("model");
+      expect(item).not.toHaveProperty("effort");
+    }
+    expect(fanOut).toContain("the scope's uncommitted changes into each worktree");
+    expect(fanOut).toContain("Verify each finding per arena Phase F by rerunning its command.");
+    expect(fanOut).toMatch(/call `wait` with `\{\}`[\s\S]+exact agent ID from this launch[\s\S]+`-2`/);
+    expect(generated).not.toMatch(/Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
+    expect(output).toMatch(/- \*\*Dropped\*\*:[\s\S]+\*\*Model comparison\*\*/);
+    expect(output).toContain("| Adversary | Role | Specified | Actual | Comparison |");
+    expect(output).toMatch(/`specified`[\s\S]+this invocation[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
+    expect(output).toMatch(/Match[\s\S]+Mismatch[\s\S]+Unverified/);
+    expect(output).toMatch(/`Task execution failed`[\s\S]+attribute or its effort is missing[\s\S]+do not fill gaps/);
+    expect(output).toContain("last turn that produced output");
+    expect(output).toContain("not proof that every turn used it");
+  });
 });
 
 describe("リポジトリの forks.yml の setup-pstack", () => {
