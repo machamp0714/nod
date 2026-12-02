@@ -179,6 +179,7 @@ Sub-issue がすべて完了した親は「完了候補」になる（\`nod issu
 - \`nod issue comment <id> "<text>" [--reply-to <コメントID>]\`：コメントを書く。\`--reply-to\` でそのスレッドに返信する（コメントIDは \`nod issue show\` の \`#番号\`）
 - \`nod issue resolve <id> <コメントID> [--reopen]\`：スレッドを解決済み・未解決にする
 - \`nod issue relate <id> [--blocks <id>] [--related <id>]\` または \`nod issue relate <id> --duplicate-of <id>\`：\`--blocks\` と \`--related\` は同じ相手にも別の相手にも併用できる。少なくとも1つ指定し、空文字は渡さない。\`--duplicate-of\` は単独で指定する。関係の検証・登録または Activity の記録に失敗した場合、この実行による関係と Activity は残らない。同じ向き、種類、相手の既存関係は再追加せず、不足分とその Activity だけを追加する
+- \`nod issue unrelate <id> [--blocks <id>] [--related <id>]\` または \`nod issue unrelate <id> --duplicate-of <id>\`：関係を足したときと同じ向き・種類・相手を指定して外す。\`--blocks\` と \`--related\` は併用可、\`--duplicate-of\` は単独で指定する。指定した関係が1つでもなければ何も外さずエラーを返す。外した記録は追加元の Activity に残る
 - \`nod issue link-pr <id> <url>\`：作業中の Issue に GitHub の PR を紐付ける（ステータスは変えない。LLM も実行できる）
 - \`nod issue pr-status <id> [--refresh]\`：PR のレビュー・CI・マージの状態を表示する。\`--refresh\` で gh から取得して保存する（GitHub へは読み取りのみ。LLM も実行できる）。取得に失敗しても終了コードは0で、\`fetchError\` に理由（GH_NOT_INSTALLED、GH_AUTH、PR_NOT_FOUND、NETWORK、TIMEOUT など）が入る
 - \`nod issue publish <id> [--title <text>] [--body-file <path>] [--dry-run] [--clear-unknown] [--yes] [--json]\`：nod の Issue を GitHub Issue として1回だけ作成する。\`--yes\` で確認を省き、非対話でも公開できる。なければ TTY で送る内容を表示して [y/N] で確認し、非対話では NOT_INTERACTIVE で止まる。--json は --dry-run のときだけ使え、--clear-unknown との併用は INVALID_ARGS。送るのはタイトルと本文だけ。--title・--body-file を指定しない項目は、nod の情報（Issue ID・番号だけの参照・nod の URL とコマンド・手元のパス・nod でしか開けないリンク）を決まった規則で整えた案を既定にし、確認画面と --dry-run に書き換えた箇所（前 → 後）を示す（nod の本文は変えない。指定した文面は書き換えない）。整えられずに残った箇所があれば行番号と必要な対応を示して送らない。分かっている形の漏れを止めるもので、すべての個人環境の情報がないことは保証しない。結果不明なら再送せず、GitHub を確かめて link-github か \`--clear-unknown --yes\` で解除する
@@ -228,7 +229,7 @@ GitHub 公開は上記の TTY 確認か \`--yes\` を使う。\`--yes\` は操�
 - NOT_ACCEPTED：その Issue はまだ Triage にある。着手せず、別の Issue を取る。
 - NEEDS_CLARIFICATION：その Issue には、人が決めていない未決事項が残っている。着手せず、別の Issue を取る。
 - AWAITING_ANSWER：その Issue には未回答の確認依頼がある。回答が来るまで着手せず、別の Issue を取る。
-- BLOCKED：その Issue は message に挙がった Issue にブロックされている。それらが終わるまで着手せず、別の Issue を取る。
+- BLOCKED：その Issue は message に挙がった Issue にブロックされている。前提が不要になったと利用者が判断したら、\`nod issue unrelate <ブロック元ID> --blocks <待つIssueのID>\` でその関係を外せる。それ以外はブロック元が終わるまで着手せず、別の Issue を取る。
 - ISSUE_ARCHIVED：その Issue はアーカイブ済みで、変更できない。必要なら \`nod issue unarchive <id>\` で復元し、そうでなければ別の Issue を取る。
 - NOT_IN_PROGRESS：done は着手中（in_progress）かレビュー中（in_review）の Issue に使える。先に \`nod issue start <id>\` で着手する。
 - TRANSITION_NOT_ALLOWED：その状態変更は Workspace の遷移ルールで許可されていない（message にどのルールかが出る）。別の経路で回避せず、ルールに沿った状態を経由するか、人に判断を依頼する。

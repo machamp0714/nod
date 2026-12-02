@@ -675,7 +675,7 @@ export function addRelation(ctx: OpCtx, from: IssueRow, to: IssueRow, type: Rela
   }
 }
 
-export function relateIssue(ctx: OpCtx, ref: string, rel: RelateInput): IssueDetail {
+function pickRelations(rel: RelateInput): [RelationType, string][] {
   if (rel.blocks === "" || rel.related === "" || rel.duplicateOf === "") {
     throw new NodError("INVALID_ARGS", "--blocks、--related、--duplicate-of に空文字は指定できません");
   }
@@ -686,10 +686,32 @@ export function relateIssue(ctx: OpCtx, ref: string, rel: RelateInput): IssueDet
   if (picked.length === 0 || (rel.duplicateOf && picked.length !== 1)) {
     throw new NodError("INVALID_ARGS", "--blocks または --related（併用可）、もしくは --duplicate-of 単独を指定してください");
   }
+  return picked;
+}
+
+export function relateIssue(ctx: OpCtx, ref: string, rel: RelateInput): IssueDetail {
+  const picked = pickRelations(rel);
   tx(ctx.db, () => {
     const from = findWritableIssueRow(ctx.db, ref);
     for (const [type, target] of picked) {
       addRelation(ctx, from, findWritableIssueRow(ctx.db, target), type);
+    }
+  });
+  return getIssue(ctx.db, ref);
+}
+
+export function unrelateIssue(ctx: OpCtx, ref: string, rel: RelateInput): IssueDetail {
+  const picked = pickRelations(rel);
+  tx(ctx.db, () => {
+    const from = findWritableIssueRow(ctx.db, ref);
+    const remove = ctx.db.query("DELETE FROM relations WHERE from_id = ? AND to_id = ? AND type = ?");
+    for (const [type, target] of picked) {
+      const to = findWritableIssueRow(ctx.db, target);
+      const toId = formatIssueId(to.ws_key, to.number);
+      if (remove.run(from.id, to.id, type).changes === 0) {
+        throw new NodError("NOT_FOUND", `${formatIssueId(from.ws_key, from.number)} から ${toId} への ${type} の関係はありません`);
+      }
+      recordEvent(ctx.db, from.id, ctx.actor, "relation_removed", { type, to: toId });
     }
   });
   return getIssue(ctx.db, ref);

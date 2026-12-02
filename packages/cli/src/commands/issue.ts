@@ -51,6 +51,7 @@ import {
   sortIssues,
   recordInstruction,
   relateIssue,
+  type RelateInput,
   removeAttachment,
   resolveThread,
   sendInstruction,
@@ -62,6 +63,7 @@ import {
   suggestIssue,
   takePendingInstructions,
   unarchiveIssue,
+  unrelateIssue,
   unsubscribeIssue,
   updateIssue,
   validateStaleDays,
@@ -568,22 +570,27 @@ export function registerIssueCommands(program: Command): void {
       }),
     );
 
-  issue
-    .command("relate <id>")
-    .description("ほかの Issue との関係を足す")
-    .option("--blocks <id>", "この Issue が指定した Issue をブロックする")
-    .option("--related <id>", "関連する Issue")
-    .option("--duplicate-of <id>", "この Issue は指定した Issue の重複である")
-    .addHelpText(
-      "after",
-      "\n--blocks と --related は同じ相手にも別の相手にも併用できます。--duplicate-of は単独で指定してください。\n少なくとも1つ指定し、空文字は渡さないでください。関係の検証・登録または Activity の記録に失敗した場合、この実行による関係と Activity は残りません。",
-    )
-    .action(
-      act((cli, _cmd, id: string, o: { blocks?: string; related?: string; duplicateOf?: string }) => {
-        const detail = relateIssue(cli.ctx, id, o);
-        print(cli, detail, () => formatIssueDetail(detail));
-      }),
-    );
+  const relationHelp = "\n--blocks と --related は同じ相手にも別の相手にも併用できます。--duplicate-of は単独で指定してください。\n少なくとも1つ指定し、空文字は渡さないでください。";
+  for (const [name, description, help, op] of [
+    ["relate", "ほかの Issue との関係を足す",
+      "関係の検証・登録または Activity の記録に失敗した場合、この実行による関係と Activity は残りません。", relateIssue],
+    ["unrelate", "ほかの Issue との関係を外す",
+      "\nrelate で登録したときと同じ向きで指定してください。指定した関係が1つでもなければ何も外しません。", unrelateIssue],
+  ] as const) {
+    issue
+      .command(`${name} <id>`)
+      .description(description)
+      .option("--blocks <id>", "この Issue が指定した Issue をブロックする")
+      .option("--related <id>", "関連する Issue")
+      .option("--duplicate-of <id>", "この Issue は指定した Issue の重複である")
+      .addHelpText("after", relationHelp + help)
+      .action(
+        act((cli, _cmd, id: string, o: RelateInput) => {
+          const detail = op(cli.ctx, id, o);
+          print(cli, detail, () => formatIssueDetail(detail));
+        }),
+      );
+  }
 
   issue
     .command("diagnose")

@@ -12,6 +12,8 @@ nod issue relate <先に解決する子ID> --blocks <後から進める子ID>
 nod issue show <マップID> --json
 ```
 
+利用者が前提を待たなくてよいと判断したら、追加時と同じ向きの `nod issue unrelate <先に解決する子ID> --blocks <後から進める子ID>` で依存を外す。
+
 Project が指定されていれば create に `--project <Project>` を添える。
 Project 作成を依頼されたら、同名がないか `nod project list --json` で確認し、`nod project create` で作る。
 既存のマップを移すときは親だけでなく全ての子にも設定し、紐付け後に件数を確認する。
