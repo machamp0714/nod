@@ -157,7 +157,7 @@ grep -rn "code-reviewer-" ~/.omp/agent/agents/     # spawns に3つの定義名�
 
 - 3定義の frontmatter が上の「定義」の節のとおり（`name`、`model` が対応する `@review-*`、`tools: read, bash`、`autoloadSkills: [code-review]`、`advisor: false`、`spawns` なし）であること。
 - 2つの探索ロールが異なるモデルに解決され、3ロールとも実装のモデルと重ならないこと（上の「ロール」の節）。
-- 通常のスキル解決が新しい版を読むこと: `skill://code-review` で読み込まれるスキルの `references/parent.md` の0節で、委譲先が3定義だけであること。omp は `nod/<名前>` の別名を、同じ名前で中身の違うスキルが別の provider や `skills.customDirectories` にもあって nod の側が接頭辞なしの名前を譲ったときにだけ作るので（omp 19.4.1 の `@oh-my-pi/pi-coding-agent` の `src/extensibility/skills.ts`）、通常は接頭辞なしの名前で参照する。
+- 通常のスキル解決が新しい版を読むこと: `skill://code-review` で読み込まれるスキルの `references/parent.md` の0節で、委譲先が3定義だけであること。omp は `nod/<名前>` の別名を、同じ名前で中身の違うスキルと衝突し nod の側が接頭辞なしの名前を譲ったときにだけ作るので（omp 19.4.1 の `@oh-my-pi/pi-coding-agent` の `src/extensibility/skills.ts`）、通常は接頭辞なしの名前で参照する。
 - 実際の委譲は、下の「配置と確認」の3の単独レビュー1回で確かめる（3定義だけへ委譲され、ほかの担当が起動されないこと）。
 
 ## 配置と確認

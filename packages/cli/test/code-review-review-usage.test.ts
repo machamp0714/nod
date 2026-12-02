@@ -533,7 +533,7 @@ describe("code-review の区間別の時間と使用量（review.ts usage・fina
 
   test.each([
     ["skill://code-review", true],
-    // 別名を含むセッション記録も再集計できるようにする。付属ファイルや別のスキルの読込は開始点にしない。
+    // 別名を含むセッション記録も再集計できるようにする。付属ファイルや名前が異なるスキルの読込は開始点にしない。
     ["skill://nod/code-review", true],
     ["skill://nod:code-review", true],
     ["/tmp/repo/code-review/SKILL.md", true],
