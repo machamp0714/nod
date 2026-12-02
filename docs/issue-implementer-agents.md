@@ -1,14 +1,15 @@
 # Issue を実装するエージェントの配置
 
 nod の Issue の実装は、OMP の agent `issue-implementer` が進める。`issue-implementer` は着手条件を確かめてから `nod issue start` で着手し、Task ごとに担当の `task-implementer` を新しく起動して実装させ、Task ごとにコミットして、進みと判断を nod に残す。最終成果物は PR である。
-この文書は、2つの定義と担当用のロールの置き場、`issue-implementer` への渡し方、着手条件と止まり方、Task ごとの流れと記録、再開、PR を最終成果物にする権限と禁止操作、残る危険、確かめ方をまとめる。
+この文書は、実装とレビューの担当の置き場、`issue-implementer` への渡し方、着手条件と止まり方、Task ごとの実装と記録、再開、最後の Task のあとのレビュー、PR を最終成果物にする権限と禁止操作、確かめ方をまとめる。
 
-仕様の出典は NOD-170 の仕様（Document 2010）である。
+着手と実装の出典は NOD-170 の仕様（Document 2010）、仕上げのレビューの出典は NOD-155 の仕様である。
 
 | 定義名 | 役目 | 参照するロール |
 |---|---|---|
 | `issue-implementer` | 着手条件を確かめて着手し、Task ごとに担当に実装させてコミットし、nod に記録し、最終成果物の PR を作る主担当 | `@task` |
 | `task-implementer` | `issue-implementer` が Task ごとに新しく起動し、渡された1つの Task を上流の `tdd` の進め方で実装する担当 | `@implement-task` |
+| `interrogate-reviewer` | 最後の Task のあとの `/interrogate` で、`issue-implementer` が起動するレビュー担当 | `/interrogate` の専用ロール（[README の pstack の節](../README.md#pstack-を-omp-で使う移行中)） |
 
 ## 定義の置き場
 
@@ -26,13 +27,13 @@ extensions:
 name: issue-implementer
 model: "@task"
 thinking-level: medium
-spawns: [task-implementer]
+spawns: [task-implementer, interrogate-reviewer]
 ---
 ```
 
 - `model`: ロール `task` を参照する。具体的なモデル名は書かない。
 - `thinking-level: medium`: 現行の `implementer` と同じ値にする。
-- `spawns: [task-implementer]`: task で起動できる agent を `task-implementer` だけにする。OMP は `spawns` を書いた定義に `task` ツールを足す。
+- `spawns`: task で起動できる agent は `task-implementer` と `interrogate-reviewer` に限る。OMP は `spawns` を書いた定義に `task` ツールを足す。
 
 ## 現行の implementer と別の名前にしたこと
 
@@ -68,8 +69,8 @@ spawns: [task-implementer]
 |---|---|
 | Call the Skill tool with "tdd" where possible, at pre-agreed seams. | Task ごとに起動する `task-implementer` が、上流の `tdd` を自動で読み込み、合意済みの seam で行う。 |
 | Run typechecking regularly, single test files regularly | Task 中の確認を型検査と変更に関係するテストに絞る。 |
-| and the full test suite once at the end. | Task ごとの実装では行わず、仕上げに任せる（必須の検査は後続の Issue で入る）。 |
-| Once done, call the Skill tool with "code-review" to review the work. | Task ごとの実装では行わず、仕上げに任せる（レビューの入口は後続の Issue で入る）。 |
+| and the full test suite once at the end. | 手元の全テストは実行しない。CI の合否は PR に付いたチェックで判断する。 |
+| Once done, call the Skill tool with "code-review" to review the work. | 最後の Task のあと、`issue-implementer` が自分のセッションで `/interrogate` を行う。 |
 | Commit your work to the current branch. | `issue-implementer` が Task ごとに、その Task の自分の変更だけをコミットする。 |
 
 ## task-implementer
@@ -158,7 +159,7 @@ Task は1つずつ直列に進める。1つの Task は次の順に進む。
 型検査: bun run typecheck（対象: リポジトリ全体の型）→ 成功。基点の SHA abc1234 と Task 2 の未コミットの差分で実行。対応先のコミット def5678
 ```
 
-全テストの件数の照合と必須の検査の記録は、後続の Issue（NOD-171）で扱う。
+手元の確認と PR の CI は別である。手元で全テストを通しても、PR の CI の成功とはしない。
 
 ### テストの seam
 
@@ -185,6 +186,16 @@ Task は1つずつ直列に進める。1つの Task は次の順に進む。
 - 重要な利用者向けの仕様を決めないと進められないときも、`blocker` の作業ログを残して止まる。
 - 利用者の回答は再開の依頼の本文で受け取り、続ける前に `rationale` の作業ログに残す。
 
+## 最後の Task のあとのレビュー
+
+`issue-implementer` が自分のセッションで `skill://interrogate` を読み、生成されたスキルの事前確認・起動・照合の手順に従って、3体の `interrogate-reviewer` を起動する。事前に、pstack の生成物、専用ロール、`extensions`、子がさらに子を起動できる `task.maxRecursionDepth` を [README の pstack の節](../README.md#pstack-を-omp-で使う移行中)に従って用意する。生成物が古いときは同期、本文が新しく確認ツールが無いときは `extensions` の確認が必要で、担当を起動せずに止まる。`issue-implementer` は自分で設定変更・同期・再起動をしない。
+
+初回は基点のブランチとの merge-base から head までのコミットした変更だけを対象にする。担当に渡す意図は Issue 本文・仕様・計画の要求と完了条件だけから組み立てる。担当の再現作業はリポジトリ外の別々の worktree で行い、`issue-implementer` が指摘を自分で実行して確かめ、結論を出す。
+
+事前確認を通り、今回の担当3体すべてが有効な結果を返してモデルと effort の照合が一致し、`issue-implementer` の検証と結論、指摘の一覧の Document と同じ回の `progress` の両方の記録がそろったときだけ、その回を完了とする。未確認は0件でも記録する。このレビューは受入評価を経ていない試用である。
+
+担当が使えない回では、どの担当がなぜ使えなかったかを `blocker` に残して親に返す。完了していない回では指摘への対応や PR に進まない。やり直しを頼まれたときは3体とも新しく起動する。記録だけが欠けた場合は、同じ head・要求で結果と検証がそろうと確かめられれば、欠けた記録だけを補う。
+
 ## PR を最終成果物にする権限と禁止操作
 
 - 最終成果物は PR である。実装、レビュー、PR の作成、CI チェックの順に進む。
@@ -194,14 +205,13 @@ Task は1つずつ直列に進める。1つの Task は次の順に進む。
 - PR のタイトル・本文、コミット、GitHub に出るブランチ名に nod の Issue ID を書かない。
 - nod プラグインのスキル（`nod:implement`・`nod:code-review`・`nod:to-spec`・`nod:to-plan`・`nod`）と、現行の3つのレビュー担当（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）を使わない・起動しない。
 
-最後の Task のあとの必須の検査・レビュー・PR の作成・CI の対応の手順は、まだ定義に無い。それが入るまでは、`issue-implementer` は最後の Task を終えたら、終えた Task とコミット・飛ばした Task と理由・実行した確認・Issue の状態を親に返して止まり、レビューの前に PR を作らない。
-
 ## 残る危険
 
 禁止操作は、定義の本文の決まり（指示）で守らせるもので、仕組みでは止めていない。
 
 - 指示を受けたことと、できないことは別である。マージ・force push・ブランチの削除や、外部への書き込みは、技術的には実行できる。
 - 子の `task-implementer` のコミット・push・nod の操作・外部への書き込みも、担当の定義の本文と `issue-implementer` が渡す依頼の本文の指示で禁じるだけで、仕組みでは止めていない。担当は bash を持つので、技術的には `git push` や `nod` を実行できる。
+- レビューの担当も、push・PR・外部への書き込み・子の起動を定義の指示で禁じる。担当ごとの worktree は書き込み先を分けるもので、権限を分けるものではない。
 - OMP の agent 定義は deny を持てず、deny はプロセスの設定で効く（ソースで確認）。利用者の設定に deny が無いことは確かめた。
 - task で起動した子に親のセッションの deny がそのまま効くことと、現行の `implementer` に仕組みによる禁止が一切無いことは、どちらも推測で、確かめていない。
 - 禁止操作を仕組みで止めることは、後続の Issue（NOD-173）で扱う。
