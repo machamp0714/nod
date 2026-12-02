@@ -59,6 +59,7 @@ description: "要望や会話、PRD から nod のバックログ Issue を作�
 - 登録済みテンプレートを使うときは `nod issue create "<タイトル>" --template "<名前>" --requested --json` で作成し、返った ID に対して `nod issue update <id> -d "<空欄を埋めた本文>"` を実行する。`--template` と `-d` は同時に渡せない。
 - 標準テンプレートの場合は `nod issue create "<タイトル>" -d "<完成した本文>" --requested --json` を使う。本文は構造化引数か安全に引用した引数で渡し、シェルに本文中の記号を実行させない。
 - 必要なオプションは上記のコマンドに追加する。依存先から作り、確定したブロック関係は `nod issue relate <先に終えるID> --blocks <待つID>` で記録する。単なる関連や未確認の依存をブロック関係にしない。
+- 利用者がその依存を待たなくてよいと判断したら、同じ向きの `nod issue unrelate <先に終えるID> --blocks <待つID>` で外す。
 
 ## 6. 各 Issue を再取得し、全体一覧で報告する
 

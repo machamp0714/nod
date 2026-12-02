@@ -55,6 +55,10 @@ describe("describeActivity の event の種類", () => {
     expect(text("due_date_changed", { from: null, to: "2026-10-01" })).toBe("me が期限を なし から 2026-10-01 に変えた");
   });
 
+  test("関係を外した人と、関係の種類・相手の Issue が分かる文にする", () => {
+    expect(text("relation_removed", { type: "blocks", to: "API-13" })).toBe("me が関連 Issue を外した：blocks API-13");
+  });
+
   test("判断の event は理由があれば続ける", () => {
     expect(text("triage_accepted", {})).toBe("me が受け入れた");
     expect(text("review_rejected", { reason: "テストが足りない" })).toBe("me が差し戻した：テストが足りない");

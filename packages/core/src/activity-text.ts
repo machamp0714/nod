@@ -167,7 +167,8 @@ export function describeEvent(item: ActivityEvent, labels: ActivityLabels): Even
     case "attachment_removed":
       return line(`${actor} が添付を削除した：${String(data.name ?? "")}`);
     case "relation_added":
-      return line(`${actor} が関連 Issue を足した：${String(data.type)} ${String(data.to)}`);
+    case "relation_removed":
+      return line(`${actor} が関連 Issue を${item.type === "relation_added" ? "足した" : "外した"}：${String(data.type)} ${String(data.to)}`);
     case "triage_accepted":
       return line(withReason(`${actor} が受け入れた`, data));
     case "triage_declined":

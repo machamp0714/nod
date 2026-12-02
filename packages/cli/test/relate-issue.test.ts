@@ -205,3 +205,99 @@ describe("issue relate", () => {
     expect(text.stderr).toContain("併用可");
   });
 });
+
+describe("issue unrelate", () => {
+  test("ブロックを外すと残ったブロック元だけを理由にし、最後の解除後は着手できる", async () => {
+    const first = await create("待たなくてよくなった前提");
+    const remaining = await create("残る前提");
+    const target = await create("着手する Issue");
+    for (const source of [first, remaining]) {
+      expect((await json(["issue", "relate", source, "--blocks", target])).exitCode).toBe(0);
+    }
+    const start = ["issue", "start", target];
+    const before = await json(start);
+    expect(before.exitCode).toBe(1);
+    expect(before.json.error).toMatchObject({ code: "BLOCKED", message: expect.stringContaining(`${first}, ${remaining}`) });
+
+    expect((await json(["issue", "unrelate", first, "--blocks", target])).exitCode).toBe(0);
+    const blocked = await json(start);
+    expect(blocked.exitCode).toBe(1);
+    const { code, message } = blocked.json.error;
+    expect(code).toBe("BLOCKED");
+    expect(message).toContain(remaining);
+    expect(message).not.toContain(first);
+    expect((await show(target)).relations.blockedBy).toEqual([remaining]);
+
+    expect((await json(["issue", "unrelate", remaining, "--blocks", target])).exitCode).toBe(0);
+    expect((await show(target)).relations.blockedBy).toEqual([]);
+    const started = await json(start);
+    expect(started.exitCode).toBe(0);
+    expect(started.json).toMatchObject({ id: target, status: "in_progress" });
+  });
+
+  test("指定した種類だけを外し、追加元の show にだけ外した記録を表示する", async () => {
+    const source = await create("関係の登録元");
+    const target = await create("関係の相手");
+    const both = ["--blocks", target, "--related", target];
+    const duplicate = ["--duplicate-of", target];
+    expect((await json(["issue", "relate", source, ...both])).exitCode).toBe(0);
+    expect((await json(["issue", "relate", source, ...duplicate])).exitCode).toBe(0);
+    const targetBefore = await show(target);
+
+    const mixed = await json(["issue", "unrelate", source, ...both, ...duplicate]);
+    expect(mixed.exitCode).toBe(1);
+    expect(mixed.json.error.code).toBe("INVALID_ARGS");
+
+    expect((await json(["issue", "unrelate", source, ...both])).exitCode).toBe(0);
+    expect((await show(source)).relations).toMatchObject({ blocks: [], related: [], duplicateOf: [target] });
+    expect((await show(target)).relations).toMatchObject({ blockedBy: [], related: [], duplicates: [source] });
+    expect((await json(["issue", "unrelate", source, ...duplicate])).exitCode).toBe(0);
+    expect((await show(source)).relations.duplicateOf).toEqual([]);
+    const targetAfter = await show(target);
+    expect(targetAfter.relations.duplicates).toEqual([]);
+    expect(targetAfter.activity).toEqual(targetBefore.activity);
+
+    const text = await runNod(["issue", "show", source], { cwd: repo, db });
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).not.toContain("\n関係:");
+    for (const type of ["blocks", "related", "duplicate"]) {
+      expect(text.stdout).toContain(`me が関連 Issue を外した：${type} ${target}\n`);
+    }
+  });
+
+  test("逆向きにしかない related を指定すると、併用した blocks も Activity も変えない", async () => {
+    const source = await create("解除を依頼する Issue");
+    const target = await create("逆向きの related の登録元");
+    const other = await create("別の関連相手");
+    expect((await json(["issue", "relate", source, "--blocks", target, "--related", other])).exitCode).toBe(0);
+    expect((await json(["issue", "relate", target, "--related", source])).exitCode).toBe(0);
+    const sourceBefore = await show(source);
+    const targetBefore = await show(target);
+    expect(sourceBefore.relations.related).toContain(target);
+
+    const missing = await json(["issue", "unrelate", source, "--blocks", target, "--related", target]);
+    expect(missing.exitCode).toBe(1);
+    expect(missing.json.error.code).toBe("NOT_FOUND");
+    expect(missing.json.error.message).toContain(`${source} から ${target} への related の関係はありません`);
+    expect(await show(source)).toEqual(sourceBefore);
+    expect(await show(target)).toEqual(targetBefore);
+
+    expect((await json(["issue", "unrelate", target, "--related", source])).exitCode).toBe(0);
+    expect((await show(source)).relations).toMatchObject({ blocks: [target], related: [other] });
+  });
+
+  for (const archived of ["登録元", "相手"]) {
+    test(`${archived}がアーカイブ済みなら関係も Activity も変えない`, async () => {
+      const source = await create("関係の登録元");
+      const target = await create("関係の相手");
+      expect((await json(["issue", "relate", source, "--related", target])).exitCode).toBe(0);
+      expect((await json(["issue", "archive", archived === "登録元" ? source : target])).exitCode).toBe(0);
+      const before = await show(source);
+
+      const result = await json(["issue", "unrelate", source, "--related", target]);
+      expect(result.exitCode).toBe(1);
+      expect(result.json.error.code).toBe("ISSUE_ARCHIVED");
+      expect(await show(source)).toEqual(before);
+    });
+  }
+});

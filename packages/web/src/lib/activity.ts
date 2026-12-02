@@ -61,6 +61,7 @@ const EVENT_ICON: Record<string, IconName> = {
   document_attached: "file-text",
   document_detached: "file-text",
   relation_added: "arrow-right",
+  relation_removed: "arrow-right",
   triage_accepted: "check",
   triage_declined: "circle-x",
   review_approved: "circle-check",
