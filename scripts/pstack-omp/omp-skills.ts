@@ -1,9 +1,9 @@
-// OMP 19.4.0 のセッションが実行したディレクトリで読むスキルを、置き場・読み込みの条件・優先順に沿って集める（状態の表示のため）。
-// 出典: @oh-my-pi/pi-coding-agent@19.4.0 の src/extensibility/skills.ts の loadSkills・resolveCollision、
+// OMP 19.4.1 のセッションが実行したディレクトリで読むスキルを、置き場・読み込みの条件・優先順に沿って集める（状態の表示のため）。
+// 出典: @oh-my-pi/pi-coding-agent@19.4.1 の src/extensibility/skills.ts の loadSkills・resolveCollision、
 // src/capability/index.ts の registerProvider・filterProviders、src/discovery の provider の loadSkills
 // （builtin.ts・omp-plugins.ts・omp-extension-roots.ts・claude.ts・agents.ts・codex.ts・opencode.ts）と helpers.ts の
 // scanSkillsFromDir・getProjectDiscoveryCeilings・isUserConfigRoot・isForeignUserConfigRoot、src/capability/fs.ts の findRepoRoot・readFile、
-// src/config/settings.ts の resolvePathScopedArray、src/extensibility/settings.ts の skills.* の既定値、@oh-my-pi/pi-utils@19.4.0 の parseFrontmatter。
+// src/config/settings.ts の resolvePathScopedArray、src/extensibility/settings.ts の skills.* の既定値、@oh-my-pi/pi-utils@19.4.1 の parseFrontmatter。
 //
 // 設定は OMP がいま global の設定として読むファイル（config.yml、無ければ config.yaml）の値だけで決める。プロジェクトの設定
 // （.omp/config.yml など）の層は見ない。
@@ -20,7 +20,7 @@ import { isMapping, stringList, valueAt } from "./config";
 import { parseFrontmatter } from "./frontmatter";
 import { expand, real, within } from "./places";
 
-// OMP 19.4.0 のスキルの provider を、読み込む順（priority の高い順。同じなら登録の順: src/discovery/index.ts の import の順）に並べたもの。
+// OMP 19.4.1 のスキルの provider を、読み込む順（priority の高い順。同じなら登録の順: src/discovery/index.ts の import の順）に並べたもの。
 // native 100、skillshare 95、omp-plugins 90、claude 80、agent-plugins 75、claude-plugins・agents・codex 70、opencode 55、omp-managed 5。
 const PROVIDERS = ["native", "skillshare", "omp-plugins", "claude", "agent-plugins", "claude-plugins", "agents", "codex", "opencode", "omp-managed"] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -150,7 +150,7 @@ export function normalOmpSkills(
   return result;
 }
 
-// 通常の omp で裸の名前 name を取るスキル（OMP 19.4.0 の resolveCollision: custom directory のスキルは provider のスキルより優先、それ以外は
+// 通常の omp で裸の名前 name を取るスキル（OMP 19.4.1 の resolveCollision: custom directory のスキルは provider のスキルより優先、それ以外は
 // 先に読んだもの。omp-managed は、ほかに同じ名前が無いときだけ）。裸の名前のスキルが無い理由が設定にあれば reason（skills.enabled、
 // disabledExtensions、skills.includeSkills。includeSkills は最後の名前に当てるので、合わなければ裸の名前のスキルは一覧に残らない）。
 // unexamined は、選んだものより先に裸の名前を取りうる、中を調べない読み込み元（skillshare は入れたスキルなので、書いたスキルには負ける）
@@ -219,7 +219,7 @@ function walkedProjectDirs(dir: string, repoRoot: string | undefined, home: stri
   return dirs;
 }
 
-// disabledProviders を、実行したディレクトリ（cwd）で解いた値。OMP 19.4.0 の src/config/settings.ts の resolvePathScopedArray と同じく、
+// disabledProviders を、実行したディレクトリ（cwd）で解いた値。OMP 19.4.1 の src/config/settings.ts の resolvePathScopedArray と同じく、
 // 文字列はそのまま、オブジェクトは path・paths・pathPrefix・pathPrefixes のどれかが cwd そのものかその祖先を指せば、values・items・providers の
 // 文字列を足す（前置きの無いオブジェクトは足さない）。配列でなければ何も無い。
 // 範囲の判定は pi-utils の relativePathWithinNormalizedRoot に合わせ、相対パスが .. そのものか .. と区切り文字で始まるか

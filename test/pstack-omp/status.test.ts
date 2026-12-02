@@ -91,14 +91,14 @@ const AGENT_CLASH = "エージェント poteto-agent。プロジェクトの定�
 const NO_TDD = "通常の omp のセッション: tdd は読み込まれません（通常の omp が読む置き場に tdd はありません）";
 
 describe("生成物・OMP の版・読み込みの設定", () => {
-  test("導入済みの OMP 19.4.0 がリポジトリの固定の記録と一致することを表示する", async () => {
+  test("導入済みの OMP 19.4.1 がリポジトリの固定の記録と一致することを表示する", async () => {
     const sb = sandbox();
-    sb.omp("19.4.0");
+    sb.omp("19.4.1");
 
     const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
 
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("  OMP の版: 19.4.0（固定の記録 19.4.0）\n");
+    expect(run.stdout).toContain("  OMP の版: 19.4.1（固定の記録 19.4.1）\n");
   });
 
   test("global の設定ファイルから interrogate の専用ロールの値と問題を表示する", async () => {
@@ -149,7 +149,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
   });
 
   test.each([
-    [undefined, "1（未設定。OMP 19.4.0 の既定）", "親から子までは起動できますが、子から孫は起動できません"],
+    [undefined, "1（未設定。OMP 19.4.1 の既定）", "親から子までは起動できますが、子から孫は起動できません"],
     [0, "0", "子を起動できません"],
     [1, "1", "親から子までは起動できますが、子から孫は起動できません"],
     [2, "2", "子から孫も起動できます"],
@@ -768,7 +768,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain(`通常の omp のセッション: 利用者の置き場の tdd（${userTdd}）が使われます\n`);
   });
 
-  // 19.4.0 では従来の設定や環境変数を残しても、他の道具の利用者向け置き場は読まない。
+  // 19.4.1 では従来の設定や環境変数を残しても、他の道具の利用者向け置き場は読まない。
   test.each([
     { dir: ".claude", config: "enabledProviders: [claude]\nskills:\n  enableClaudeUser: true\n" },
     { dir: ".codex", config: "enabledProviders: [codex]\nskills:\n  enableCodexUser: true\n" },
@@ -1060,7 +1060,7 @@ describe("プロジェクトの置き場の名前のぶつかり", () => {
     ["description が無い", "---\nname: poteto-agent\n---\n\nproject\n"],
     ["description が空", '---\nname: poteto-agent\ndescription: ""\n---\n\nproject\n'],
     ["name の前後に空白がある（OMP はそのままの形で比べる）", '---\nname: " poteto-agent "\ndescription: test\n---\n\nproject\n'],
-  ])("OMP 19.1.0 が定義として読まない、または別の名前とみなすエージェント定義（%s）は報告しない", async (_, text) => {
+  ])("OMP 19.4.1 が定義として読まない、または別の名前とみなすエージェント定義（%s）は報告しない", async (_, text) => {
     const sb = await withAgent();
     const project = join(sb.root, "project");
     mkdirSync(join(project, ".git"), { recursive: true });

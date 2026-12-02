@@ -162,7 +162,7 @@ modelRoles:
 上は推奨の値で、未設定のロールに使われる代わりの値ではありません。
 各ロールには、使うモデルと具体的な effort を1つの `provider/model:effort` で指定します。
 
-OMP 19.4.0 では `task.maxRecursionDepth` の既定が `1` になり、親から子までは起動できますが、子から孫は起動できません。
+OMP 19.4.1 では `task.maxRecursionDepth` の既定は `1` です。親から子までは起動できますが、子から孫は起動できません。
 メインのセッションから `/skill:interrogate` を使うなら `1` で足ります。
 `spec-planner`、`issue-implementer`、`poteto-agent` など、子がさらに子を起動する使い方には `2` 以上か `-1`（無制限）を設定してください。
 
@@ -175,9 +175,9 @@ pstack 専用の制限（専用ランチャー、制御の拡張、サンドボ�
 `status` は同じ global の設定ファイルで `/interrogate` の専用ロールの値と形の問題を表示します（モデルが解決できるか、そのモデルが指定した effort に対応するかは調べません）。
 `task.maxRecursionDepth` も global の設定ファイルの値から、どこまで子を起動できるかを案内します。`--config` などのオーバーレイは調べません。
 
-続けて、固定の記録の OMP 19.4.0 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順に沿って、裸の名前 `tdd` をどのスキルが取るかと、`pstack-tdd` の名前で生成先のスキルを呼べるかを表示します。`skills.manualSkills` が裸の名前 `tdd` に合えば、その `tdd` がスキルの一覧から外れることを添えます。改名していない生成物で生成先の pstack の `tdd` が裸の名前を取れば、利用者やプロジェクトの `tdd` が `<名前空間>/tdd` になることも添えます。
+続けて、固定の記録の OMP 19.4.1 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順に沿って、裸の名前 `tdd` をどのスキルが取るかと、`pstack-tdd` の名前で生成先のスキルを呼べるかを表示します。`skills.manualSkills` が裸の名前 `tdd` に合えば、その `tdd` がスキルの一覧から外れることを添えます。改名していない生成物で生成先の pstack の `tdd` が裸の名前を取れば、利用者やプロジェクトの `tdd` が `<名前空間>/tdd` になることも添えます。
 
-調べる置き場は `skills.customDirectories` と、provider の `native`（プロジェクトの `.omp/skills`、`<agentDir>/skills`）・`omp-plugins`（`extensions` のパッケージの `skills/`）・`claude`（プロジェクトの `.claude/skills`）・`agents`（プロジェクトの `.agent/skills`・`.agents/skills`、`~/.agent/skills`・`~/.agents/skills`）・`codex`（`.codex/skills`）・`opencode`（`.opencode/skills`）・`omp-managed` の置き場です。OMP 19.4.0 は、Claude Code・Codex・OpenCode の利用者向けのスキル置き場や、プロジェクトの `.github/skills` を自動では読み込みません。プロジェクトの `.omp/skills`・`.claude/skills`・`.agent/skills`・`.agents/skills` は、実行したディレクトリから git の作業ツリーの根まで（git の外ならホームの手前まで、ホームの外ならファイルシステムの根まで。`.omp/skills` は一時ディレクトリの手前まで）遡った祖先を調べます。`.codex/skills` と `.opencode/skills` は実行したディレクトリだけを調べます。
+調べる置き場は `skills.customDirectories` と、provider の `native`（プロジェクトの `.omp/skills`、`<agentDir>/skills`）・`omp-plugins`（`extensions` のパッケージの `skills/`）・`claude`（プロジェクトの `.claude/skills`）・`agents`（プロジェクトの `.agent/skills`・`.agents/skills`、`~/.agent/skills`・`~/.agents/skills`）・`codex`（`.codex/skills`）・`opencode`（`.opencode/skills`）・`omp-managed` の置き場です。OMP 19.4.1 は、Claude Code・Codex・OpenCode の利用者向けのスキル置き場や、プロジェクトの `.github/skills` を自動では読み込みません。プロジェクトの `.omp/skills`・`.claude/skills`・`.agent/skills`・`.agents/skills` は、実行したディレクトリから git の作業ツリーの根まで（git の外ならホームの手前まで、ホームの外ならファイルシステムの根まで。`.omp/skills` は一時ディレクトリの手前まで）遡った祖先を調べます。`.codex/skills` と `.opencode/skills` は実行したディレクトリだけを調べます。
 
 `enabled: false` のスキルと、`description` が必須の置き場で `description` の無いスキルは数えず、`disabledProviders`・`skills.enabled`・`skills.enable*`・`skills.ignoredSkills`・`skills.includeSkills`・`disabledExtensions` の `skill:<名前>` を OMP と同じく当てます。`disabledProviders` の path で範囲を決めた項目は、実行したディレクトリで解きます。範囲の中の `..` で始まる名前のディレクトリ（`..work` など）も範囲内です。そのうえで、実行したディレクトリのプロジェクトの置き場にある、`poteto-agent` や生成したスキルと同じ名前のものを表示します。エージェント定義は OMP と同じくファイルシステムの根まで遡って最も近い `.omp/agents` を調べます。git の根より上やホームにあっても対象です。
 

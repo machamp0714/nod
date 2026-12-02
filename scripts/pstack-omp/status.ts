@@ -4,9 +4,9 @@
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
 //   cursor-team-kit/skills、skills.manualSkills に読み込む全スキルの名前（生成物の manifest の、生成したスキルの名前だけ）。
-//   パスは ~ を展開し別名を解いて比べ、名前は OMP 19.4.0 と同じく skills.manualSkills の各項目を Bun.Glob のパターンとして当てる。
+//   パスは ~ を展開し別名を解いて比べ、名前は OMP 19.4.1 と同じく skills.manualSkills の各項目を Bun.Glob のパターンとして当てる。
 //   欠けていれば、欠けているものと、一度だけ登録する値（そのまま貼れる YAML）を出す。
-// - 通常の omp でどの tdd が使われるか（OMP 19.4.0 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順を
+// - 通常の omp でどの tdd が使われるか（OMP 19.4.1 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順を
 //   omp-skills.ts の normalOmpSkills でたどり、
 //   裸の名前 tdd を取るものを選ぶ。それが生成先の pstack の tdd なら、生成先と OMP 向けのディレクトリを除いて選んだ利用者・プロジェクトの
 //   tdd が名前空間つきになることも出す。
@@ -194,7 +194,7 @@ function showTaskSettings(lines: string[], path: string, settings: OmpConfig | u
     lines.push(`  ${id}: ${JSON.stringify(configured)}。整数で設定してください`);
     return;
   }
-  const qualifier = configured === undefined ? "（未設定。OMP 19.4.0 の既定）" : depth === -1 ? "（無制限）" : "";
+  const qualifier = configured === undefined ? "（未設定。OMP 19.4.1 の既定）" : depth === -1 ? "（無制限）" : "";
   const guidance = depth === 0
     ? "子を起動できません"
     : depth === 1
