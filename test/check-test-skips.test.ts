@@ -71,7 +71,11 @@ function inputs(results: string | null, allowed: Entry[] | string | null): { res
 }
 
 async function run(paths: { results: string; allowed: string }): Promise<Run> {
-  const proc = Bun.spawn([process.execPath, SCRIPT, paths.results, paths.allowed], {
+  return runArgs([paths.results, paths.allowed]);
+}
+
+async function runArgs(args: string[]): Promise<Run> {
+  const proc = Bun.spawn([process.execPath, SCRIPT, ...args], {
     cwd: mkdtempSync(join(tmpdir(), "nod-check-skips-cwd-")),
     stdout: "pipe",
     stderr: "pipe",
@@ -167,5 +171,16 @@ describe("skip の照合の道具", () => {
     expect(r2.exitCode).not.toBe(0);
     expect(r2.stderr).toContain(`${invalid.allowed} の 1 番目: reason`);
     expect(r2.stderr).toContain(`${invalid.allowed} の 2 番目: 名前の無い skip`);
+  });
+
+  test("引数が 2 個でなければ、使い方と入力例を出して 2 で終わる", async () => {
+    const paths = inputs(junit({ file: A, body: NESTED }), [NESTED_SKIP]);
+    for (const args of [[], [paths.results], [paths.results, paths.allowed, paths.allowed]]) {
+      const r = await runArgs(args);
+      expect(r.exitCode).toBe(2);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toContain("使い方: bun scripts/check-test-skips.ts");
+      expect(r.stderr).toContain("入力例: bun scripts/check-test-skips.ts ");
+    }
   });
 });

@@ -239,7 +239,7 @@ const args = process.argv.slice(2);
 if (args.length !== 2) {
   console.error("使い方: bun scripts/check-test-skips.ts <JUnit の結果ファイル> <許可する skip の一覧>");
   console.error("入力例: bun scripts/check-test-skips.ts results.xml test/allowed-skips.json");
-  process.exit(0);
+  process.exit(2);
 }
 const [resultsPath, allowedPath] = args as [string, string];
 const errors: string[] = [];
