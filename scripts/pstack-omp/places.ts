@@ -1,5 +1,5 @@
 // OMP がエージェント定義を読む置き場から、名前を集める（状態の表示の、プロジェクトの置き場の名前のぶつかりのため）。
-// OMP 19.1.0 の loadAgentsFromDir・parseAgent・parseAgentFields と同じく、<dir>/*.md を非再帰で読み、frontmatter（前の HTML のコメントは除く）に
+// OMP 19.4.0 の loadAgentsFromDir・parseAgent・parseAgentFields と同じく、<dir>/*.md を非再帰で読み、frontmatter（前の HTML のコメントは除く）に
 // 空でない文字列の name と description があり、name の前後の空白を除いて小文字にした形が main・sub でないものだけを定義とする。名前は name を
 // そのままの形（前後の空白も除かない）で使い、ファイル名には頼らない。それ以外のファイルは OMP が読み飛ばすので定義に入れない。
 // 置き場が無ければ何も無いとみなす。プロジェクトのスキルは omp-skills.ts が OMP と同じ条件で集める。
@@ -48,7 +48,7 @@ export function packageAgents(dir: string): Found {
   return agentsIn(join(dir, "agents"));
 }
 
-// 実行したディレクトリのプロジェクトのエージェント定義: OMP 19.1.0 の task の探索（findAllNearestProjectConfigDirs）と同じく、
+// 実行したディレクトリのプロジェクトのエージェント定義: OMP 19.4.0 の task の探索（findAllNearestProjectConfigDirs）と同じく、
 // 実行したディレクトリからファイルシステムの根まで遡って最初に在る .omp/agents（ディレクトリ）の1つだけ。git の根やホームで止まらない
 // （ホームの ~/.omp/agents も、より近いものが無ければ入る）。OMP はそれより遠い .omp/agents を読まないので、含めない。
 // プロジェクトのスキルは omp-skills.ts の normalOmpSkills（project のもの）

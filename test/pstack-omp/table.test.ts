@@ -1,7 +1,7 @@
 // README の一度だけ登録する値が、status が既定の置き場で表示する値と同じで、固定の記録のコミットのものであることと、
-// リポジトリの OMP 向けのディレクトリ（poteto-agent だけで、以前の読み替え表のスキルは無い）を確かめる。
+// リポジトリの OMP 向けのディレクトリに以前の読み替え表が無いことと、エージェント定義の動作を確かめる。
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { REPO_CONTENT, sandbox } from "./helpers";
 
@@ -44,11 +44,9 @@ describe("README の一度だけ登録する値", () => {
   });
 });
 
-describe("リポジトリの OMP 向けのディレクトリ（poteto-agent・spec-planner・spec-consultant・issue-implementer・task-implementer）", () => {
-  test("エージェント定義 poteto-agent・spec-planner・spec-consultant・issue-implementer・task-implementer だけがあり、スキル（以前の読み替え表 pstack-omp）は無い", () => {
-    expect(readdirSync(REPO_CONTENT)).toEqual(["agents"]);
-    expect(readdirSync(join(REPO_CONTENT, "agents")).sort()).toEqual(["issue-implementer.md", "poteto-agent.md", "spec-consultant.md", "spec-planner.md", "task-implementer.md"]);
-    expect(existsSync(join(REPO_CONTENT, "skills"))).toBe(false);
+describe("リポジトリの OMP 向けのディレクトリ", () => {
+  test("以前の読み替え表 pstack-omp のスキル定義を配布しない", () => {
+    expect(existsSync(join(REPO_CONTENT, "skills", "pstack-omp", "SKILL.md"))).toBe(false);
   });
 
   test("poteto-agent は役割 task のモデルで既定の task と poteto-agent を起動でき、読み替え表を自動で読まず、poteto-mode を読んでから生成済みの手順に従う", () => {

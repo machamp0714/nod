@@ -12,7 +12,7 @@ export interface OmpConfig {
   data: Record<string, unknown>;
 }
 
-// OMP がいま global の設定として読むファイルのパス。OMP 19.1.0 と同じく config.yml を読み、無いときだけ config.yaml を読む
+// OMP がいま global の設定として読むファイルのパス。OMP 19.4.0 と同じく config.yml を読み、無いときだけ config.yaml を読む
 // （config.yml が在れば、空でも config.yaml は読まない）。どちらも無ければ config.yml。リンクを解き、置き場がまだ無くても、
 // 在る祖先の別名（macOS の /var と /private/var など）を解いた形にする
 export function globalConfigPath(agentDir: string): string {

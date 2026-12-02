@@ -1,18 +1,15 @@
-// 通常の omp（OMP 19.1.0）のセッションが実行したディレクトリで読むスキルを、OMP と同じ置き場・読み込みの条件・順で集める（状態の表示のため。
-// 読むだけで何も書かない）。出典は @oh-my-pi/pi-coding-agent@19.1.0 の src/extensibility/skills.ts の loadSkills・resolveCollision、
-// src/capability/index.ts の registerProvider・filterProviders・isUserSourceEnabled、src/discovery の各 provider の loadSkills
-// （builtin.ts・omp-plugins.ts・omp-extension-roots.ts・claude.ts・agents.ts・codex.ts・opencode.ts・github.ts）と helpers.ts の
+// OMP 19.4.0 のセッションが実行したディレクトリで読むスキルを、置き場・読み込みの条件・優先順に沿って集める（状態の表示のため）。
+// 出典: @oh-my-pi/pi-coding-agent@19.4.0 の src/extensibility/skills.ts の loadSkills・resolveCollision、
+// src/capability/index.ts の registerProvider・filterProviders、src/discovery の provider の loadSkills
+// （builtin.ts・omp-plugins.ts・omp-extension-roots.ts・claude.ts・agents.ts・codex.ts・opencode.ts）と helpers.ts の
 // scanSkillsFromDir・getProjectDiscoveryCeilings・isUserConfigRoot・isForeignUserConfigRoot、src/capability/fs.ts の findRepoRoot・readFile、
-// src/config/settings.ts の resolvePathScopedArray、src/extensibility/settings.ts の skills.* の既定値、@oh-my-pi/pi-utils@19.1.0 の
-// parseFrontmatter（原文は Document 1683・1730・1745 に写した）。ここがまねる範囲で、固定の記録の OMP の版 19.2.1 が 19.1.0 と違うのは
-// disabledProviders・enabledProviders を path で範囲指定したときの範囲の判定（範囲の中の .. で始まる名前のディレクトリを範囲内とするか）
-// だけで、そこは 19.2.1 に合わせた（pathScoped）。
+// src/config/settings.ts の resolvePathScopedArray、src/extensibility/settings.ts の skills.* の既定値、@oh-my-pi/pi-utils@19.4.0 の parseFrontmatter。
 //
 // 設定は OMP がいま global の設定として読むファイル（config.yml、無ければ config.yaml）の値だけで決める。プロジェクトの設定
-// （.omp/config.yml・.claude/settings.json など）の層は見ない。
+// （.omp/config.yml など）の層は見ない。
 //
 // 中を調べない読み込み元: プラグインの登録や入れたパッケージから読むスキル（入れた npm・link のプラグイン <plugins>/node_modules、
-// Claude Code・OMP・プロジェクトのプラグインの登録 installed_plugins.json、Agent Plugins の形のパッケージ（根に plugin.json）、
+// OMP・プロジェクトのプラグインの登録 installed_plugins.json、Agent Plugins の形のパッケージ（根に plugin.json）、
 // skillshare の skills.lock.json）は、どのスキルを読むかがプラグインの登録・マニフェスト・有効・無効の記録で決まるので、ここでは読み込みを
 // まねず、在れば unexamined に入れて呼び出し側に知らせる（その provider が裸の名前を取りうるときに、調べていないことを表示するため）。
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -23,14 +20,10 @@ import { isMapping, stringList, valueAt } from "./config";
 import { parseFrontmatter } from "./frontmatter";
 import { expand, real, within } from "./places";
 
-// OMP 19.1.0 のスキルの provider を、読み込む順（priority の高い順。同じなら登録の順: src/discovery/index.ts の import の順）に並べたもの。
-// native 100、skillshare 95、omp-plugins 90、claude 80、agent-plugins 75、claude-plugins・agents・codex 70、opencode 55、github 30、
-// omp-managed（auto-learn の managed skills）5
-const PROVIDERS = ["native", "skillshare", "omp-plugins", "claude", "agent-plugins", "claude-plugins", "agents", "codex", "opencode", "github", "omp-managed"] as const;
+// OMP 19.4.0 のスキルの provider を、読み込む順（priority の高い順。同じなら登録の順: src/discovery/index.ts の import の順）に並べたもの。
+// native 100、skillshare 95、omp-plugins 90、claude 80、agent-plugins 75、claude-plugins・agents・codex 70、opencode 55、omp-managed 5。
+const PROVIDERS = ["native", "skillshare", "omp-plugins", "claude", "agent-plugins", "claude-plugins", "agents", "codex", "opencode", "omp-managed"] as const;
 export type Provider = (typeof PROVIDERS)[number];
-
-// 利用者の置き場（~/...）を enabledProviders などで有効にしたときだけ読む provider（src/capability/index.ts の FOREIGN_USER_PROVIDERS）
-const FOREIGN_USER: Record<string, true> = { cursor: true, codex: true, claude: true, "claude-plugins": true, gemini: true, opencode: true, windsurf: true, github: true };
 
 // managed（auto-learn）のスキルとして読む名前（src/autolearn/managed-skills.ts の SKILL_NAME_PATTERN）
 const MANAGED_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -62,14 +55,13 @@ export interface OmpSkills {
 // 通常の omp のセッションが cwd（実行したディレクトリ）で読むスキル。config は OMP がいま global の設定として読むファイル。ours（生成先と
 // OMP 向けのディレクトリ）を渡せば、その下の skills.customDirectories・extensions は数えない（それらを除いた利用者の置き場を選ぶとき。
 // 空なら、それらの項目も OMP と同じく数える）。
-// env は OMP と同じ環境変数（CLAUDE_CONFIG_DIR）。値の形が正しくない skills.customDirectories・extensions は例外にする（呼び出し側が報告する）
+// 値の形が正しくない skills.customDirectories・extensions は例外にする（呼び出し側が報告する）。
 export function normalOmpSkills(
   agentDir: string,
   home: string,
   config: OmpConfig,
   ours: string[],
   cwd: string,
-  env: Record<string, string | undefined>,
 ): OmpSkills {
   const flag = (key: string, fallback: boolean): boolean => {
     const value = valueAt(config.data, `skills.${key}`);
@@ -92,17 +84,7 @@ export function normalOmpSkills(
   const dir = resolve(cwd);
   const repoRoot = findRepoRoot(dir);
   const disabled = new Set(pathScoped(config, "disabledProviders", dir, home));
-  const enabledProviders = new Set(pathScoped(config, "enabledProviders", dir, home));
   const ignored = strings(valueAt(config.data, "skills.ignoredSkills"));
-  // isUserSourceEnabled: disabledProviders に入っていれば読まない。外国の道具の利用者の置き場は enabledProviders（* と all を含む）で有効にしたときだけ
-  const userSource = (id: string): boolean => {
-    if (disabled.has(id)) return false;
-    if (FOREIGN_USER[id] !== true) return true;
-    if (enabledProviders.has(id) || enabledProviders.has("*") || enabledProviders.has("all")) return true;
-    if (id === "claude-plugins" && enabledProviders.has("claude")) return true;
-    return id === "claude" && Boolean(env.CLAUDE_CONFIG_DIR?.trim());
-  };
-  const claudeDir = env.CLAUDE_CONFIG_DIR?.trim() ? resolve(env.CLAUDE_CONFIG_DIR.trim()) : join(home, ".claude");
   const pluginsDir = join(home, ".omp", "plugins");
   const native = nativeProjectDirs(dir, repoRoot, home, agentDir);
   const walked = walkedProjectDirs(dir, repoRoot, home);
@@ -116,17 +98,13 @@ export function normalOmpSkills(
     ...native.map((d) => join(d, ".omp", "skills")).map(place("native", true, true, flag("enablePiProject", true))),
     place("native", false, true, flag("enablePiUser", true))(join(agentDir, "skills")),
     // extensions のパッケージのうち、根に plugin.json の無いもの（在れば Agent Plugins の形の判定が要るので、下で中を調べない読み込み元にする）
-    ...packages.filter((d) => !existsSync(join(d, "plugin.json"))).map((d) => join(d, "skills")).map(place("omp-plugins", false, true, userSource("omp-plugins"))),
-    // claude は利用者の置き場（~/.claude/skills。CLAUDE_CONFIG_DIR で変わる）を先に、プロジェクトの各祖先の .claude/skills を後に読む
-    ...(flag("enableClaudeUser", false) || userSource("claude") ? [place("claude", false, false, true)(join(claudeDir, "skills"))] : []),
+    ...packages.filter((d) => !existsSync(join(d, "plugin.json"))).map((d) => join(d, "skills")).map(place("omp-plugins", false, true, true)),
+    // Claude Code・Codex・OpenCode のスキルはプロジェクトの置き場だけを読む。
     ...walked.map((d) => join(d, ".claude", "skills")).map(place("claude", true, false, flag("enableClaudeProject", true))),
     ...walked.flatMap((d) => [".agent", ".agents"].map((name) => join(d, name, "skills"))).map(place("agents", true, false, flag("enableAgentsProject", true))),
     ...[".agent", ".agents"].map((name) => join(home, name, "skills")).map(place("agents", false, false, flag("enableAgentsUser", true))),
-    ...(flag("enableCodexUser", false) || userSource("codex") ? [place("codex", false, false, true)(join(home, ".codex", "skills"))] : []),
     place("codex", true, false, true)(join(dir, ".codex", "skills")),
-    ...(userSource("opencode") ? [place("opencode", false, false, true)(join(home, ".config", "opencode", "skills"))] : []),
     place("opencode", true, false, true)(join(dir, ".opencode", "skills")),
-    place("github", true, true, true)(join(dir, ".github", "skills")),
     ...customDirectories.map(place("custom", false, true, true)),
     place("omp-managed", false, true, true)(join(agentDir, "managed-skills")),
   ];
@@ -166,13 +144,13 @@ export function normalOmpSkills(
     if (names.length > 0) unexamined(modules, ["omp-plugins", "agent-plugins"]);
   }
   for (const d of packages.filter((d) => existsSync(join(d, "plugin.json")))) unexamined(d, ["agent-plugins"]);
-  for (const registry of [join(claudeDir, "plugins", "installed_plugins.json"), join(pluginsDir, "installed_plugins.json"), ...native.map((d) => join(d, ".omp", "plugins", "installed_plugins.json"))]) {
+  for (const registry of [join(pluginsDir, "installed_plugins.json"), ...native.map((d) => join(d, ".omp", "plugins", "installed_plugins.json"))]) {
     if (existsSync(registry)) unexamined(registry, ["agent-plugins", "claude-plugins"]);
   }
   return result;
 }
 
-// 通常の omp で裸の名前 name を取るスキル（OMP 19.1.0 の resolveCollision: custom directory のスキルは provider のスキルより優先、それ以外は
+// 通常の omp で裸の名前 name を取るスキル（OMP 19.4.0 の resolveCollision: custom directory のスキルは provider のスキルより優先、それ以外は
 // 先に読んだもの。omp-managed は、ほかに同じ名前が無いときだけ）。裸の名前のスキルが無い理由が設定にあれば reason（skills.enabled、
 // disabledExtensions、skills.includeSkills。includeSkills は最後の名前に当てるので、合わなければ裸の名前のスキルは一覧に残らない）。
 // unexamined は、選んだものより先に裸の名前を取りうる、中を調べない読み込み元（skillshare は入れたスキルなので、書いたスキルには負ける）
@@ -241,10 +219,10 @@ function walkedProjectDirs(dir: string, repoRoot: string | undefined, home: stri
   return dirs;
 }
 
-// path で範囲を決められる配列の設定（disabledProviders・enabledProviders）を、実行したディレクトリ（cwd）で解いた値。OMP 19.1.0 の
-// src/config/settings.ts の resolvePathScopedArray と同じく、文字列はそのまま、オブジェクトは path・paths・pathPrefix・pathPrefixes のどれかが
-// cwd そのものかその祖先を指せば、values・items・providers の文字列を足す（前置きの無いオブジェクトは足さない）。配列でなければ何も無い。
-// 範囲の判定は OMP 19.2.1 の pi-utils の relativePathWithinNormalizedRoot に合わせ、相対パスが .. そのものか .. と区切り文字で始まるか
+// disabledProviders を、実行したディレクトリ（cwd）で解いた値。OMP 19.4.0 の src/config/settings.ts の resolvePathScopedArray と同じく、
+// 文字列はそのまま、オブジェクトは path・paths・pathPrefix・pathPrefixes のどれかが cwd そのものかその祖先を指せば、values・items・providers の
+// 文字列を足す（前置きの無いオブジェクトは足さない）。配列でなければ何も無い。
+// 範囲の判定は pi-utils の relativePathWithinNormalizedRoot に合わせ、相対パスが .. そのものか .. と区切り文字で始まるか
 // 絶対パスのときだけを範囲外とする（..work のような .. で始まる名前の子は範囲内）
 function pathScoped(config: OmpConfig, id: string, cwd: string, home: string): string[] {
   const value = valueAt(config.data, id);

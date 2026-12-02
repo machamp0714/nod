@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { git, type Pin, type Sandbox, sandbox, skillMd, snapshot } from "./helpers";
+import { git, type Pin, put, type Sandbox, sandbox, skillMd, snapshot } from "./helpers";
 
 const PIN = join(import.meta.dir, "../../scripts/pstack-omp/pin.json");
 
@@ -319,6 +319,19 @@ describe("固定の生成先", () => {
     expect(existsSync(join(sb.generated, "pstack", "skills", "poteto-mode", "SKILL.md"))).toBe(true);
     expect(readdirSync(join(sb.dataDir, "pstack-omp")).sort()).toEqual(["generated", "upstream"]);
     expect(existsSync(sb.agentDir)).toBe(false);
+  });
+
+  test("専用ロールと task.maxRecursionDepth を含む既存の OMP の設定を同期しても書き換えない", async () => {
+    const sb = sandbox();
+    sb.commit("0.15.46");
+    sb.pin();
+    put(sb.configPath, "# 利用者の設定\nmodelRoles:\n  interrogate-fable: fixture/fable:high\ntask:\n  maxRecursionDepth: -1\n");
+    const before = snapshot(sb.agentDir);
+
+    const run = await sb.sync();
+
+    expect(run.exitCode).toBe(0);
+    expect(snapshot(sb.agentDir)).toEqual(before);
   });
 
   test("NOD_PSTACK_OMP_OMP_BIN が無ければ、PATH の omp で版を確かめる", async () => {

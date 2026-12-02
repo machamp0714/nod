@@ -80,7 +80,7 @@ function projectSection(stdout: string, root: string): string[] {
   return stdout.slice(stdout.indexOf(`プロジェクト（${root}）`)).trim().split("\n").slice(1);
 }
 
-// ホームを実パスにした環境。OMP 19.1.0 は claude・agents のプロジェクトの置き場を、実行したディレクトリ（実パス）とホームを書いたままの形で
+// ホームを実パスにした環境。OMP は claude・agents のプロジェクトの置き場を、実行したディレクトリ（実パス）とホームを書いたままの形で
 // 比べて遡るので、ホームの下で実行するテストはホームを実パスにする
 function realHome(sb: Sandbox): { home: string; env: Record<string, string> } {
   const home = realpathSync(sb.home);
@@ -91,6 +91,84 @@ const AGENT_CLASH = "エージェント poteto-agent。プロジェクトの定�
 const NO_TDD = "通常の omp のセッション: tdd は読み込まれません（通常の omp が読む置き場に tdd はありません）";
 
 describe("生成物・OMP の版・読み込みの設定", () => {
+  test("導入済みの OMP 19.4.0 がリポジトリの固定の記録と一致することを表示する", async () => {
+    const sb = sandbox();
+    sb.omp("19.4.0");
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("  OMP の版: 19.4.0（固定の記録 19.4.0）\n");
+  });
+
+  test("global の設定ファイルから interrogate の専用ロールの値と問題を表示する", async () => {
+    const sb = sandbox();
+    const config = join(sb.agentDir, "config.yaml");
+    const contents = [
+      "modelRoles:",
+      "  interrogate-fable: fixture/fable:medium",
+      "  interrogate-astra: fixture/astra",
+      "skills:",
+      "  customDirectories: /somewhere",
+      "",
+    ].join("\n");
+    put(config, contents);
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`global: ${realpathSync(config)}`);
+    expect(run.stdout).toContain('  modelRoles.interrogate-fable: "fixture/fable:medium"\n');
+    expect(run.stdout).toContain("  modelRoles.interrogate-opus: 未設定");
+    expect(run.stdout).toContain('  modelRoles.interrogate-astra: "fixture/astra"（effort がありません。');
+    expect(readFileSync(config, "utf8")).toBe(contents);
+  });
+
+  test.each([
+    ["fixture/astra:low,fixture/fallback:high", "候補列は使えません"],
+    ["@task", "別のロールの別名ではなく"],
+    ["fixture/astra:auto", "具体的な effort を指定してください"],
+    ["fixture/astra:off", "具体的な effort を指定してください"],
+    ["fixture/astra:inherit", "具体的な effort を指定してください"],
+  ])("interrogate の専用ロールの値 %s を設定の問題として表示する", async (value, issue) => {
+    const sb = sandbox();
+    put(sb.configPath, `modelRoles:
+  interrogate-fable: fixture/fable:low
+  interrogate-opus: fixture/opus:medium
+  interrogate-astra: "${value}"
+  review-spec: "@task"
+`);
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain('  modelRoles.interrogate-fable: "fixture/fable:low"\n');
+    expect(run.stdout).toContain('  modelRoles.interrogate-opus: "fixture/opus:medium"\n');
+    expect(run.stdout).toContain(`  modelRoles.interrogate-astra: "${value}"（${issue}`);
+    expect(run.stdout).not.toContain("modelRoles.review-spec");
+  });
+
+  test.each([
+    [undefined, "1（未設定。OMP 19.4.0 の既定）", "親から子までは起動できますが、子から孫は起動できません"],
+    [0, "0", "子を起動できません"],
+    [1, "1", "親から子までは起動できますが、子から孫は起動できません"],
+    [2, "2", "子から孫も起動できます"],
+    [-1, "-1（無制限）", "子から孫も起動できます"],
+    [-2, "-2", "子から孫も起動できます"],
+  ])("global の task.maxRecursionDepth が %s のときに起動できる深さを表示する", async (depth, shown, guidance) => {
+    const sb = sandbox();
+    const overlay = join(sb.root, "overlay.yml");
+    put(overlay, "task:\n  maxRecursionDepth: 9\n");
+    put(sb.configPath, depth === undefined ? "task: {}\n" : `task:\n  maxRecursionDepth: ${depth}\n`);
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined, PI_CONFIG_FILES: overlay } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("--config などのオーバーレイは対象外");
+    expect(run.stdout).toContain(`  task.maxRecursionDepth: ${shown}。${guidance}\n`);
+    expect(run.stdout).not.toContain("task.maxRecursionDepth: 9");
+  });
+
   test("登録していなければ、欠けている3つの読み込みの設定と、一度だけ登録する値をそのまま貼れる YAML（正確なパスと名前。pstack-tdd を含み tdd は含まない）で表示し、利用者の置き場の tdd が使われ、pstack の pstack-tdd は読み込まれないと表示する", async () => {
     const sb = await synced();
     const userTdd = join(sb.home, ".agents", "skills", "tdd", "SKILL.md");
@@ -395,7 +473,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     );
   });
 
-  // 利用者の置き場の2か所以上に内容の違う tdd があるとき、通常の omp で裸の名前 tdd を取るもの（OMP 19.1.0 の skills.ts の resolveCollision と
+  // 利用者の置き場の2か所以上に内容の違う tdd があるとき、通常の omp で裸の名前 tdd を取るもの（skills.ts の resolveCollision と
   // provider の priority: skills.customDirectories の配列の順 > <agentDir>/skills（native 100）> extensions のパッケージの skills/（omp-plugins 90）
   // > ~/.agents/skills（agents 70））
   const precedence: { name: string; place(sb: Sandbox): string }[] = [
@@ -467,10 +545,10 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).not.toContain("名前空間つき");
   });
 
-  // 利用者の置き場と、実行したディレクトリのプロジェクトの置き場の両方に tdd があるとき、通常の omp で裸の名前 tdd を取るもの（OMP 19.1.0:
+  // 利用者の置き場と、実行したディレクトリのプロジェクトの置き場の両方に tdd があるとき、通常の omp で裸の名前 tdd を取るもの:
   // custom directory は provider より優先。native（100）はプロジェクトの .omp/skills の後に <agentDir>/skills、claude（80）はプロジェクトの
   // .claude/skills、agents（70）はプロジェクトの .agent/skills・.agents/skills の後に ~/.agent/skills・~/.agents/skills。OMP が global の設定として
-  // 読むファイルの disabledProviders（実行したディレクトリで解いた値）の provider は読まない）。where は表示する置き場の種類
+  // 読むファイルの disabledProviders（実行したディレクトリで解いた値）の provider は読まない。where は表示する置き場の種類
   const projectPrecedence: { name: string; place(sb: Sandbox, project: string): { used: string; where: string } }[] = [
     {
       name: "<agentDir>/skills とプロジェクトの .omp/skills の両方にあれば、プロジェクトの tdd",
@@ -533,9 +611,8 @@ describe("生成物・OMP の版・読み込みの設定", () => {
       },
     },
     {
-      name: "プロジェクトの .github/skills と .opencode/skills の両方にあれば、.opencode/skills の tdd（opencode 55 は github 30 より先）",
+      name: "プロジェクトの .opencode/skills にあれば、.opencode/skills の tdd",
       place: (_, project) => {
-        put(join(project, ".github", "skills", "tdd", "SKILL.md"), skillMd("tdd", "github"));
         put(join(project, ".opencode", "skills", "tdd", "SKILL.md"), skillMd("tdd", "opencode"));
         return { used: join(project, ".opencode", "skills", "tdd", "SKILL.md"), where: "プロジェクトの置き場" };
       },
@@ -555,6 +632,17 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     mkdirSync(join(sb.project, ".git"));
     return realpathSync(sb.project);
   }
+
+  test("プロジェクトの .github/skills だけに tdd があっても、通常の omp は読み込まないと表示する", async () => {
+    const sb = await synced();
+    const project = gitProject(sb);
+    put(join(project, ".github", "skills", "tdd", "SKILL.md"), skillMd("tdd", "github"));
+
+    const run = await sb.run("status", { cwd: project });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`${NO_TDD}\n`);
+  });
 
   test.each(projectPrecedence)("実行したディレクトリのプロジェクトで、登録していなければ、$name が使われると表示する", async ({ place }) => {
     const sb = await synced();
@@ -580,8 +668,8 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain(`通常の omp のセッション: ${where}の tdd（${used}）が使われます\n${pstackTddUsable(pstackTdd(sb))}`);
   });
 
-  // OMP 19.2.1 は path の範囲の判定で、範囲からの相対パスが .. そのものか .. と区切り文字で始まるときだけを範囲外とする（pi-utils の
-  // relativePathWithinNormalizedRoot）。19.1.1 は .. で始まる名前の子のディレクトリも範囲外とした
+  // pi-utils の relativePathWithinNormalizedRoot では、範囲からの相対パスが .. そのものか .. と区切り文字で始まるときは範囲外。
+  // .. で始まる名前でも、その範囲の子ディレクトリなら範囲内。
   test("実行したディレクトリが disabledProviders の path の範囲の直下の ..work（.. で始まる名前）なら、範囲の中としてオブジェクトの claude を読まず、プロジェクトの .claude/skills と ~/.agents/skills のうち ~/.agents/skills の tdd が使われると表示する", async () => {
     const sb = await synced();
     const scope = realpathSync(sb.project);
@@ -610,7 +698,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain(`通常の omp のセッション: プロジェクトの置き場の tdd（${project}/.claude/skills/tdd/SKILL.md）が使われます\n${pstackTddUsable(pstackTdd(sb))}`);
   });
 
-  // git の作業ツリーの外では、OMP 19.1.0 はプロジェクトのスキルを、実行したディレクトリからホームの手前まで（ホームの外ならファイルシステムの根まで。
+  // git の作業ツリーの外では、OMP はプロジェクトのスキルを、実行したディレクトリからホームの手前まで（ホームの外ならファイルシステムの根まで。
   // native の .omp/skills は os.tmpdir() などの手前まで）の祖先から読む
   test("git の作業ツリーの外のホームの下では、祖先のプロジェクトの .agents/skills の tdd を数え、~/.agents/skills の tdd より先に使われると表示する", async () => {
     const sb = await synced();
@@ -641,7 +729,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain(`通常の omp のセッション: プロジェクトの置き場の tdd（${realpathSync(sb.root)}/outside/.claude/skills/tdd/SKILL.md）が使われます\n`);
   });
 
-  // OMP 19.1.0 が読まないスキル（enabled: false。native・custom directory・omp-plugins は description の無いものも）は、通常の omp の tdd に
+  // OMP が読まないスキル（enabled: false。native・custom directory・omp-plugins は description の無いものも）は、通常の omp の tdd に
   // 数えない（agents は description が無くても読む）
   const notRead: { name: string; place(sb: Sandbox): void }[] = [
     {
@@ -680,61 +768,25 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain(`通常の omp のセッション: 利用者の置き場の tdd（${userTdd}）が使われます\n`);
   });
 
-  // OMP 19.1.0 が読む、ほかの provider の利用者の置き場（claude 80 > agents 70 > codex 70（同じ priority は登録の順）> omp-managed 5）。
-  // ~/.claude・~/.codex は enabledProviders（* を含む）や skills.enableClaudeUser・CLAUDE_CONFIG_DIR で有効にしたときだけ読む
-  const providers: { name: string; env?(sb: Sandbox): Record<string, string>; place(sb: Sandbox): string }[] = [
-    {
-      name: "~/.claude/skills と ~/.agents/skills の両方にあり、有効にしていなければ、~/.agents/skills の tdd",
-      place: (sb) => {
-        put(join(sb.home, ".claude", "skills", "tdd", "SKILL.md"), skillMd("tdd", "claude"));
-        put(join(sb.home, ".agents", "skills", "tdd", "SKILL.md"), skillMd("tdd", "agents"));
-        return join(sb.home, ".agents", "skills", "tdd", "SKILL.md");
-      },
-    },
-    {
-      name: "~/.claude/skills と ~/.agents/skills の両方にあり、enabledProviders に claude があれば、~/.claude/skills の tdd",
-      place: (sb) => {
-        put(join(sb.home, ".claude", "skills", "tdd", "SKILL.md"), skillMd("tdd", "claude"));
-        put(join(sb.home, ".agents", "skills", "tdd", "SKILL.md"), skillMd("tdd", "agents"));
-        put(sb.configPath, "enabledProviders:\n  - claude\n");
-        return join(sb.home, ".claude", "skills", "tdd", "SKILL.md");
-      },
-    },
-    {
-      name: "~/.claude/skills と ~/.agents/skills の両方にあり、skills.enableClaudeUser が true なら、~/.claude/skills の tdd",
-      place: (sb) => {
-        put(join(sb.home, ".claude", "skills", "tdd", "SKILL.md"), "---\nname: tdd\n---\n\nclaude\n");
-        put(join(sb.home, ".agents", "skills", "tdd", "SKILL.md"), skillMd("tdd", "agents"));
-        put(sb.configPath, "skills:\n  enableClaudeUser: true\n");
-        return join(sb.home, ".claude", "skills", "tdd", "SKILL.md");
-      },
-    },
-    {
-      name: "CLAUDE_CONFIG_DIR の置き場の skills/ と ~/.agents/skills の両方にあれば、CLAUDE_CONFIG_DIR の置き場の tdd",
-      env: (sb) => ({ CLAUDE_CONFIG_DIR: join(sb.root, "claude-config") }),
-      place: (sb) => {
-        put(join(sb.root, "claude-config", "skills", "tdd", "SKILL.md"), skillMd("tdd", "claude"));
-        put(join(sb.home, ".agents", "skills", "tdd", "SKILL.md"), skillMd("tdd", "agents"));
-        return join(sb.root, "claude-config", "skills", "tdd", "SKILL.md");
-      },
-    },
-    {
-      name: "~/.codex/skills と ~/.agents/skills の両方にあれば、enabledProviders が * でも ~/.agents/skills の tdd",
-      place: (sb) => {
-        put(join(sb.home, ".codex", "skills", "tdd", "SKILL.md"), skillMd("tdd", "codex"));
-        put(join(sb.home, ".agents", "skills", "tdd", "SKILL.md"), skillMd("tdd", "agents"));
-        put(sb.configPath, "enabledProviders:\n  - '*'\n");
-        return join(sb.home, ".agents", "skills", "tdd", "SKILL.md");
-      },
-    },
-    {
-      name: "~/.codex/skills だけにあり、enabledProviders に codex があれば、~/.codex/skills の tdd",
-      place: (sb) => {
-        put(join(sb.home, ".codex", "skills", "tdd", "SKILL.md"), skillMd("tdd", "codex"));
-        put(sb.configPath, "enabledProviders:\n  - codex\n");
-        return join(sb.home, ".codex", "skills", "tdd", "SKILL.md");
-      },
-    },
+  // 19.4.0 では従来の設定や環境変数を残しても、他の道具の利用者向け置き場は読まない。
+  test.each([
+    { dir: ".claude", config: "enabledProviders: [claude]\nskills:\n  enableClaudeUser: true\n" },
+    { dir: ".codex", config: "enabledProviders: [codex]\nskills:\n  enableCodexUser: true\n" },
+    { dir: ".config/opencode", config: "enabledProviders: [opencode]\n" },
+    { dir: "claude-config", config: "", override: true },
+  ])("利用者の $dir/skills だけに tdd があっても、従来の設定では通常の omp は読み込まないと表示する", async ({ dir, config, override }) => {
+    const sb = await synced();
+    const source = join(sb.home, dir);
+    put(join(source, "skills", "tdd", "SKILL.md"), skillMd("tdd", "foreign"));
+    put(sb.configPath, config);
+
+    const run = await sb.run("status", { env: override ? { CLAUDE_CONFIG_DIR: source } : undefined });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`${NO_TDD}\n`);
+  });
+
+  const providers: { name: string; place(sb: Sandbox): string }[] = [
     {
       name: "<agentDir>/managed-skills だけにあれば、managed の tdd",
       place: (sb) => {
@@ -752,11 +804,11 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     },
   ];
 
-  test.each(providers)("登録していなければ、$name が使われると表示する", async ({ place, env }) => {
+  test.each(providers)("登録していなければ、$name が使われると表示する", async ({ place }) => {
     const sb = await synced();
     const used = place(sb);
 
-    const run = await sb.run("status", { env: env?.(sb) });
+    const run = await sb.run("status");
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain(`通常の omp のセッション: 利用者の置き場の tdd（${used}）が使われます\n`);
@@ -785,8 +837,10 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     put(userTdd, skillMd("tdd", "agents"));
     const modules = join(sb.home, ".omp", "plugins", "node_modules");
     const registry = join(sb.home, ".omp", "plugins", "installed_plugins.json");
+    const claudeRegistry = join(sb.home, ".claude", "plugins", "installed_plugins.json");
     put(join(modules, "some-plugin", "package.json"), "{}\n");
     put(registry, '{"version":2,"plugins":{}}\n');
+    put(claudeRegistry, '{"version":2,"plugins":{}}\n');
 
     const run = await sb.run("status");
 
@@ -987,7 +1041,7 @@ describe("プロジェクトの置き場の名前のぶつかり", () => {
     expect(projectSection(run.stdout, real)).toEqual([`  ${real}/pkg/.omp/agents/poteto-agent.md: ${AGENT_CLASH}`]);
   });
 
-  test("frontmatter の前に HTML のコメントがあっても、OMP 19.1.0 と同じくそれを除いた frontmatter の name で、ファイル名の違う定義を同じ名前として報告する", async () => {
+  test("frontmatter の前に HTML のコメントがあっても、それを除いた frontmatter の name で、ファイル名の違う定義を同じ名前として報告する", async () => {
     const sb = await withAgent();
     const project = join(sb.root, "project");
     mkdirSync(join(project, ".git"), { recursive: true });
