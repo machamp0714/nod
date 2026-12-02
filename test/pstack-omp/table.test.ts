@@ -63,13 +63,13 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(body).toContain("stop and tell your parent");
   });
 
-  test("issue-implementer は役割 task のモデルと thinking-level medium で動き、task-implementer だけを起動でき、autoload-skills・advisor・tools を持たない", () => {
+  test("issue-implementer は役割 task のモデルと thinking-level medium で動き、task-implementer と interrogate-reviewer だけを起動でき、autoload-skills・advisor・tools を持たない", () => {
     const text = readFileSync(join(REPO_CONTENT, "agents", "issue-implementer.md"), "utf8");
     const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
     const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
 
     expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "spawns", "thinking-level"]);
-    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer"] });
+    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer"] });
   });
 
   test("task-implementer は役割 implement-task のモデルで動き、名前だけの tdd を自動で読み、task も eval も持たず、spawns・thinking-level・advisor を持たない", () => {
