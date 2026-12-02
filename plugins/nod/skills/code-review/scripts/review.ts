@@ -3847,7 +3847,7 @@ export interface ComparisonUsage {
   agentsTotal: number | null;
 }
 
-// 通常の skill://nod/code-review、接頭辞なし/コロン接頭辞のURI、または code-review/SKILL.md の実パス
+// 通常の skill://code-review に加え、記録に残った別名の URI（任意の接頭辞をスラッシュかコロンで付けたもの）と code-review/SKILL.md の実パスも認識する
 const SKILL_LOAD = /^skill:\/\/(?:[^/\s]+[/:])?code-review\/?$|(?:^|\/)code-review\/SKILL\.md$/;
 
 // 保存後の確定値と MIN-33 の前後比較用の値を求め、3つの値を parent/usage.json と usage.md に書く

@@ -157,14 +157,14 @@ grep -rn "code-reviewer-" ~/.omp/agent/agents/     # spawns に3つの定義名�
 
 - 3定義の frontmatter が上の「定義」の節のとおり（`name`、`model` が対応する `@review-*`、`tools: read, bash`、`autoloadSkills: [code-review]`、`advisor: false`、`spawns` なし）であること。
 - 2つの探索ロールが異なるモデルに解決され、3ロールとも実装のモデルと重ならないこと（上の「ロール」の節）。
-- 通常のスキル解決が新しい版を読むこと: 読み込まれる `skill://nod/code-review` の `references/parent.md` の0節の委譲先が3定義だけであること。
+- 通常のスキル解決が新しい版を読むこと: `skill://code-review` で読み込まれるスキルの `references/parent.md` の0節で、委譲先が3定義だけであること。omp は `nod/<名前>` の別名を、同じ名前で中身の違うスキルと衝突し nod の側が接頭辞なしの名前を譲ったときにだけ作るので（omp 19.4.1 の `@oh-my-pi/pi-coding-agent` の `src/extensibility/skills.ts`）、通常は接頭辞なしの名前で参照する。
 - 実際の委譲は、下の「配置と確認」の3の単独レビュー1回で確かめる（3定義だけへ委譲され、ほかの担当が起動されないこと）。
 
 ## 配置と確認
 
 1. 上の3定義を `~/.omp/agent/agents/` に置き、`config.yml` に3つのロールを足す。omp は委譲の直前に定義と設定を読み直すので、実行中のセッションでも次の委譲から使われる。親が `spawns` で起動先を制限する定義（`implementer` など）には3つの定義名を許可に含める。
 2. 確認する環境では、レビューに不要な拡張・MCP・記憶機能を外す。拡張は `--no-extensions` でそのプロセスだけ外せる。ユーザー単位の MCP サーバーは `mcp.json` の `disabledServers` でしか外せず、他のセッションにも効くため、外せないときは担当に足された MCP のツールを実効一覧に記録し、使われていないことをツール呼び出しで確かめる。
-   リポジトリの作業ツリーにあるスキルで確かめるときは、インストール済みの plugin を変えずに、`--config` の一時オーバーレイで `skills.customDirectories` にリポジトリの `plugins/nod/skills` を指定する。omp 18.20.0 で観測したところ、このスキルは同名の plugin のスキルより優先されない。plugin のスキルは `nod:code-review`（`skill://nod/code-review`）のまま残り、オーバーレイは接頭辞なしの `code-review`（`skill://code-review`）を足すだけである。そのため、依頼では接頭辞なしの `code-review` を名指しし、セッション記録で、読んだ `SKILL.md`・`references/parent.md`（読んだなら付録の `references/parent-details.md` も）と実行した `scripts/` の実際のパスが作業ツリーのもの（plugin のキャッシュ `~/.omp/plugins/cache/` の下ではない）であることを確かめる。
+   リポジトリの作業ツリーにあるスキルで確かめるときは、インストール済みの plugin を変えずに、`--config` の一時オーバーレイで `skills.customDirectories` にリポジトリの `plugins/nod/skills` を指定する。このときも、依頼では接頭辞なしの `code-review`（`skill://code-review`）を指定する。オーバーレイで指定したスキルが使われたことは、セッション記録で、読んだ `SKILL.md`・`references/parent.md`（読んだなら付録の `references/parent-details.md` も）と実行した `scripts/` の実際のパスが作業ツリーのもの（plugin のキャッシュ `~/.omp/plugins/cache/` の下ではない）であることを確かめる。
    親の起動（通常レビューにも必須）: [親の手順0.1節](../plugins/nod/skills/code-review/references/parent.md#01-通常レビューも隔離した親から開始する)のとおり `PI_SESSION_FILE`・`PI_SESSION_ID` を引き継がず、`omp -p --cwd <空のディレクトリ> --no-context-files --no-rules --config <上のオーバーレイ> --session-dir <実行ごとの新しいディレクトリ> "<対象repo・基点・head・Issueまたは明示要求だけを渡す依頼>"` で新しい親を起動する。空の作業ディレクトリでも、オーバーレイの作業ツリーのスキルを接頭辞なしの `code-review` で使える。セッション記録は指定した session-dir から探し、既定の場所を決め打ちしない。共通 context は親の手順どおり固定1文だけにする。既にこの経路で起動された親はさらに親を起動せず、結果を呼出元へ返す。起動できない場合は未実施として報告し、既存セッションの直接委譲へ切り替えない。
    入力の境界は、フラグがあることや作業ディレクトリが空であることでは成立としない。親は `-p` の代わりに `--mode rpc` で同じ引数のまま起動し、依頼の後に同じプロセスへ `/dump` を送って、出たシステムプロンプトに `<repo-rules>`・`<file path=…>` の規約ファイルが無いことを確かめる。担当は担当のセッション記録の `session_init` の `systemPrompt` に同じものが無いことと、`skill-prompt` の `details.path` が作業ツリーの `SKILL.md` であることを確かめる。担当の側のこれらの事実は、親が[親の手順0.1節](../plugins/nod/skills/code-review/references/parent.md#01-通常レビューも隔離した親から開始する)の `review.ts check-boundary` で担当の記録から取り出し、作業ディレクトリの `parent/boundary.md`（と `boundary.json`）に残す（`skill-prompt` の実パスは、実行したスクリプトと同じスキルの `SKILL.md` かを示す）。omp 18.20.0 では、元のリポジトリを作業ディレクトリにした親は規約ファイルを受け取り、同じ作業ディレクトリでも `--no-context-files --no-rules` を付けると親・担当とも規約ファイルが無かったが、プロジェクトのスキル一覧は残った。そのため作業ディレクトリは空にする。MCP のツールと説明は抑止されない（上の制限のとおり）。
 3. 実際の omp 経路で単独レビューを1回実行し、次を記録する。

@@ -482,7 +482,7 @@ describe("code-review の区間別の時間と使用量（review.ts usage・fina
     put(
       parentFile,
       lines(
-        assistant(skillAt, [call("k1", "read", { path: "skill://nod/code-review" })]),
+        assistant(skillAt, [call("k1", "read", { path: "skill://code-review" })]),
         toolResult(iso(ms(skillAt) + 100), "k1", "read", [text("SKILL")]),
         // prepare の開始ちょうどの応答は準備の区間に入る。結果の記録が無い呼び出し
         assistant(t0, [call("p1", "read", { path: "x" })]),
@@ -518,11 +518,11 @@ describe("code-review の区間別の時間と使用量（review.ts usage・fina
     // 読める本文の無い thinking は 0 にせず取得できず。記録の無い担当は全体を取得できず
     expect(at("agent-refute").tally?.io?.generated).toMatchObject({ textBytes: 6, thinkingBlocks: 1, thinkingBytes: null, unreadableThinking: 1 });
     expect(at("agent-spec").tally).toBeNull();
-    // 前後比較用の親はスキルの読み込みの応答とその結果を含む（{"path":"skill://nod/code-review"} は 34 バイト）
+    // 前後比較用の親はスキルの読み込みの応答とその結果を含む（{"path":"skill://code-review"} は 30 バイト）
     expect(u.comparison.from).toBe(skillAt);
     expect(u.comparison.parent.tally?.io?.tools).toEqual([
       { ...none, name: "bash", calls: 1, argumentBytes: 16, results: 1, resultBytes: 12 },
-      { ...none, name: "read", calls: 2, argumentBytes: 46, results: 1, resultBytes: 5, callsWithoutResult: 1 },
+      { ...none, name: "read", calls: 2, argumentBytes: 42, results: 1, resultBytes: 5, callsWithoutResult: 1 },
     ]);
     const md = read(join(p.W, "parent/usage.md"));
     expect(md).toContain("## 4. 読み取り量と生成量");
@@ -532,8 +532,9 @@ describe("code-review の区間別の時間と使用量（review.ts usage・fina
   });
 
   test.each([
-    ["skill://nod/code-review", true],
     ["skill://code-review", true],
+    // 別名を含むセッション記録も再集計できるようにする。付属ファイルや名前が異なるスキルの読込は開始点にしない。
+    ["skill://nod/code-review", true],
     ["skill://nod:code-review", true],
     ["/tmp/repo/code-review/SKILL.md", true],
     ["skill://nod/code-review/references/parent.md", false],
@@ -552,6 +553,7 @@ describe("code-review の区間別の時間と使用量（review.ts usage・fina
 
   test.each([
     [{ name: "code-review" }, true],
+    // 自動読込が別名で記録されたセッションも、比較開始時刻を復元できるようにする。
     [{ name: "nod/code-review" }, true],
     [{ name: "nod:code-review" }, true],
     [{ path: "/tmp/plugin/skills/code-review/SKILL.md" }, true],
