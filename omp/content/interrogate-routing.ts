@@ -1,4 +1,9 @@
-import { INTERROGATE_ROUTES, isConcreteEffort, parseInterrogateRoleValue } from "./interrogate/roles";
+import {
+  INTERROGATE_ROUTES,
+  MISSING_EFFORT_PROBLEM,
+  isConcreteEffort,
+  parseInterrogateRoleValue,
+} from "./interrogate/roles";
 
 export interface ResolvedModel {
   provider: string;
@@ -60,13 +65,17 @@ function inspectRoute(route: Route, roles: Record<string, unknown> | undefined, 
 
   if (parsed.model) {
     const { provider, id } = parsed.model;
-    const resolved = ctx.models.resolve(parsed.effort === undefined ? `${provider}/${id}` : role);
+    // An unrecognized suffix can be part of the model ID, not an effort.
+    const fullId = parsed.modelIdWithoutEffort;
+    const fullModel = fullId === undefined ? undefined : ctx.models.resolve(`${provider}/${fullId}`);
+    const exactFullModel = fullModel?.provider === provider && fullModel.id === fullId ? fullModel : undefined;
+    const resolved = exactFullModel ?? ctx.models.resolve(parsed.effort === undefined ? `${provider}/${id}` : role);
     if (resolved) resolvedModel = `${resolved.provider}/${resolved.id}`;
-    const exact = resolved?.provider === provider && resolved.id === id;
+    const exact = resolved?.provider === provider && resolved.id === (exactFullModel?.id ?? id);
     const efforts = exact && resolved.reasoning ? resolved.thinking?.efforts : undefined;
 
     if (parsed.effort === undefined) {
-      problem = parsed.problem + effortOptions(efforts);
+      problem = (exactFullModel ? MISSING_EFFORT_PROBLEM : parsed.problem) + effortOptions(efforts);
     } else if (!resolved) {
       problem = "OMP で解決できません。利用可能な provider/model を設定してください。";
     } else if (!exact) {

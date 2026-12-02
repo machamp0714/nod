@@ -7,6 +7,7 @@ export const INTERROGATE_ROUTES = [
 const CONCRETE_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const CONCRETE_EFFORT_SET: ReadonlySet<string> = new Set(CONCRETE_EFFORTS);
 const ROLE_VALUE_FORMAT = "別のロールの別名ではなく、1つの具体的な provider/model:effort を設定してください。";
+export const MISSING_EFFORT_PROBLEM = "effort がありません。provider/model:effort を設定してください。";
 
 export function isConcreteEffort(value: string): boolean {
   return CONCRETE_EFFORT_SET.has(value);
@@ -31,9 +32,13 @@ export function parseInterrogateRoleValue(value: unknown) {
 
   const model = { provider, id };
   const effort = colon === -1 ? "" : selector.slice(colon + 1);
-  if (!effort) return { model, problem: "effort がありません。provider/model:effort を設定してください。" };
+  if (!effort) return { model, problem: MISSING_EFFORT_PROBLEM };
   if (!isConcreteEffort(effort)) {
-    return { model, problem: `具体的な effort を指定してください（${CONCRETE_EFFORTS.join("、")}）。` };
+    return {
+      model,
+      modelIdWithoutEffort: selector,
+      problem: `具体的な effort を指定してください（${CONCRETE_EFFORTS.join("、")}）。`,
+    };
   }
   return { model, effort };
 }

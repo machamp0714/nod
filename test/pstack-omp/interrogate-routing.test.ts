@@ -84,6 +84,28 @@ test.each([
   expect(spawn("InterrogateFable")).toEqual({ model: "@interrogate-fable" });
 });
 
+test("refuses a colon-qualified model without effort and reports its available efforts", async () => {
+  const model = { ...astra, id: `${astra.id}:2026-12-02` };
+  const value = `${model.provider}/${model.id}`;
+  const { spawn, check } = await load(
+    { ...values, "interrogate-astra": value },
+    { [value]: model },
+  );
+  const result = spawn("InterrogateAstra");
+  expect(result?.block).toBe(true);
+  expect(result?.reason).toContain("選べる effort: low、xhigh。");
+  expect(result?.reason).toContain("effort がありません");
+
+  const report = await check();
+  expect(JSON.parse(report.content[0]?.text ?? "").routes).toContainEqual({
+    name: "InterrogateAstra",
+    role: "@interrogate-astra",
+    specified: value,
+    resolvedModel: value,
+    problem: result?.reason,
+  });
+});
+
 test.each([
   { scenario: "unavailable model", model: undefined, reason: "解決できません" },
   { scenario: "fuzzy provider", model: { ...astra, provider: "openai" }, reason: "openai/gpt-6.2-astra" },
