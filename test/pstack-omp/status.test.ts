@@ -1060,7 +1060,7 @@ describe("プロジェクトの置き場の名前のぶつかり", () => {
     ["description が無い", "---\nname: poteto-agent\n---\n\nproject\n"],
     ["description が空", '---\nname: poteto-agent\ndescription: ""\n---\n\nproject\n'],
     ["name の前後に空白がある（OMP はそのままの形で比べる）", '---\nname: " poteto-agent "\ndescription: test\n---\n\nproject\n'],
-  ])("OMP 19.1.0 が定義として読まない、または別の名前とみなすエージェント定義（%s）は報告しない", async (_, text) => {
+  ])("OMP 19.4.1 が定義として読まない、または別の名前とみなすエージェント定義（%s）は報告しない", async (_, text) => {
     const sb = await withAgent();
     const project = join(sb.root, "project");
     mkdirSync(join(project, ".git"), { recursive: true });
