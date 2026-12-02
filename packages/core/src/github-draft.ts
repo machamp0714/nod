@@ -293,9 +293,10 @@ function planKept(md: MdStructure, hits: LeakHit[], plan: Plan): void {
 
 // リンク先に検出があったインラインリンクは、ここで決めた書き換え（またはそのまま）だけにし、中の ID・パスはあとの規則で書き換えない。
 // 文字が空のリンクは残す
+// コード内のリンクの形はパーサーがリンクにしない。ラベルの一部がコードでも、リンク全体を扱う
 function planLinks(env: DraftEnv, text: string, md: MdStructure, hits: LeakHit[], plan: Plan): void {
   for (const l of md.links) {
-    if (!isFree(plan, l.start, l.end) || inCode(plan, l.start, l.end) || !hits.some((h) => h.index >= l.targetStart && h.index < Math.max(l.targetEnd, l.targetStart + 1))) continue;
+    if (!isFree(plan, l.start, l.end) || !hits.some((h) => h.index >= l.targetStart && h.index < Math.max(l.targetEnd, l.targetStart + 1))) continue;
     claim(plan, l.start, l.end);
     const label = text.slice(l.start + 1, l.labelEnd);
     if (!label) continue;
