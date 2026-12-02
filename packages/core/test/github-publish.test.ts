@@ -315,6 +315,30 @@ describe("下見の案", () => {
     expect([...new Set(p.findings.map((f) => f.line))]).toEqual([5, 6, 7, 8, 9]);
   });
 
+  test("ラベルにコードがあるリンクは、GitHub に対応があれば宛先を整え、相対パスを指すものはリンクの形を残す", async () => {
+    const { db, me, ws, id, deps } = fixture();
+    const linked = createIssue(me, { workspaceId: ws.id, title: "通知を送る" }).id;
+    linkRow(db, linked, "example/api-server#7");
+    updateIssue(me, id, { description: [`[通知 \`]\`](http://localhost:4700/issues/${linked})`, "[仕様 `[`](docs/spec.md)"].join("\n") });
+    const p = await previewGithubPublish(me, id, deps(fakeGh()));
+    expect(p).toMatchObject({
+      body: "[通知 `]`](https://github.com/example/api-server/issues/7)\n[仕様 `[`](docs/spec.md)",
+      findings: [{ line: 2, text: "docs/spec.md", rule: "link_target" }],
+    });
+  });
+
+  test("GitHub の URL に宛先を変えるときも、ラベルのコードの中の Workspace のパスを相対化する", async () => {
+    const { db, me, ws, id, deps } = fixture();
+    const linked = createIssue(me, { workspaceId: ws.id, title: "通知を送る" }).id;
+    linkRow(db, linked, "example/api-server#7");
+    updateIssue(me, id, { description: `[手順 \`/tmp/repos/api-server/src/a.ts\`](http://localhost:4700/issues/${linked})` });
+    const p = await previewGithubPublish(me, id, deps(fakeGh()));
+    expect(p).toMatchObject({
+      body: "[手順 `src/a.ts`](https://github.com/example/api-server/issues/7)",
+      findings: [],
+    });
+  });
+
   test("画像・参照定義・HTML の src/href の中の ID・URL は書き換えず、位置と必要な対応つきの残った箇所として示す", async () => {
     const { db, me, ws, id, deps } = fixture();
     const unlinked = createIssue(me, { workspaceId: ws.id, title: "ログを整理する" }).id;
@@ -524,6 +548,40 @@ describe("下見の案", () => {
     expect(p).toMatchObject({ body: description, changes: [] });
     expect(p.findings.map((f) => f.rule)).toContain("nod_web");
     expect(p.findings).toEqual(checkGithubPublishText(db, p.original, deps(fakeGh())));
+  });
+
+  test.each([
+    ["閉じ角括弧を含むコードのある画像", "![図 `]`](http://localhost:4700/issues/API-1)"],
+    ["開き角括弧を含むコードのある画像", "![図 `[`](http://localhost:4700/issues/API-1)"],
+    ["閉じ角括弧を含むコードのあるリンク", "[図 `]`](http://localhost:4700/issues/API-1)"],
+    ["括弧を含まないコードのある画像", "![図 `注`](http://localhost:4700/issues/API-1)"],
+    ["開き角括弧を含むコードと Issue ID のある入れ子ラベルのリンク", "[API-1 [図 **`[`**]](http://localhost:4700/issues/API-1)"],
+  ])("%s は nod の Issue の URL を書き換えず、元の検出をそのまま示す", async (_name, description) => {
+    const { db, me, id, deps } = fixture();
+    updateIssue(me, id, { description });
+    const options = deps(fakeGh());
+    const p = await previewGithubPublish(me, id, options);
+    expect(p).toMatchObject({ body: description, changes: [] });
+    expect(p.findings.map((f) => [f.text, f.rule])).toEqual(expect.arrayContaining([
+      ["localhost:4700", "nod_web"],
+      ["API-1", "issue_id"],
+    ]));
+    expect(p.findings).toEqual(checkGithubPublishText(db, p.original, options));
+  });
+
+  test.each([
+    ["エスケープを含む宛先と元の検出", "[図 `]`](http\\://localhost:4700/issues/API-1)"],
+    ["直前のコードとラベルのコードの境界", "設定は`config`[`load()`](src/config.ts)で読む"],
+    ["直前のバッククォートと、HTML・メンションを含むコードの境界", "`[``@octocat <b>x</b>``](docs/spec.md)"],
+  ])("コードを含むリンクの %s を保つ", async (_name, description) => {
+    const { db, me, id, deps } = fixture();
+    updateIssue(me, id, { description });
+    const options = deps(fakeGh());
+    const p = await previewGithubPublish(me, id, options);
+    const original = checkGithubPublishText(db, p.original, options);
+    expect(original.map((f) => f.rule)).toContain("link_target");
+    expect(p.body).toBe(description);
+    expect(p.findings).toEqual(original);
   });
 
   test("「.」のあとに文字が続くファイル名の ID は書き換えず、文中の参照（句読点・括弧・行末の前）は言い換える", async () => {

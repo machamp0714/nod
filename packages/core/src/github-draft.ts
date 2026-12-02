@@ -291,21 +291,29 @@ function planKept(md: MdStructure, hits: LeakHit[], plan: Plan): void {
   }
 }
 
-// リンク先に検出があったインラインリンクは、ここで決めた書き換え（またはそのまま）だけにし、中の ID・パスはあとの規則で書き換えない。
+// リンク先に検出があったインラインリンクは中の ID・パスを書き換えない。ただし、宛先を GitHub URL に変える場合、ラベル内のコードは通常のパス相対化の対象にする
 // 文字が空のリンクは残す
+// ラベルにコードがあるリンクは、区切りが隣のバッククォートなどとつながらないようリンクの形を残す
 function planLinks(env: DraftEnv, text: string, md: MdStructure, hits: LeakHit[], plan: Plan): void {
   for (const l of md.links) {
-    if (!isFree(plan, l.start, l.end) || inCode(plan, l.start, l.end) || !hits.some((h) => h.index >= l.targetStart && h.index < Math.max(l.targetEnd, l.targetStart + 1))) continue;
-    claim(plan, l.start, l.end);
-    const label = text.slice(l.start + 1, l.labelEnd);
-    if (!label) continue;
-    const linked = linkedIssueUrlOf(env, text, l.targetStart, l.targetEnd, hits);
+    if (!isFree(plan, l.start, l.end) || !hits.some((h) => h.index >= l.targetStart && h.index < Math.max(l.targetEnd, l.targetStart + 1))) continue;
+    const labelStart = l.start + 1;
+    const linked = labelStart < l.labelEnd ? linkedIssueUrlOf(env, text, l.targetStart, l.targetEnd, hits) : null;
     if (linked) {
+      let start = l.start;
+      let i = lastBefore(plan.code, labelStart);
+      for (let code = plan.code[i]; code && code[0] < l.labelEnd; code = plan.code[++i]) {
+        if (start < code[0]) claim(plan, start, code[0]);
+        start = code[1];
+      }
+      claim(plan, start, l.end);
       plan.edits.push({ start: l.targetStart, end: l.targetEnd, after: linked.url, rule: linked.rule, reason: "nod の Issue へのリンク先を、対応する GitHub Issue の URL にしました" });
       continue;
     }
+    claim(plan, l.start, l.end);
+    if (labelStart === l.labelEnd || inCode(plan, labelStart, l.labelEnd)) continue;
     const path = linkPathOf(env, text.slice(l.targetStart, l.targetEnd));
-    if (path) plan.edits.push({ start: l.start, end: l.end, after: `${label}（${path}）`, rule: "link_target", reason: "GitHub で開けないリンクを、リンクの文字とパスの表記にしました" });
+    if (path) plan.edits.push({ start: l.start, end: l.end, after: `${text.slice(labelStart, l.labelEnd)}（${path}）`, rule: "link_target", reason: "GitHub で開けないリンクを、リンクの文字とパスの表記にしました" });
   }
 }
 
