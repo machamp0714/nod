@@ -183,16 +183,16 @@ function callerRepo(sb: Sandbox) {
 }
 
 describe("OMP の版が記録と違うと、取得せずに止まって理由を報告する", () => {
-  test("置き場に何も作らない", async () => {
+  test("パッチ版だけが違うときも置き場に何も作らない", async () => {
     const sb = sandbox();
     sb.commit("0.15.46");
     sb.pin();
-    sb.omp("19.0.1");
+    sb.omp("19.1.1");
 
     const run = await sb.sync();
 
     expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("19.0.1");
+    expect(run.stderr).toContain("19.1.1");
     expect(run.stderr).toContain("19.1.0");
     expect(existsSync(sb.dataDir)).toBe(false);
   });
