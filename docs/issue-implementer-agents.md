@@ -3,13 +3,14 @@
 nod の Issue の実装は、OMP の agent `issue-implementer` が進める。`issue-implementer` は着手条件を確かめてから `nod issue start` で着手し、Task ごとに担当の `task-implementer` を新しく起動して実装させ、Task ごとにコミットして、進みと判断を nod に残す。最終成果物は PR である。
 この文書は、実装とレビューの担当の置き場、`issue-implementer` への渡し方、着手条件と止まり方、Task ごとの実装と記録、最後の Task のあとのレビュー、指摘への対応、PR の提出、CI の確認と再開をまとめる。
 
-着手と実装の出典は NOD-170 の仕様（Document 2010）、レビューから CI の確認までの出典は NOD-155 の仕様である。
+着手と実装の出典は NOD-170 の仕様（Document 2010）、レビューから CI の確認までの出典は NOD-155 の仕様、レビューの回での仕様の照合（Spec の照合）の出典は NOD-195 の仕様（Document 2235）である。
 
 | 定義名 | 役目 | 参照するロール |
 |---|---|---|
 | `issue-implementer` | 着手条件を確かめて着手し、Task ごとに担当に実装させてコミットし、nod に記録し、最終成果物の PR を作る主担当 | `@task` |
 | `task-implementer` | Task ごと、または指摘への対応の往復ごとに新しく起動され、上流の `tdd` の進め方で実装する担当 | `@implement-task` |
 | `interrogate-reviewer` | 初回のレビューと再レビューで、`issue-implementer` が `/interrogate` の手順に従って起動するレビュー担当 | `/interrogate` の専用ロール（[README の pstack の節](../README.md#pstack-を-omp-で使う移行中)） |
+| `spec-conformance-reviewer` | レビューの回ごとに、`/interrogate` のあとで `issue-implementer` が起動し、上流の `code-review` の Spec の軸で PR 全体と仕様の充足を照合する Spec の担当 | `@review-spec` |
 
 ## 定義の置き場
 
@@ -27,13 +28,13 @@ extensions:
 name: issue-implementer
 model: "@task"
 thinking-level: medium
-spawns: [task-implementer, interrogate-reviewer]
+spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer]
 ---
 ```
 
 - `model`: ロール `task` を参照する。具体的なモデル名は書かない。
 - `thinking-level: medium`: 現行の `implementer` と同じ値にする。
-- `spawns`: task で起動できる agent は `task-implementer` と `interrogate-reviewer` に限る。OMP は `spawns` を書いた定義に `task` ツールを足す。
+- `spawns`: task で起動できる agent は `task-implementer`・`interrogate-reviewer`・`spec-conformance-reviewer` に限る。OMP は `spawns` を書いた定義に `task` ツールを足す。
 
 ## 現行の implementer と別の名前にしたこと
 
@@ -74,7 +75,7 @@ spawns: [task-implementer, interrogate-reviewer]
 | Call the Skill tool with "tdd" where possible, at pre-agreed seams. | Task ごとに起動する `task-implementer` が、上流の `tdd` を自動で読み込み、合意済みの seam で行う。 |
 | Run typechecking regularly, single test files regularly | Task 中の確認を型検査と変更に関係するテストに絞る。 |
 | and the full test suite once at the end. | 手元の全テストは実行しない。CI の合否は PR に付いたチェックで判断する。 |
-| Once done, call the Skill tool with "code-review" to review the work. | 最後の Task のあと、`issue-implementer` が自分のセッションで `/interrogate` を行う。 |
+| Once done, call the Skill tool with "code-review" to review the work. | 最後の Task のあと、`issue-implementer` が自分のセッションで `/interrogate` を行い、そのあとに上流の `code-review` の Spec の軸を `spec-conformance-reviewer` に行わせる（[Spec の照合](#spec-の照合)）。 |
 | Commit your work to the current branch. | `issue-implementer` が Task ごとに、その Task の自分の変更だけをコミットする。 |
 
 ## task-implementer
@@ -144,6 +145,35 @@ modelRoles:
 - 担当のモデルと effort を替えるときは、agent 定義ではなくこの値を変える。コードを書く担当のモデルと effort の比較（NOD-122）の結果も、この値で反映する。
 - ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある（[コードレビュー担当エージェントの配置](code-review-agents.md#ロール)の「ロール」の節）。実際に使われたモデルは、担当のセッションの記録で確かめる。
 
+## spec-conformance-reviewer
+
+`issue-implementer` が仕上げのレビューの回ごとに、`/interrogate` のあとで task で新しく起動する Spec の担当で、ほかの用途には使わない。
+上流の `code-review`（mattpocock）の2軸のうち Spec の軸だけを行い、渡された範囲と材料を照らして報告を返す。
+指摘を確かめて採るか、記録、修正は `issue-implementer` が行う。
+定義の要点は次のとおり。
+
+```md
+---
+name: spec-conformance-reviewer
+model: "@review-spec"
+tools: read, grep, glob, bash
+---
+```
+
+- `model`: 既存のロール `review-spec` を参照する。新しいロールは作らない。現行の `code-reviewer-spec` を外すことがあっても、ロールは残す（[コードレビュー担当エージェントの配置](code-review-agents.md#ロール)の「ロール」の節）。
+- `tools`: 読むためのツール（read・grep・glob・bash）だけにする。`tools` を省くと既定の組み込み一式になり、`task` を持ちうるので明示する。`task` と、agent を起動できる `eval` を含めない。
+- `spawns` は書かない。OMP は `spawns` を書いた定義に `task` ツールを足すためである。ほかの agent を起動させないのは、上流で、サブエージェントが `/code-review` を再び呼んで agent が増える不具合が知られているためでもある。
+- `thinking-level`・`autoload-skills`・`advisor` は書かない。
+- OMP は、定義の `tools` とは別に、拡張のツールを担当に足すことがある。`tools` の指定で、担当が読み取りしかできないことを保証できるとは限らない。ファイルの変更・git の状態の変更・push・PR・nod の操作・外部への書き込みをしないことは、定義の本文の指示で守らせる（[残る危険](#残る危険)）。
+- ロールの解決には、エージェント別の上書きや、ロールが解決できないときのフォールバックが関わる（[コードレビュー担当エージェントの配置](code-review-agents.md#ロール)の「ロール」の節）。設定の値だけでは担当の実際のモデルを保証できないので、実際のモデルは回ごとの記録で確かめる。
+
+### 渡されるものと返すもの
+
+- 渡されるもの: PR の merge-base と固定した head の完全な SHA、差分のコマンド、コミットの一覧、固定した head をチェックアウトした一時 worktree のパス、材料（Issue 本文、添付の `kind=spec` の Document の全文すべて、計画の要求と完了条件）の原文。
+- 照合は渡された範囲と材料だけで行う。材料が足りないときに自分でほかの仕様を探さず、Spec の照合を省かず、足りないものを親に返す。`kind=spec` の Document が無い Issue では、Issue 本文と計画の要求を材料にする。
+- 返すもの: 上流の Spec の担当への指示の3分類（(a) 欠けた要求と一部だけの要求、(b) 頼まれていない振る舞い、(c) 誤って実装した要求）ごとの指摘（題、引用した仕様の行とその出典、コードの場所、理由）と、満たしているかを確かめられなかった要求の未確認の一覧。上流の400語の上限は使わず、見つけた指摘を省かない。「X してはならない」という明文の禁止に反する変更は (c) とする。指摘が0件でも、仕様全体を満たしたとは書かない。
+- 禁止事項: `/code-review` やほかのスキルのレビューを呼ばない。agent を起動しない。ファイルを変えず、git の状態を変えない。push・PR・nod の操作・外部への書き込みをせず、本番や利用者の稼働中のサービスに接続しない。bash は読むためだけに使う。
+
 ## Task ごとの流れと記録
 
 Task は1つずつ直列に進める。1つの Task は次の順に進む。
@@ -197,27 +227,43 @@ In Review なら `start` で In Progress に戻さず、[提出済みの PR を�
 
 ## 最後の Task のあとのレビュー
 
+レビューの回は、どの種類の回（初回、往復の再レビュー、CI 修正後の再レビュー、その他の差分の再レビュー、PR 全体の再レビュー）も、`/interrogate` と、そのあとの [Spec の照合](#spec-の照合)からなる。
+
 `issue-implementer` が自分のセッションで `skill://interrogate` を読み、生成されたスキルの事前確認・起動・照合の手順に従って、3体の `interrogate-reviewer` を起動する。事前に、pstack の生成物、専用ロール、`extensions`、子がさらに子を起動できる `task.maxRecursionDepth` を [README の pstack の節](../README.md#pstack-を-omp-で使う移行中)に従って用意する。生成物が古いときは同期、本文が新しく確認ツールが無いときは `extensions` の確認が必要で、担当を起動せずに止まる。`issue-implementer` は自分で設定変更・同期・再起動をしない。
 
 初回は基点のブランチとの merge-base から head までのコミットした変更だけを対象にする。担当に渡す意図は Issue 本文・仕様・計画の要求と完了条件だけから組み立てる。担当の再現作業はリポジトリ外の別々の worktree で行い、`issue-implementer` が指摘を自分で実行して確かめ、結論を出す。
 
-事前確認を通り、今回の担当3体すべてが有効な結果を返してモデルと effort の照合が一致し、`issue-implementer` の検証と結論、指摘の一覧の Document と同じ回の `progress` の両方の記録がそろったときだけ、その回を完了とする。未確認は0件でも記録する。このレビューは受入評価を経ていない試用である。
+`/interrogate` の部分は、事前確認を通り、今回の担当3体すべてが有効な結果を返してモデルと effort の照合が一致し、`issue-implementer` の検証と結論が出たときにそろう。Spec の部分は、上流の `code-review` を読んで版を取り、今回の `spec-conformance-reviewer` が有効な結果を返し、`issue-implementer` の検証と結論が出たときにそろう。Spec の担当のモデルの一致は条件にしない。両方の部分と、指摘の一覧の Document（`/interrogate` と Spec の両方の記録）と同じ回の `progress` の両方の記録がそろったときだけ、その回を完了とする。未確認は0件でも記録する。`/interrogate` のレビューは受入評価を経ていない試用である。
 
 担当が使えない回では、どの担当がなぜ使えなかったかを `blocker` に残して親に返す。
 完了していない回では指摘への対応や PR に進まない。
 利用者が親を通してやり直しを明示したときだけ、同じ回を3体とも新しく起動する。
 
+### Spec の照合
+
+同じ回の `/interrogate` の検証と結論のあとに、同じ固定した head・PR の merge-base・要求の識別値・送付先に対して行う。
+
+- **上流の読み方と版の記録**: 回ごとに、上流の `code-review` を clone の `~/.agents/mattpocock-skills/skills/engineering/code-review/SKILL.md` から read で読む。名前だけの `code-review` は nod プラグインのものを指すので、名前（`skill://` を含む）では読まない。版は固定しない。読んだ本文の版として、`git -C ~/.agents/mattpocock-skills rev-parse HEAD` の SHA と、`git -C ~/.agents/mattpocock-skills status --porcelain -- skills/engineering/code-review/SKILL.md` によるファイルのローカルの変更の有無を記録する。HEAD の SHA だけでは、読んだ本文の版を確かめたことにしない。読めないか版を取得できなければ、Spec の担当を起動せず、`blocker` を残して止まる。
+- **使う軸**: 上流の2軸のうち Spec の軸だけを使う。Standards の担当は起動しない。上流のトラッカーの設定の案内、仕様を探す順、仕様が無ければ Spec を省く決まり、400語の上限、2体の並列起動と集約は使わず、`spec-conformance-reviewer` を1体起動して `issue-implementer` が確かめる手順に置き換える。現行の `code-reviewer-spec` と名前だけの `code-review` は使わない。
+- **材料**: 常に、要求の識別値の対象と同じもの（Issue 本文、添付の `kind=spec` の Document の全文すべて、計画の要求と完了条件）を原文で渡す。`kind=spec` の無い Issue では、Issue 本文と計画の要求が材料になる。実装担当の報告・作業ログ・コミットのメッセージ・PR の本文・既出の指摘は渡さない。要求から意図を決められないときは、`/interrogate` と同じく止まる。
+- **範囲**: 回の種類によらず、PR の merge-base から head までとする。差分の再レビューでも PR 全体を渡す。固定した head をリポジトリの外の一時 worktree にチェックアウトして渡し、検証のあとで外す。
+- **起動**: 回ごとに新しい `spec-conformance-reviewer` を、`issue-implementer` が自分の task で起動する。
+- **検証**: `issue-implementer` が、指摘ごとに引用された仕様の行と固定した head のコードを照らし、確かめたものだけを採る。実行での証明は求めない（`/interrogate` の指摘の実行での証明の決まりは変えない）。確かめられないものは未確認、捨てたものは件数と理由を残す。既出の Spec の指摘は担当に渡さず、`issue-implementer` が確かめて直ったときだけ `fixed` にする。再レビューの報告から消えただけでは `fixed` にしない。
+- **記録**: Spec の指摘は、`/interrogate` と同じ指摘の一覧の Document の同じ回の節に「Spec」として分けて記録する。上流の読んだ版、Spec の範囲、有効な報告を得たか、採った指摘ごとの分類・題・引用した仕様の行とその出典・コードの場所・状態、未確認の一覧（0件でも）、捨てた件数と理由を書く。状態（`open`・`fixed`・`deferred`）と人の依頼の往復は `/interrogate` の指摘と共有する。PR より前からある問題の分類は Spec の指摘には使わない。頼まれていない振る舞いは `open` で記録して親への報告に載せ、「X してはならない」という明文の禁止に反する振る舞いは誤って実装した要求として扱う。指摘が0件でも、仕様全体を満たしたとは記録しない。同じ回の `progress` にも、Spec の採った指摘と未確認の件数を書く。
+- **モデルの記録**: 回ごとに、Spec の担当の `<task-result>` の `model` と、ロール `review-spec` の設定の値を記録する。一致を回の完了の条件にしない。不一致や取得できないときもそのまま記録し、一致したとも、実装の担当と別のモデルだったとも書かない。`/interrogate` の3体のモデルの照合の条件は変えない。
+
 ### 指摘への対応と差分の再レビュー
 
 初回に確かめた `open` の指摘だけを、自動で最大1往復直す。
-見送り、PR より前からある問題、未確認は対象にしない。
+見送り、PR より前からある問題（`/interrogate` の指摘だけに使う分類）、未確認は対象にしない。
 要求や判定基準を変えなければ直せない指摘は、理由を残して `open` のままにする。
 対象が無いか直せる指摘が無ければ、往復しない理由を記録し、あとの依頼に自動の枠を持ち越さない。
 
 往復では、新しく起動した `task-implementer` が合意済みの seam で修正し、`issue-implementer` が1つコミットする。
 コミット後に型検査と関係するテストをやり直し、前回レビューした版から head までを再レビューする。
 前回の版が head の祖先でないか、PR の merge-base や要求が変わった場合は、差分の再レビューを起動せずに `blocker` を残す。
-既出の指摘はレビュー担当に渡さず、`issue-implementer` が再実行し、元の違反を観測できる確認が期待どおりになった指摘だけを `fixed` にする。
+既出の `/interrogate` の指摘はレビュー担当に渡さず、`issue-implementer` が再実行し、元の違反を観測できる確認が期待どおりになった指摘だけを `fixed` にする。
+差分の再レビューでも、Spec の照合の範囲は PR の merge-base から head までのままとし、既出の Spec の指摘は Spec の担当に渡さず `issue-implementer` が確かめる。
 
 対応したコミットの再レビューが完了したときだけ1往復と数え、そこに残った指摘は自動では直さない。
 利用者が親を通して対応を頼むと、対象の指摘について同じ手順で1往復だけ行う。
@@ -319,13 +365,14 @@ PR と無関係な失敗は、根拠を残して止まる。
 - 指示を受けたことと、できないことは別である。マージ・force push・ブランチの削除や、外部への書き込みは、技術的には実行できる。
 - 子の `task-implementer` のコミット・push・nod の操作・外部への書き込みも、担当の定義の本文と `issue-implementer` が渡す依頼の本文の指示で禁じるだけで、仕組みでは止めていない。担当は bash を持つので、技術的には `git push` や `nod` を実行できる。
 - レビューの担当も、push・PR・外部への書き込み・子の起動を定義の指示で禁じる。担当ごとの worktree は書き込み先を分けるもので、権限を分けるものではない。
+- Spec の担当 `spec-conformance-reviewer` の、ファイルの変更・git の状態の変更・push・PR・nod の操作・外部への書き込み・`/code-review` の呼び出し・agent の起動の禁止も、定義の本文の指示である。`tools` を読むためのツールに限り `spawns` を書かないが、担当は bash を持ち、OMP が拡張のツールを足すこともあるので、読み取りしかできないことは仕組みでは保証していない。
 - OMP の agent 定義は deny を持てず、deny はプロセスの設定で効く（ソースで確認）。利用者の設定に deny が無いことは確かめた。
 - task で起動した子に親のセッションの deny がそのまま効くことと、現行の `implementer` に仕組みによる禁止が一切無いことは、どちらも推測で、確かめていない。
 - 禁止操作を仕組みで止めることは、後続の Issue（NOD-173）で扱う。
 
 ## 確かめ方
 
-この置き場の定義とロールは、新しい `omp` のセッションの task で使える agent の一覧に `issue-implementer`・`task-implementer` として出る。リポジトリの作業ツリー（worktree など）の定義を確かめるときは、利用者の設定を変えずに、`--config` の一時オーバーレイで `extensions` をその作業ツリーの `omp/content` にする（オーバーレイの `extensions` は一覧を丸ごと置き換え、`modelRoles` はキーごとに上書きする）。
+この置き場の定義とロールは、新しい `omp` のセッションの task で使える agent の一覧に `issue-implementer`・`task-implementer`・`spec-conformance-reviewer` として出る。リポジトリの作業ツリー（worktree など）の定義を確かめるときは、利用者の設定を変えずに、`--config` の一時オーバーレイで `extensions` をその作業ツリーの `omp/content` にする（オーバーレイの `extensions` は一覧を丸ごと置き換え、`modelRoles` はキーごとに上書きする）。
 
 ```yaml
 extensions:
@@ -343,3 +390,4 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - `task-implementer` の解決後のモデルが、ロール `implement-task` の値であること。
 - `task-implementer` が上流の `tdd` を読み込んだこと。読み込んだ skill の実パスが `~/.agents/skills/tdd` か mattpocock の clone（`engineering/tdd`）であること。
 - `issue-implementer` と `task-implementer` が、nod プラグインのスキルと現行の3つのレビュー担当を使っていないこと。
+- `spec-conformance-reviewer` の実際のモデル（`<task-result>` の `model`）と、ロール `review-spec` の設定の値が、指摘の一覧の Spec の記録に残っていること。`spec-conformance-reviewer` が `/code-review` を呼ばず、ほかの agent を起動していないこと。

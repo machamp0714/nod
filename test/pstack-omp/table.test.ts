@@ -63,13 +63,13 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(body).toContain("stop and tell your parent");
   });
 
-  test("issue-implementer は役割 task のモデルと thinking-level medium で動き、task-implementer と interrogate-reviewer だけを起動でき、autoload-skills・advisor・tools を持たない", () => {
+  test("issue-implementer は役割 task のモデルと thinking-level medium で動き、task-implementer と interrogate-reviewer と spec-conformance-reviewer だけを起動でき、autoload-skills・advisor・tools を持たない", () => {
     const text = readFileSync(join(REPO_CONTENT, "agents", "issue-implementer.md"), "utf8");
     const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
     const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
 
     expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "spawns", "thinking-level"]);
-    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer"] });
+    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer", "spec-conformance-reviewer"] });
   });
 
   test("task-implementer は役割 implement-task のモデルで動き、名前だけの tdd を自動で読み、task も eval も持たず、spawns・thinking-level・advisor を持たない", () => {
@@ -84,5 +84,17 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect([frontmatter["autoload-skills"]].flat()).toContain("tdd");
     expect(tools).not.toContain("task");
     expect(tools).not.toContain("eval");
+  });
+
+  test("spec-conformance-reviewer は役割 review-spec のモデルで動き、読むためのツール read・grep・glob・bash だけを持ち、task も eval も持たず、spawns・thinking-level・autoload-skills・advisor を持たない", () => {
+    const text = readFileSync(join(REPO_CONTENT, "agents", "spec-conformance-reviewer.md"), "utf8");
+    const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
+    const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
+    // tools はカンマ区切りの文字列で書く（task-implementer と同じ形）
+    const tools = String(frontmatter.tools).split(",").map((tool) => tool.trim());
+
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "tools"]);
+    expect(frontmatter).toMatchObject({ name: "spec-conformance-reviewer", model: "@review-spec" });
+    expect(tools.sort()).toEqual(["bash", "glob", "grep", "read"]);
   });
 });
