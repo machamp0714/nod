@@ -10,6 +10,11 @@ describe("slugify", () => {
     expect(slugify("a  b   c")).toBe("a-b-c");
   });
 
+  test("英小文字・数字・ハイフン以外を取り除く", () => {
+    expect(slugify("Hello, World!")).toBe("hello-world");
+    expect(slugify("!-v2/日本語-!")).toBe("v2");
+  });
+
   test("先頭と末尾のハイフンを取り除く", () => {
     expect(slugify("-a b-")).toBe("a-b");
   });

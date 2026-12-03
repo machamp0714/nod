@@ -5,5 +5,6 @@ export function slugify(text: string): string {
     .trim()
     .split(/\s+/)
     .join("-")
+    .replace(/[^a-z0-9-]/g, "")
     .replace(/^-+|-+$/g, "");
 }
