@@ -12,7 +12,8 @@ describe("countWords", () => {
   });
 
   test("記号だけの語は数えない", () => {
-    expect(countWords("a - b")).toBe(2);
+    expect(countWords("a - b !!")).toBe(2);
+    expect(countWords("...")).toBe(0);
   });
 
   test("数字だけの語は数えない", () => {
