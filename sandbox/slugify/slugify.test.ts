@@ -15,6 +15,10 @@ describe("slugify", () => {
     expect(slugify("!-v2/日本語-!")).toBe("v2");
   });
 
+  test("小文字化で英字に変わる非ASCII文字も取り除く", () => {
+    expect(slugify("A\u0130B\u212AC")).toBe("abc");
+  });
+
   test("先頭と末尾のハイフンを取り除く", () => {
     expect(slugify("-a b-")).toBe("a-b");
   });
