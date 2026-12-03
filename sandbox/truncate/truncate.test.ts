@@ -11,6 +11,13 @@ describe("truncate", () => {
     expect(truncate("abcdef", 4)).toHaveLength(4);
   });
 
+  test.each([
+    ["𠮷野", "𠮷野"],
+    ["𠮷野家", "𠮷…"],
+  ])("補助平面文字を 1 文字として数える: %s", (text, expected) => {
+    expect(truncate(text, 2)).toBe(expected);
+  });
+
   test("max が 1 未満なら RangeError を投げる", () => {
     expect(() => truncate("abc", 0)).toThrow(RangeError);
   });
