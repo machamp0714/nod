@@ -17,7 +17,7 @@ tools: read, grep, glob, bash
 
 - 範囲: PR の merge-base と固定した head の完全な SHA、差分のコマンド（`git diff <merge-base の SHA> <head の SHA>`）、コミットの一覧（`git log --oneline <merge-base の SHA>..<head の SHA>`）。
 - 固定した head をチェックアウトした一時 worktree の絶対パス。
-- 材料（原文）: Issue 本文、添付の `kind=spec` の Document の全文すべて、計画の要求と完了条件。`kind=spec` の Document が無い Issue では、その旨と、Issue 本文と計画の要求が材料であること。
+- 材料（原文）: Issue 本文、添付の `kind=spec` の Document の全文すべて、計画の要求と完了条件（計画書から取り込んだ計画では、Task/Step に取り込まれない計画書の各 Task の下の完了条件と補足の要求・完了条件を含む）。`kind=spec` の Document が無い Issue では、その旨と、Issue 本文と計画の要求が材料であること。
 
 照合は、渡された範囲と材料だけで行う。コミットのメッセージは範囲を知るためだけに使い、要求の根拠にも、要求を満たした根拠にもしない。
 
