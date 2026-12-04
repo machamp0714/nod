@@ -2,5 +2,5 @@
 export function countWords(text: string): number {
   return text
     .split(/\s+/)
-    .filter((word) => word.length > 0 && word !== "-" && !/^\d+$/.test(word)).length;
+    .filter((word) => /[a-z\d]/i.test(word) && !/^\d+$/.test(word)).length;
 }
