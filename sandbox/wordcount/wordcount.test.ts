@@ -10,4 +10,12 @@ describe("countWords", () => {
     expect(countWords("")).toBe(0);
     expect(countWords("  \n")).toBe(0);
   });
+
+  test("記号だけの語は数えない", () => {
+    expect(countWords("a - b")).toBe(2);
+  });
+
+  test("数字だけの語は数えない", () => {
+    expect(countWords("year 2026")).toBe(1);
+  });
 });
