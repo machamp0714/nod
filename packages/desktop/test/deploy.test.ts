@@ -246,7 +246,6 @@ describe("deploy: 前提の確認での中止", () => {
     const r = await deploy(h.cfg, h.deps);
     expect(r).toEqual({ ok: false, outcome: "aborted-precondition" });
     expect(h.state.buildCalls).toBe(0);
-    expect(h.state.steps).toEqual([]);
     expect(existsSync(h.cfg.applicationsDir)).toBe(false);
     expect(readFileSync(h.cfg.wrapperPath, "utf8")).toContain("OLD-WRAPPER");
     expect(h.logs.join("\n")).toContain("未コミット");
@@ -260,7 +259,6 @@ describe("deploy: 前提の確認での中止", () => {
     const r = await deploy(h.cfg, h.deps);
     expect(r).toEqual({ ok: false, outcome: "aborted-precondition" });
     expect(h.state.buildCalls).toBe(0);
-    expect(h.state.steps).toEqual([]);
     expect(h.state.quitCalls).toBe(0);
     expect(h.logs.join("\n")).toContain("pid 100");
   });
@@ -298,6 +296,21 @@ describe("deploy: 依存の導入", () => {
     const out = h.logs.join("\n");
     expect(out).toContain("依存の導入に失敗しました（終了コード 1）");
     expect(out).toContain("何も入れ替えていません");
+  });
+
+  test.each([
+    ["未コミットの変更", (h: Harness) => { h.state.status = " M packages/core/src/db.ts\n"; }],
+    ["手動の nod ui", (h: Harness) => {
+      h.state.procs = [
+        { pid: 100, command: "/Users/x/.local/share/nod-app/nod ui --web-dir /Users/x/.local/share/nod-app/web" },
+      ];
+    }],
+  ] as const)("前提の確認で中止したら、依存の導入を実行しない（%s）", async (_name, failPrecondition) => {
+    const h = harness();
+    failPrecondition(h);
+    const r = await deploy(h.cfg, h.deps);
+    expect(r).toEqual({ ok: false, outcome: "aborted-precondition" });
+    expect(h.state.steps).toEqual([]);
   });
 });
 
