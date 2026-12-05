@@ -1,8 +1,11 @@
 // 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても・確かめられなくても、生成物や設定が無くても・読めなくても、
 // 例外で終わらずに表示する（OMP の設定の置き場を決められないとき（context.ts の userAgentDir）だけは、理由を出して止まる）。出すのは次のとおり。
 // - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が、上流の3項目（repository・commit・pstackVersion）で
-//   固定の記録と一致するか（違えば、違う項目ごとに項目の名前と両方の値。ompVersion は生成物の中身に関わらないので比べない）と、OMP の版（手元の版と、
-//   固定の記録の ompVersion の確かめた版。違えば、読み込みの判定が確かめた版の規則によるものだと添える。手元の版を確かめられなければ理由だけを出す）。
+//   固定の記録と一致するか（違えば、違う項目ごとに項目の名前と両方の値。ompVersion は生成物の中身に関わらないので比べない）と、元にした変換の入力
+//   （rules.yml・denylist.yml・forks.yml と全文差し替えの本文）の manifest に記録した指紋が、今の変換の入力と一致するか（違えば、違うファイルの名前。
+//   記録が無い・形が正しくない・今の入力を読めないものは、一致とも違うとも言わずに理由を出す。分かるのは記録した入力との差だけで、変換のプログラムの
+//   変更や生成物を手で書き換えたことは分からない）と、OMP の版（手元の版と、固定の記録の ompVersion の確かめた版。違えば、読み込みの判定が
+//   確かめた版の規則によるものだと添える。手元の版を確かめられなければ理由だけを出す）。
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
 //   cursor-team-kit/skills、skills.manualSkills に読み込む全スキルの名前（生成物の manifest の、生成したスキルの名前だけ）。
@@ -21,13 +24,15 @@
 //   手前までの祖先も読む）、エージェント定義は OMP と同じく実行したディレクトリから遡って最も近い .omp/agents（places.ts の projectAgents））
 //   にある、OMP 向けのディレクトリのエージェント定義（poteto-agent）や生成したスキルと同じ名前のもの。置き場の定義やスキルのファイルが在るのに
 //   読めなければ、名前を確かめられないことをそのファイルごとに出す。
-import { basename, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { INTERROGATE_ROUTES, parseInterrogateRoleValue } from "../../omp/content/interrogate/roles";
 import { globalConfigPath, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
 import { type Context, type Pin, readOmpVersion, userAgentDir } from "./context";
 import { generatedDir, readManifest, skillDirs } from "./generate";
 import { bareSkill, findRepoRoot, normalOmpSkills, type OmpSkills } from "./omp-skills";
 import { type Definition, expand, packageAgents, projectAgents, real, within } from "./places";
+import { sha256 } from "./transform";
 
 const SYNC = "bun scripts/pstack-omp/cli.ts sync";
 // 上流の pstack の tdd のディレクトリ（manifest の改名の元）
@@ -59,6 +64,20 @@ export function status(ctx: Context, cwd: string): string[] {
     } else {
       lines.push(`  生成物 ${generated}: 元にした pin は固定の記録と一致しています（${ctx.pin.commit}）`);
     }
+    // 元にした変換の入力の指紋と、今の変換の入力
+    const changed: string[] = [];
+    const uncompared = [...manifest.unrecorded];
+    for (const [path, recorded] of manifest.inputs) {
+      try {
+        if (sha256(readFileSync(join(ctx.transformDir, path))) !== recorded) changed.push(path);
+      } catch (e) {
+        uncompared.push(`${path} を読めません: ${(e as Error).message}`);
+      }
+    }
+    const input = `  変換の入力 ${ctx.transformDir}: 生成物の元にした入力と`;
+    if (changed.length > 0) lines.push(`${input}違います（${changed.join("、")}）。${SYNC} をやり直してください`);
+    if (uncompared.length > 0) lines.push(`${input}比べられません（${uncompared.join("。")}）`);
+    if (changed.length === 0 && uncompared.length === 0) lines.push(`${input}一致しています`);
   }
 
   // 手元の OMP の版と、固定の記録の ompVersion（読み込みの判定と変換の規則を確かめた版）。読み込みの判定は手元の OMP に問い合わせず、

@@ -20,6 +20,7 @@
 // （通常の omp が生成先を直接読み、status も読むので、失敗で消すと、やり直すまで pstack のスキルが読まれず status も生成物を見失う）。
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { isMapping } from "./config";
 import { type Context, type Pin, PstackOmpError } from "./context";
 import { parseFrontmatter } from "./frontmatter";
 import { INPUT_FILES, isRelativePath, type Rename, readTransform, sha256 } from "./transform";
@@ -72,21 +73,50 @@ export function skillDirs(dir: string): string[] {
   return ROOTS.map((root) => join(dir, root, "skills"));
 }
 
-// 生成物の manifest.json の、元にした固定の記録と生成したスキルの名前（ROOTS の順）と、改名したスキルのディレクトリ
+// 生成物の manifest.json の、元にした固定の記録と生成したスキルの名前（ROOTS の順）と、改名したスキルのディレクトリと、元にした変換の入力の指紋
 export interface Manifest {
   pin: Pin;
   names: string[];
   rename: Rename[];
+  // 変換の入力のディレクトリからの相対パス → sha256（INPUT_FILES、全文差し替えの本文の順）
+  inputs: Map<string, string>;
+  // 変換の入力の指紋の記録（transform・forks）が無い・形が正しくないので、inputs に入れられなかった理由
+  unrecorded: string[];
 }
 
 // 生成先の manifest。無い・読めなければ undefined
 export function readManifest(dir: string): Manifest | undefined {
+  let manifest: { pin: Pin; skills: Record<string, string[]>; rename?: Rename[]; transform?: unknown; forks?: unknown };
+  let names: string[];
   try {
-    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { pin: Pin; skills: Record<string, string[]>; rename?: Rename[] };
-    return { pin: manifest.pin, names: ROOTS.flatMap((root) => manifest.skills[root] ?? []), rename: manifest.rename ?? [] };
+    const parsed: typeof manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+    names = ROOTS.flatMap((root) => parsed.skills[root] ?? []);
+    manifest = parsed;
   } catch {
     return undefined;
   }
+  const { transform, forks } = manifest;
+  const inputs = new Map<string, string>();
+  const unrecorded: string[] = [];
+  const fingerprint = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  if (transform === undefined) {
+    unrecorded.push("manifest.json に変換の入力の指紋（transform）がありません");
+  } else if (!isMapping(transform) || !INPUT_FILES.every((file) => fingerprint(transform[file]))) {
+    unrecorded.push("manifest.json の変換の入力の指紋（transform）の形が正しくありません");
+  } else {
+    for (const file of INPUT_FILES) inputs.set(file, transform[file] as string);
+  }
+  if (forks === undefined) {
+    unrecorded.push("manifest.json に全文差し替えの本文の指紋（forks）がありません");
+  } else if (
+    !Array.isArray(forks) ||
+    !forks.every((fork) => isMapping(fork) && typeof fork.body === "string" && isRelativePath(fork.body) && fingerprint(fork.bodySha256))
+  ) {
+    unrecorded.push("manifest.json の全文差し替えの本文の指紋（forks）の形が正しくありません");
+  } else {
+    for (const fork of forks as ForkRecord[]) inputs.set(fork.body, fork.bodySha256);
+  }
+  return { pin: manifest.pin, names, rename: manifest.rename ?? [], inputs, unrecorded };
 }
 
 export function generate(ctx: Context, upstreamDir: string): Generated {

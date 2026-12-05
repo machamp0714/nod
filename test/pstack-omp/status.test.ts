@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { put, type Sandbox, sandbox, skillMd, snapshot, synced, tddRename } from "./helpers";
+import { put, type Sandbox, sandbox, sha256, skillMd, snapshot, synced, tddRename } from "./helpers";
 
 // 同期した上に、今回置くエージェント定義 poteto-agent を OMP 向けのディレクトリに置く
 async function withAgent(): Promise<Sandbox> {
@@ -387,7 +387,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
         "bun scripts/pstack-omp/cli.ts sync をやり直してください\n",
     );
     expect(run.stdout).not.toContain("repository:");
-    expect(run.stdout).not.toContain("一致しています");
+    expect(run.stdout).not.toContain("元にした pin は固定の記録と一致しています");
   });
 
   test("生成物の元にした pin が固定の記録と pstackVersion だけで違えば、その項目の名前と両方の値だけを出し、sync のやり直しを案内する", async () => {
@@ -416,6 +416,142 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).not.toContain("ompVersion");
     expect(run.stdout).not.toContain("19.1.0");
     expect(run.stdout).not.toContain("やり直してください");
+  });
+
+  // 生成物の manifest に記録した変換の入力（rules.yml・denylist.yml・forks.yml と全文差し替えの本文）の指紋と、今の変換の入力を比べた行（行末の改行を除く）
+  const inputLine = (sb: Sandbox, rest: string) => `  変換の入力 ${sb.transformDir}: ${rest}`;
+  const SAME_INPUT = "生成物の元にした入力と一致しています";
+  const SETUP = "pstack/skills/setup-pstack/SKILL.md";
+  const SETUP_UPSTREAM = skillMd("setup-pstack", "Pick a model.");
+
+  // 上流の setup-pstack を、変換の入力の forks/setup.md の本文に全文差し替えして同期した sandbox
+  async function forked(): Promise<Sandbox> {
+    const sb = sandbox();
+    sb.commit("0.15.46", { [SETUP]: SETUP_UPSTREAM });
+    sb.pin();
+    sb.transform("forks/setup.md", skillMd("setup-pstack", "Use the OMP setup."));
+    sb.transform("forks.yml", `forks:\n  - path: ${SETUP}\n    upstreamSha256: ${sha256(SETUP_UPSTREAM)}\n    body: forks/setup.md\n    reason: OMP では使わない\n`);
+    const run = await sb.sync();
+    if (run.exitCode !== 0) throw new Error(`同期に失敗（${run.exitCode}）: ${run.stderr}${run.stdout}`);
+    return sb;
+  }
+
+  // 変換の入力のファイルの末尾に text を足す
+  function append(sb: Sandbox, path: string, text: string): void {
+    sb.transform(path, readFileSync(join(sb.transformDir, path), "utf8") + text);
+  }
+
+  test("変換の入力が生成物を作ったときと同じなら、一致と出し、sync のやり直しを案内しない", async () => {
+    const sb = await forked();
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`${inputLine(sb, SAME_INPUT)}\n`);
+    expect(run.stdout).not.toContain("やり直してください");
+  });
+
+  test("同期した後に変換の規則のファイル rules.yml を書き換えれば、rules.yml の名前だけを出し、sync のやり直しを案内する", async () => {
+    const sb = await forked();
+    append(sb, "rules.yml", "# 足した行\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin は固定の記録と一致しています（${sb.cloneHead()}）\n`);
+    expect(run.stdout).toContain(`${inputLine(sb, "生成物の元にした入力と違います（rules.yml）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n`);
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  test("差し替えの本文だけを書き換えれば、その本文のファイルの名前だけを出してやり直しを案内し、本文を変えたまま sync し直せば案内を出さない", async () => {
+    const sb = await forked();
+    append(sb, "forks/setup.md", "Added line.\n");
+
+    const stale = await sb.run("status");
+
+    expect(stale.exitCode).toBe(0);
+    expect(stale.stdout).toContain(`${inputLine(sb, "生成物の元にした入力と違います（forks/setup.md）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n`);
+
+    expect((await sb.sync()).exitCode).toBe(0);
+    const fresh = await sb.run("status");
+
+    expect(fresh.exitCode).toBe(0);
+    expect(fresh.stdout).toContain(`${inputLine(sb, SAME_INPUT)}\n`);
+    expect(fresh.stdout).not.toContain("やり直してください");
+  });
+
+  // 比べられないときは、変換の入力について一致とも違うとも言わず、例外で終わらずにほかの節も出す
+  function expectUncompared(sb: Sandbox, run: { exitCode: number; stdout: string; stderr: string }): void {
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).not.toContain(SAME_INPUT);
+    expect(run.stdout).not.toContain("生成物の元にした入力と違います");
+    expect(run.stdout).not.toContain("やり直してください");
+    expect(run.stdout).toContain("\nどの tdd が使われるか:\n");
+    expect(run.stdout).toContain(`\nプロジェクト（${realpathSync(sb.root)}）`);
+  }
+
+  type ManifestRecord = { transform?: Record<string, string>; forks?: Record<string, string>[] };
+  test.each<{ label: string; edit(manifest: ManifestRecord): void; reason: string }>([
+    {
+      label: "変換の入力の指紋（transform）が無い",
+      edit: (manifest) => delete manifest.transform,
+      reason: "manifest.json に変換の入力の指紋（transform）がありません",
+    },
+    {
+      label: "変換の入力の指紋（transform）の形が正しくない",
+      edit: (manifest) => (manifest.transform!["rules.yml"] = "abc"),
+      reason: "manifest.json の変換の入力の指紋（transform）の形が正しくありません",
+    },
+    {
+      label: "全文差し替えの本文の指紋（forks）が無い",
+      edit: (manifest) => delete manifest.forks,
+      reason: "manifest.json に全文差し替えの本文の指紋（forks）がありません",
+    },
+    {
+      label: "全文差し替えの本文のパスの形が正しくない",
+      edit: (manifest) => (manifest.forks![0]!.body = "../setup.md"),
+      reason: "manifest.json の全文差し替えの本文の指紋（forks）の形が正しくありません",
+    },
+  ])("生成物の manifest で $label とき、変換の入力を比べられない理由を出し、一致とも違うとも言わない", async ({ edit, reason }) => {
+    const sb = await forked();
+    const path = join(sb.generated, "manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as ManifestRecord;
+    edit(manifest);
+    put(path, JSON.stringify(manifest, null, 2));
+
+    const run = await sb.run("status");
+
+    expect(run.stdout).toContain(`${inputLine(sb, `生成物の元にした入力と比べられません（${reason}）`)}\n`);
+    expectUncompared(sb, run);
+  });
+
+  test("今の変換の入力の差し替えの本文を読めなければ、そのファイルを比べられない理由を出し、一致とも違うとも言わない", async () => {
+    const sb = await forked();
+    sb.transform("forks/setup.md", null);
+
+    const run = await sb.run("status");
+
+    expect(run.stdout).toContain(inputLine(sb, "生成物の元にした入力と比べられません（forks/setup.md を読めません: "));
+    expectUncompared(sb, run);
+  });
+
+  test("全文差し替えの本文の記録だけが無ければ、比べられる3つのファイルの違いは出してやり直しを案内し、本文については理由を出す", async () => {
+    const sb = await forked();
+    const path = join(sb.generated, "manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as ManifestRecord;
+    delete manifest.forks;
+    put(path, JSON.stringify(manifest, null, 2));
+    append(sb, "rules.yml", "# 足した行\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `${inputLine(sb, "生成物の元にした入力と違います（rules.yml）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n` +
+        `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json に全文差し替えの本文の指紋（forks）がありません）")}\n`,
+    );
+    expect(run.stdout).not.toContain(SAME_INPUT);
   });
 
   // OMP の版が確かめた版と違っても、版を確かめられなくても、読み込みの判定（3つの読み込みの設定、どの tdd が使われるか、
