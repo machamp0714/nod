@@ -58,6 +58,11 @@ export function DocumentEditor({
         const doc = view.state.toText(content);
         const head = Math.min(view.state.selection.main.head, doc.length);
         view.setState(EditorState.create({ doc, extensions: all, selection: EditorSelection.cursor(head) }));
+        // setState で作り直した状態はフォーカスが無いものとして始まる。フォーカスがあるまま置き換えたら、フォーカスを得たことを
+        // 流し直す（フォーカスの有無で原文を見せるかを決める描画が、フォーカスとずれないように）
+        if (!view.hasFocus) return;
+        const effects = view.state.facet(EditorView.focusChangeEffect).flatMap((effect) => effect(view.state, true) ?? []);
+        if (effects.length > 0) view.dispatch({ effects });
       },
     };
     return () => {

@@ -3,6 +3,7 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 export interface ApiRequest {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
+  keepalive?: boolean; // ページを離れても送信を続ける（fetch の keepalive）
 }
 
 export class ApiError extends Error {
@@ -26,6 +27,7 @@ export async function apiFetch<T>(
   fetchImpl: FetchLike = (url, init) => fetch(url, init),
 ): Promise<T> {
   const init: RequestInit = { method: req.method ?? "GET" };
+  if (req.keepalive) init.keepalive = true;
   if (req.body !== undefined) {
     init.headers = { "content-type": "application/json" };
     init.body = JSON.stringify(req.body);

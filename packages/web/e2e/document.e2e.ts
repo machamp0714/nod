@@ -470,6 +470,128 @@ test.describe("本文の編集の競合", () => {
   });
 });
 
+// 外のエディタや LLM の CLI でファイルを書き換える。変更日時は、開いたときに読んだものと確かに違う値にする
+function writeExternally(nod: { repo(name: string): string }, content: string) {
+  writeFileSync(specPath(nod), content);
+  utimesSync(specPath(nod), new Date(), new Date(Date.now() + 5_000));
+}
+
+// ウィンドウのフォーカスを外して戻す（ほかのアプリからこのウィンドウに戻ったとき）
+const refocusWindow = (page: Page) =>
+  page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+  });
+
+const EXTERNAL = "# 外で直した題\n\nほかの変更\n";
+
+// NOD-225：未保存の変更が無いときは、ページを開いたときとウィンドウに戻ったときに外での変更を読み直す。
+// 未保存の変更があるときは取り込まず、比較元の mtime も変えない（その後の保存は 409 になる）
+test.describe("外での変更の読み直し", () => {
+  test("未保存の変更が無ければ、ウィンドウに戻ったときに本文とタイトルを外の内容にし、その後の入力は 409 にならずに保存できる", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await expect(editor).toContainText(LINE);
+    writeExternally(nod, EXTERNAL);
+    await refocusWindow(page);
+    await expect(editor).toContainText("ほかの変更");
+    await expect(editor).not.toContainText(LINE);
+    await expect(titleInput(page)).toHaveText("外で直した題");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("外で直した題");
+    await expect(editor).not.toContainText("外で直した題");
+    // 読み直した中身は Undo の履歴に入れない（Cmd+Z で読み直す前の本文に戻らない）
+    await clickLineEnd(page, "ほかの変更");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(editor).not.toContainText(LINE);
+    // 読み直した mtime を比較元にするので、409 にならずに保存できる
+    await page.keyboard.type("と続き");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\n\nほかの変更と続き\n");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("本文にカーソルがあるまま読み直しても、カーソルの位置と、カーソルのあるブロックを原文で見せることを保つ", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), BLOCKS);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await clickLineEnd(page, CODE_FIRST);
+    await expect(editor).toContainText("```ts");
+    const external = BLOCKS.replace("最後の段落。", "外で直した段落。");
+    writeExternally(nod, external);
+    await refocusWindow(page);
+    await expect(editor).toContainText("外で直した段落。");
+    await expect(editor).toBeFocused();
+    await expect(editor).toContainText("```ts");
+    await page.keyboard.type(" // 続き");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(external.replace(CODE_FIRST, `${CODE_FIRST} // 続き`));
+  });
+
+  test("開き直したときは、前に開いたときの古い中身から始めても、取り直した外の内容にする", async ({ page, nod }) => {
+    await page.goto("/documents");
+    await page.getByRole("link", { name: TITLE, exact: true }).click();
+    const editor = bodyEditor(page);
+    await expect(editor).toContainText(LINE);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/documents$/);
+    writeExternally(nod, EXTERNAL);
+    await page.goForward();
+    await expect(editor).toContainText("ほかの変更");
+    await expect(titleInput(page)).toHaveText("外で直した題");
+    await clickLineEnd(page, "ほかの変更");
+    await page.keyboard.type("と続き");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\n\nほかの変更と続き\n");
+  });
+});
+
+test.describe("未保存の変更があるときの外での変更", () => {
+  test.use({ allowedConsoleErrors: [/status of 409/] });
+
+  test("未保存の変更があれば、ウィンドウに戻っても外の内容を取り込まず、保存すると入力を残して「読み直す」を出す", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("私の入力");
+    writeExternally(nod, EXTERNAL);
+    await refocusWindow(page);
+    await page.waitForTimeout(500);
+    const editor = bodyEditor(page);
+    await expect(editor).toContainText(`${LINE}私の入力`);
+    await expect(titleInput(page)).toHaveText(TITLE);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
+    await expect(editor).toContainText(`${LINE}私の入力`);
+    expect(readSpec(nod)).toBe(EXTERNAL);
+    await expect(page.getByRole("button", { name: "読み直す" })).toBeVisible();
+  });
+
+  test("読み直しの取得中に入力を始めたら、届いた外の内容を取り込まない", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await expect(editor).toContainText(LINE);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const { promise: requested, resolve: arrived } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}`, async (route) => {
+      if (route.request().method() === "GET") {
+        arrived();
+        await held;
+      }
+      await route.continue();
+    });
+    writeExternally(nod, EXTERNAL);
+    await refocusWindow(page);
+    await requested;
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("私の入力");
+    release();
+    await page.waitForTimeout(500);
+    await expect(editor).toContainText(`${LINE}私の入力`);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
+    expect(readSpec(nod)).toBe(EXTERNAL);
+  });
+});
+
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 // クリップボードの画像の貼り付けを、ClipboardEvent を送って再現する
@@ -600,6 +722,181 @@ test.describe("本文への画像のアップロードの失敗", () => {
     await expect(editor).not.toContainText("uploading-");
     await expect(editor).toContainText(`${LINE}（残る）`);
     await expect.poll(() => readSpec(nod)).toBe(original.replace(LINE, `${LINE}（残る）`));
+  });
+});
+
+// サイドバーの Documents（アプリの中のページの移動）
+const documentsLink = (page: Page) => page.getByRole("navigation", { name: "メイン" }).getByRole("link", { name: "Documents" });
+const DOC_URL = new RegExp(`/documents/${DOC.spec}$`);
+
+// NOD-225：アプリの中でページを移るときは、未保存の変更を保存してから移る。保存に失敗したら元のページに留まる
+test.describe("ページを移るときの保存", () => {
+  test("自動保存の待ち時間の前にサイドバーで移ると、保存が確定してから移る", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    // 保存の応答を遅らせる（確定を待たずに移ると、移った時点ではファイルに入力が無い）
+    await page.route(`**/api/documents/${DOC.spec}/content`, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.continue();
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("（移る前）");
+    await documentsLink(page).click();
+    await expect(page).toHaveURL(/\/documents$/);
+    expect(readSpec(nod)).toBe(original.replace(LINE, `${LINE}（移る前）`));
+  });
+
+  test("画像のアップロード中に移ろうとすると、仮の文字列を保存せず、終わるのを待って保存してから移る", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}/assets`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await pasteImage(bodyEditor(page));
+    await expect(bodyEditor(page)).toContainText(/!\[アップロード中…\]\(uploading-[a-z0-9]{8}\)/);
+    await documentsLink(page).click();
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(DOC_URL);
+    expect(readSpec(nod)).toBe(original);
+    release();
+    await expect(page).toHaveURL(/\/documents$/);
+    expect(readSpec(nod).replace(IMAGE, "")).toBe(original);
+    expect(readSpec(nod)).toMatch(new RegExp(`${literal(LINE)}${IMAGE.source}\n`));
+  });
+});
+
+test.describe("ページを移るときの保存の失敗", () => {
+  // 2つ以上の要素を並べると Playwright が [値, 設定] と読むので、1つの正規表現にまとめる
+  test.use({ allowedConsoleErrors: [/status of (500|409)/] });
+
+  test("保存に失敗したら入力とエラーを出したまま留まり、失敗のまま移ろうとしても保存を試み、通るようになれば保存して移る", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    let puts = 0;
+    await page.route(`**/api/documents/${DOC.spec}/content`, (route) => {
+      puts++;
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "INTERNAL", message: "書けません" } }) });
+    });
+    await page.goto("/documents");
+    await page.getByRole("link", { name: TITLE, exact: true }).click();
+    await expect(page).toHaveURL(DOC_URL);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("（残す）");
+    await documentsLink(page).click();
+    const editor = bodyEditor(page);
+    await expect(page.getByRole("alert")).toHaveText("保存できませんでした：書けません");
+    await expect(page).toHaveURL(DOC_URL);
+    await expect(editor).toContainText(`${LINE}（残す）`);
+    expect(readSpec(nod)).toBe(original);
+
+    // 失敗のまま移ろうとしても（ブラウザの戻るでも）、保存を試み、通らなければ留まる
+    const failed = puts;
+    await page.goBack();
+    await expect.poll(() => puts).toBe(failed + 1);
+    await expect(page.getByRole("alert")).toHaveText("保存できませんでした：書けません");
+    await expect(page).toHaveURL(DOC_URL);
+    await expect(editor).toContainText(`${LINE}（残す）`);
+    expect(readSpec(nod)).toBe(original);
+
+    // 保存が通るようになれば、保存してから移る
+    await page.unroute(`**/api/documents/${DOC.spec}/content`);
+    await documentsLink(page).click();
+    await expect(page).toHaveURL(/\/documents$/);
+    expect(readSpec(nod)).toBe(original.replace(LINE, `${LINE}（残す）`));
+  });
+
+  test("ほかでファイルが変わっていて保存が 409 になったら、入力と「読み直す」を出したまま留まる", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("私の入力");
+    writeExternally(nod, EXTERNAL);
+    await documentsLink(page).click();
+    await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
+    await expect(page).toHaveURL(DOC_URL);
+    await expect(bodyEditor(page)).toContainText(`${LINE}私の入力`);
+    await expect(page.getByRole("button", { name: "読み直す" })).toBeVisible();
+    expect(readSpec(nod)).toBe(EXTERNAL);
+  });
+});
+
+// ページで出た確認の種類を記録し、離れるのを取り消す（ページに留まる）
+function dismissDialogs(page: Page): string[] {
+  const dialogs: string[] = [];
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.dismiss();
+  });
+  return dialogs;
+}
+
+// 再読み込みする。離れるのを取り消すと再読み込みは終わらないので、終わりを待たない
+const startReload = (page: Page) => page.evaluate(() => void setTimeout(() => location.reload()));
+
+// NOD-225：再読み込みやタブを閉じるとき、未保存の入力かアップロード中があれば、すぐ保存を試みて離れてよいかを確かめる。
+// Chromium は利用者の操作のあったページでしか確かめないので、どのテストもクリックと入力のあとに再読み込みする
+test.describe("再読み込みやタブを閉じるとき", () => {
+  test("保存が終わっていれば、確かめずに再読み込みする", async ({ page }) => {
+    const dialogs = dismissDialogs(page);
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    const saved = page.waitForResponse((res) => res.request().method() === "PUT" && res.url().endsWith(`/api/documents/${DOC.spec}/content`));
+    await page.keyboard.type("（保存済み）");
+    await saved;
+    await page.reload();
+    await expect(bodyEditor(page)).toContainText(`${LINE}（保存済み）`);
+    expect(dialogs).toEqual([]);
+  });
+
+  test("自動保存の待ち時間の前に再読み込みすると、すぐ保存を試みて確かめ、留まると入力が残り、保存の結果を受けて続きも保存できる", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    const dialogs = dismissDialogs(page);
+    let puts = 0;
+    page.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith(`/api/documents/${DOC.spec}/content`)) puts++;
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("（離れる前）");
+    await startReload(page);
+    await expect.poll(() => dialogs).toEqual(["beforeunload"]);
+    // 離れる直前に、自動保存の待ち時間を待たずに送っている
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(LINE, `${LINE}（離れる前）`));
+    const editor = bodyEditor(page);
+    await expect(page).toHaveURL(DOC_URL);
+    await expect(editor).toContainText(`${LINE}（離れる前）`);
+    // 自動保存と二重に送らない（同じ中身を古い mtime で送って 409 にならない）
+    await page.waitForTimeout(1_500);
+    expect(puts).toBe(1);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    // 送った保存の応答で比較元を進めているので、続きも 409 にならずに保存できる
+    await clickLineEnd(page, `${LINE}（離れる前）`);
+    await page.keyboard.type("と続き");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(LINE, `${LINE}（離れる前）と続き`));
+  });
+
+  test("画像のアップロード中に再読み込みすると、仮の文字列を保存せずに確かめる", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    const dialogs = dismissDialogs(page);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}/assets`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    const editor = bodyEditor(page);
+    await pasteImage(editor);
+    await expect(editor).toContainText(/!\[アップロード中…\]\(uploading-[a-z0-9]{8}\)/);
+    await startReload(page);
+    await expect.poll(() => dialogs).toEqual(["beforeunload"]);
+    await page.waitForTimeout(300);
+    expect(readSpec(nod)).toBe(original);
+    release();
+    await expect.poll(() => readSpec(nod)).toMatch(new RegExp(`${literal(LINE)}${IMAGE.source}\n`));
+    expect(readSpec(nod)).not.toContain("uploading-");
   });
 });
 
@@ -1213,8 +1510,11 @@ test.describe("本文のタスクのチェックボックスの競合", () => {
     const open = bodyEditor(page).getByRole("checkbox", { name: "未完了のタスク" });
     await expect(open).not.toBeChecked();
     const external = "# 検索 API の高速化 設計\n\nほかの変更\n";
-    writeFileSync(specPath(nod), external);
-    utimesSync(specPath(nod), new Date(), new Date(Date.now() + 5_000));
+    // 開いたあと未保存の変更が無い間に書き換えると、読み直して取り込む。切り替えの保存が届く直前に外で書き換える
+    await page.route(`**/api/documents/${DOC.spec}/content`, async (route) => {
+      writeExternally(nod, external);
+      await route.continue();
+    });
     await open.click();
     await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
     await expect(page.getByRole("button", { name: "読み直す" })).toBeVisible();
