@@ -170,16 +170,17 @@ EOF
 
 ページの状態は呼び出しをまたいで残らない（毎回新しいコンテキストで、最初のページは `about:blank`）。続けて確かめる操作は1回の呼び出しの手順にまとめるか、次の呼び出しを `goto` から書く。待ち時間は、操作・待つ・確かめる手順ごとに既定 10 秒（`--timeout <ミリ秒>` で変える）。
 
-**手順**（1つの手順に種類のキーを1つだけ書き、その種類に書ける項目だけを足す。どの手順にも説明用の `"note"`（文字列）を書ける。`fill`・`select` の `value` と `drag` の `to` は必ず書く）:
+**手順**（1つの手順に種類のキーを1つだけ書き、その種類に書ける項目だけを足す。どの手順にも説明用の `"note"`（文字列）を書ける。`fill`・`select` の `value`、`drag` の `to`、`paste`・`drop` の `file`、`keydown` の `on`、`measure` の `name` は必ず書く）:
 
 | 操作 | 書き方 | すること |
 | --- | --- | --- |
 | `goto` | `{"goto": "/issues"}` | run の URL からの相対のパスを開く。行き先は run の origin を基点に URL として解き、origin が同じときだけ開く（`//host`・`/\host`・`http://host/`・`javascript:` など別の origin に解けるものは、`check-steps` と実行前の検査で仮の origin `http://127.0.0.1:1` を基点に解いて拒み、実行のときも run の origin でもう一度確かめる）。記録に HTTP の状態コードが残る |
-| `reload` | `{"reload": true}` | 再読み込みする（`true` だけを書ける） |
+| `reload` | `{"reload": true, "dialog": "dismiss"}` | 再読み込みする（`true` だけを書ける）。`dialog`（`"accept"` か `"dismiss"`）を書くと、その再読み込みで beforeunload の確認が出ることを求め（出なければ手順の失敗）、その指定で応じる。`"dismiss"` は再読み込みが取り消されてページに留まること（読み込みの回数 `loads` が増えず、URL が同じ）を、取り消してから 0.5 秒待って確かめる（再読み込みの完了は待たない）。`dialog` を書かずに確認が出たら、記録して accept し（再読み込みは進む）、手順を失敗にする |
 | `url` | `{"url": "/issues/V1A2B3-1"}` | URL のパス（`?` があればクエリも）がそれになるまで待つ（行き先の書き方と検査は `goto` と同じ） |
-| `click` | `{"click": <ロケータ>}` | クリックする |
+| `click` | `{"click": <ロケータ>, "modifiers": ["ControlOrMeta"]}` | クリックする。`modifiers`（`ControlOrMeta`・`Control`・`Meta`・`Shift`・`Alt` の配列。1つ以上、重複なし）を書くと、そのキーを押したままクリックする（`ControlOrMeta` は macOS では Meta。リンクを新しいタブで開くなど） |
 | `fill` | `{"fill": <ロケータ>, "value": "文字"}` | 入力欄を空にして入力する（`value` は文字列。`""` なら空にするだけ） |
 | `press` | `{"press": "Enter", "on": <ロケータ>}` | キーを押す（キーは空でない文字列。`on` を省くとページに送る） |
+| `type` | `{"type": "追記", "on": <ロケータ>}` | 空でない文字列を1文字ずつキーボードで打つ（日本語の文字も打てる。キーに無い文字は入力として送られる）。`on` を省くと今のフォーカスに、書くとその要素に打つ（`fill` と違い、中身を空にしない） |
 | `select` | `{"select": <ロケータ>, "value": "値"}` | `select` の選択肢を選ぶ（`value` は文字列） |
 | `check`・`uncheck` | `{"check": <ロケータ>}` | チェックボックス・ラジオを入れる・外す |
 | `hover` | `{"hover": <ロケータ>}` | ポインタを重ねる |
@@ -191,6 +192,20 @@ EOF
 | `screenshot` | `{"screenshot": "list", "fullPage": false}` | スクリーンショットを残す（`fullPage` は真偽値で、既定はページ全体。ただし nod の画面は中の領域でスクロールするので、写るのは viewport の高さ（960）まで。下のほうの内容は `snapshot` で残す） |
 | `events` | `{"events": "ready"}` | Web の変更の通知（SSE）の接続の状態が `ready`（または `connecting`）になるまで待つ（Web が出す `<html data-server-events>`）。CLI の書き込みが再読み込みなしで出ることを確かめる前に通す |
 | `cli` | `{"cli": ["--json", "issue", "create", "タイトル"], "actor": "me"}` | ページを開いたまま、`cli` サブコマンドと同じ（run のデータ・許可リストの環境・cwd は run の `repo`）ソースの CLI を実行し、`NNN-II-cli.json` に記録する。引数は文字列の配列（1つ以上）。`actor`（空でない文字列）を省くと書き手は `verify-nod`。CLI の終了コードが 0 でなければ手順の失敗。引数に `ui` があると、手順の形の検査で拒む（ブラウザを起動しない） |
+| `cli` の `until` | `{"cli": ["--json", "doc", "show", "1"], "until": {"field": "content", "contains": "追記", "notContains": "下書き"}}` | 標準出力の値が条件をすべて満たすまで、0.25 秒ごとに CLI を実行し直す（画面の操作がファイルや DB に届くのを待つ）。`field` は標準出力の JSON のドットで区切ったパス（例 `"content"`、`"documents.0.title"`。省くと標準出力の全体の文字列）で、値が文字列のときだけ比べる。`contains`・`notContains` は空でない文字列かその配列（すべて含む・どれも含まない）、`equals` は文字列（完全一致）で、少なくとも1つを書く。待ち時間（既定 10 秒）を過ぎるか、CLI の終了コードが 0 でなければ手順の失敗。記録には最後の実行を `NNN-II-cli.json` に、試した回数を `cli.attempts` に残す |
+| `paste` | `{"paste": <ロケータ>, "file": "image.png"}` | その要素に、1×1 の PNG を `file` の名前（末尾が `.png`、`/` を含まない）・`image/png` で入れた `DataTransfer` を `clipboardData` に持つ `ClipboardEvent("paste")` を送る（クリップボードの画像の貼り付け。`packages/web/e2e/document.e2e.ts` と同じ） |
+| `drop` | `{"drop": <ロケータ>, "file": "shot.png"}` | 同じ PNG で `dragover` と `drop` の `DragEvent` を順に送る（ファイルのドロップ） |
+| `compose` | `{"compose": "へんかん", "commit": true}` | CDP の `Input.imeSetComposition` で、今のフォーカスに IME の変換中の文字を置く（確定しない。キャレットは末尾）。`commit: true`（`true` だけを書ける）なら続けて `Input.insertText` で同じ文字に確定させる。続けて別の `compose` を書くと、変換中の文字を置き換える |
+| `keydown` | `{"keydown": "Escape", "on": <ロケータ>, "isComposing": true}` | その要素に `KeyboardEvent("keydown", {key, isComposing, bubbles: true, cancelable: true})` を `dispatchEvent` で送る（変換中の Esc・Enter の再現。`isComposing` は `true` だけを書け、省くと `false`）。記録の `keydown.defaultPrevented` に、ページが既定の動作を止めたかが残る |
+| `route` | `{"route": "/api/documents/1/assets", "method": "POST", "hold": true}` | run の origin の、pathname がそれに完全一致する要求（`method`（英大文字）を書けばその method だけ）を、`hold: true` なら `release` まで保留し、`status`（200〜599 の整数）なら server に送らずにその状態コードで返す（`body`（JSON として読める文字列）を書くと `application/json` の本文。`body` は `status` と一緒のときだけ）。`hold` と `status` はどちらか1つだけを書く。パスは `goto` と同じ検査に加えて `?`・`#` を書けない。同じパスにもう一度書くと新しい指定で置き換える（保留中の要求は引き継ぐ）。当たった要求の数と method・URL は、その手順の記録の `route.count`・`route.requests` に残る（後の手順の間に当たったものも含む） |
+| `release` | `{"release": "/api/documents/1/assets"}` | そのパスの `route` を外し、保留中の要求をすべて server に送る。保留中が無くても失敗にしない。送り出した数を記録の `released.count` に残す（送る前にページが取り消した要求は `released.failed`）。`route` していないパスは失敗 |
+| `unroute` | `{"unroute": "/api/documents/1/assets"}` | そのパスの `route` を外す。保留中の要求があれば失敗（送り出すときは `release`）。`route` していないパスも失敗 |
+| `window` | `{"window": "blur"}` | ページの `window` に `Event("blur")` か `Event("focus")` を送る（ウィンドウのフォーカスの出し入れの再現。`document.visibilityState` は変えない） |
+| `pages` | `{"pages": "tabs", "count": 2}` | コンテキストの全ページ（開いた順）の URL と、ページごとの主フレームの遷移の要求の URL（止めた別の origin のものも残る。新しいタブが別の origin を開いたとき、URL は `chrome-error://chromewebdata/` になり、行き先は遷移の要求に残る）、ページの数を記録の `pages` と `NNN-II-<名前>.pages.json` に残す。`count`（1 以上の整数）を書くと、ページの数がそれになるまで待つ |
+| `sleep` | `{"sleep": 1500}` | 1〜30000 の整数ミリ秒だけ待つ。何かが起きないこと（その間に保存されないことなど）を確かめるときだけ使い、起きることを待つのには `expect`・`wait`・`url`・`cli` の `until` を使う |
+| `measure` | `{"measure": <ロケータ>, "name": "after", "same": "before"}` | 要素の位置と大きさ（`x`・`y`・`width`・`height`）と computed style（`border-*-width`・`border-*-style`・`border-*-color`、`outline-style`・`outline-width`・`outline-color`、`box-shadow`、`background-color`、`font-family`、`font-size`、`font-weight`、`line-height`、`color`、`padding-*`、`margin-*`）を記録の `measure` と `NNN-II-<名前>.measure.json` に残す。`name` は呼び出しの中で重複できない。`same` に同じ呼び出しの前の `measure` の `name` を書くと、全項目が一致することを確かめ、違えば違う項目（`box.y: 85 → 320.3` の形）を挙げて失敗にする |
+
+ダイアログ（`alert`・`confirm`・beforeunload の確認など。新しいタブのものも）は、出たらすべて記録の `dialogs`（`{step, type, message, action}`。`step` は手順の番号で、手順の前なら `null`）に残す。`dialog` を書いた `reload` の間の beforeunload はその指定で、`dialog` を書かない `reload` の間の beforeunload は accept で応じ、ほかはすべて dismiss する（`goto` の間に beforeunload の確認が出ると、dismiss で移動が取り消され、その手順は待ち時間を過ぎて失敗する）。Chromium は、利用者の操作（user activation）があったページでしか beforeunload の確認を出さない。`goto` の後に何も操作せずに `reload` すると、ページが beforeunload で確認を求めていても出ない。確認が出ることを確かめるときは、`reload` の前に `click`・`type`・`press` でページを操作する。2026-12-05 に Playwright 1.63 の Chromium で確かめたところ、Playwright がページの中で評価する操作（`paste`・`drop`・`keydown`・`window`・`measure`）も操作に数えられた。
 
 **ロケータ**は `{"role": "button", "name": "New Issue", "exact": true}` の形のオブジェクトで、Playwright の `getByRole` などに当たる。基点の `role`・`label`・`placeholder`・`text`・`testId` のどれか1つだけを書く（2つ書くと拒む）。`role`（`name`・`exact`・`level` を添える）を第一に使い、無いときだけ `label`・`placeholder`・`text`（`exact` を添えられる）・`testId` を使う。どの基点にも `within: <ロケータ>`（親の中に絞る）、`hasText`（中の文字で絞る）、`nth`（0 から。何番目か）を添えられる。`name` は既定で部分一致（大文字小文字を区別しない）で、`"exact": true` で完全一致（role の `exact` は `name` と一緒に書く）。文字列の項目は空でない文字列、`exact` は真偽値、`level` は 1〜6 の整数、`nth` は 0 以上の整数だけを書ける。複数に当たる要素を操作・`expect` すると失敗するので、`within` や `exact` で1つに絞る。role と name は `snapshot` の出力（例: `button "New Issue" [disabled]`）で確かめられ、`packages/web/e2e/*.e2e.ts` のセレクタも参考になる。
 
@@ -205,8 +220,10 @@ EOF
 | `launch.json` | `launch` | 起動時の状態ファイル、`nod ui` の出力、状態確認の結果 |
 | `cleanup.json` | `cleanup` | 後始末ごとに、成否（`ok`）、記録した server の PID とその扱い（`server`）、残りのブラウザの PID ごとの扱い（`browsers`）、消したパス（`removed`）。扱いは `SIGTERM で停止`・`SIGKILL で停止`・`停止済み（シグナルを送る前に終わっていた）`・`触れない（この PID は別のプロセス…）`・`止まらない（SIGKILL の後も動いている）` のどれかで、触れなかったプロセスのコマンドラインと環境は記録しない |
 | `<機能の ID>/NNN-cli.json` | `cli --evidence` | run の ID・runDir・URL、書き手（`actor`）、cwd、コマンド（`["nod", ...]`）、終了コード、開始・終了の時刻、標準出力・標準エラー（JSON として読めれば `stdoutJson` にも） |
-| `<機能の ID>/NNN-browser.json` | `browser` | run の ID・runDir・origin、`doctor` の結果、`blockCheck`、手順ごとの結果（手順・成否・かかった時間・その後の URL・HTTP の状態コード・`read` の文字・残したファイル・`cli` の記録・それまでの文書の読み込みの回数 `loads`・失敗の理由）、止めた要求（`blocked`）、コンソールのエラー、ページのエラー |
-| `<機能の ID>/NNN-II-cli.json` | `browser` の `cli` | `NNN-cli.json` と同じ形（`II` は手順の番号） |
+| `<機能の ID>/NNN-browser.json` | `browser` | run の ID・runDir・origin、`doctor` の結果、`blockCheck`、手順ごとの結果（手順・成否・かかった時間・その後の URL・HTTP の状態コード・`read` の文字・残したファイル・`cli` の記録（`until` なら試した回数 `attempts` も）・`route` に当たった要求（`route.count`・`route.requests`）・`release` で送り出した数（`released`）・`pages` のページの一覧・`measure` の結果と `same` の違い・`keydown` の `defaultPrevented`・それまでの文書の読み込みの回数 `loads`・失敗の理由）、止めた要求（`blocked`）、コンソールのエラー、ページのエラー、出たダイアログ（`dialogs`） |
+| `<機能の ID>/NNN-II-cli.json` | `browser` の `cli` | `NNN-cli.json` と同じ形（`II` は手順の番号。`until` なら最後の実行） |
+| `<機能の ID>/NNN-II-<名前>.pages.json` | `browser` の `pages` | run の ID・機能・手順・時刻、ページの数（`count`）、開いた順のページごとの URL と主フレームの遷移の要求の URL（`pages`）、どのページのものか決められなかった遷移の要求（`unassigned`） |
+| `<機能の ID>/NNN-II-<名前>.measure.json` | `browser` の `measure` | run の ID・機能・手順・時刻・URL、`name`、位置と大きさ（`box`）、computed style（`style`）、`same` を書いたときは比べた name と違う項目（`same.diff`） |
 | `<機能の ID>/NNN-II-<名前>.aria.yml` | `browser` の `snapshot` | 先頭のコメントに run の ID・URL・時刻・機能と手順（`II` は手順の番号）、続けて ARIA スナップショット（YAML） |
 | `<機能の ID>/NNN-II-<名前>.png` | `browser` の `screenshot` | 上の帯に run の ID と runDir・URL・時刻・機能と手順を書いたスクリーンショット。帯は別のコンテキストで描き、操作中のページは変えない |
 | `<機能の ID>/NNN-II-failure.aria.yml`・`.png` | `browser` の失敗 | 失敗した手順のときの画面 |

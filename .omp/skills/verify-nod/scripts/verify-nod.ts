@@ -17,7 +17,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 // 型だけ。実行時は packages/web から解決して読み込む（loadPlaywright）
-import type { Browser, Locator, Page } from "../../../../packages/web/node_modules/@playwright/test";
+import type { Browser, BrowserContext, CDPSession, Frame, Locator, Page, Request as PwRequest, Route } from "../../../../packages/web/node_modules/@playwright/test";
 import type * as PlaywrightModule from "../../../../packages/web/node_modules/@playwright/test";
 
 const USER_PORT = 4700;
@@ -759,7 +759,9 @@ function sameOriginUrl(path: string, origin: string): URL | null {
 // ---- 手順の定義。検査（checkSteps）と実行（browser の run・locate）は、この定義の項目だけを扱う ----
 
 // 項目の型。真偽値は真偽値だけ、整数は整数だけ、文字列は文字列だけを受け付ける
-type FieldType = "path" | "true" | "locator" | "key" | "name" | "boolean" | "count" | "text" | "string" | "attr" | "waitState" | "events" | "args" | "actor" | "note";
+type FieldType =
+  | "path" | "true" | "locator" | "key" | "name" | "boolean" | "count" | "text" | "string" | "attr" | "waitState" | "events" | "args" | "actor" | "note"
+  | "chars" | "modifiers" | "file" | "method" | "status" | "json" | "dialog" | "window" | "positive" | "until" | "ms";
 
 // 1つの手順に種類のキーを1つだけ書く。main はその値の型、fields は添えてよい項目と型、required は必ず書く項目。どの手順にも説明の note を書ける
 interface StepSchema {
@@ -769,11 +771,12 @@ interface StepSchema {
 }
 const STEPS = {
   goto: { main: "path", fields: {} },
-  reload: { main: "true", fields: {} },
+  reload: { main: "true", fields: { dialog: "dialog" } },
   url: { main: "path", fields: {} },
-  click: { main: "locator", fields: {} },
+  click: { main: "locator", fields: { modifiers: "modifiers" } },
   fill: { main: "locator", fields: { value: "string" }, required: ["value"] },
   press: { main: "key", fields: { on: "locator" } },
+  type: { main: "chars", fields: { on: "locator" } },
   select: { main: "locator", fields: { value: "string" }, required: ["value"] },
   check: { main: "locator", fields: {} },
   uncheck: { main: "locator", fields: {} },
@@ -785,7 +788,18 @@ const STEPS = {
   snapshot: { main: "name", fields: { of: "locator" } },
   screenshot: { main: "name", fields: { fullPage: "boolean" } },
   events: { main: "events", fields: {} },
-  cli: { main: "args", fields: { actor: "actor" } },
+  cli: { main: "args", fields: { actor: "actor", until: "until" } },
+  paste: { main: "locator", fields: { file: "file" }, required: ["file"] },
+  drop: { main: "locator", fields: { file: "file" }, required: ["file"] },
+  compose: { main: "chars", fields: { commit: "true" } },
+  keydown: { main: "key", fields: { on: "locator", isComposing: "true" }, required: ["on"] },
+  route: { main: "path", fields: { method: "method", hold: "true", status: "status", body: "json" } },
+  release: { main: "path", fields: {} },
+  unroute: { main: "path", fields: {} },
+  window: { main: "window", fields: {} },
+  pages: { main: "name", fields: { count: "positive" } },
+  sleep: { main: "ms", fields: {} },
+  measure: { main: "locator", fields: { name: "name", same: "name" }, required: ["name"] },
 } as const satisfies Record<string, StepSchema>;
 type Op = keyof typeof STEPS;
 type Step = Record<string, unknown>;
@@ -808,6 +822,20 @@ interface Spec {
 const SPEC_BASES = { role: ["name", "exact", "level"], label: ["exact"], placeholder: ["exact"], text: ["exact"], testId: [] } as const satisfies Record<string, readonly (keyof Spec)[]>;
 const SPEC_COMMON = ["hasText", "nth", "within"] as const satisfies readonly (keyof Spec)[];
 const WAIT_STATES = ["visible", "hidden", "attached", "detached"];
+const MODIFIERS = ["ControlOrMeta", "Control", "Meta", "Shift", "Alt"] as const;
+type Modifier = (typeof MODIFIERS)[number];
+const DIALOG_ACTIONS = ["accept", "dismiss"] as const;
+const WINDOW_EVENTS = ["blur", "focus"] as const;
+const SLEEP_MAX_MS = 30_000;
+// cli の until の条件。field はドットで区切った stdout の JSON のパス（省くと stdout の全体）
+interface Until {
+  field?: string;
+  contains?: string | string[];
+  notContains?: string | string[];
+  equals?: string;
+}
+const UNTIL_KEYS = ["field", "contains", "notContains", "equals"] as const satisfies readonly (keyof Until)[];
+const UNTIL_CONDITIONS = ["contains", "notContains", "equals"] as const satisfies readonly (keyof Until)[];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
@@ -856,6 +884,37 @@ const CHECK: Record<FieldType, (v: unknown, where: string) => void> = {
   },
   actor: (v, w) => need(isText(v), w, "空でない文字列で書いてください"),
   note: (v, w) => need(typeof v === "string", w, "文字列で書いてください"),
+  chars: (v, w) => need(isText(v), w, "空でない文字列で書いてください"),
+  modifiers: (v, w) => need(
+    Array.isArray(v) && v.length > 0 && v.every((m) => (MODIFIERS as readonly unknown[]).includes(m)) && new Set(v).size === v.length,
+    w,
+    `修飾キーを ${MODIFIERS.join("・")} の配列（1つ以上、重複なし）で書いてください（例 ["ControlOrMeta"]）`,
+  ),
+  file: (v, w) => need(typeof v === "string" && /^[^/\\]+\.png$/.test(v), w, `ファイルの名前を、末尾が .png の空でない文字列で書いてください（例 "image.png"。"/" は書けない）`),
+  method: (v, w) => need(typeof v === "string" && /^[A-Z]+$/.test(v), w, `HTTP のメソッドを英大文字の文字列で書いてください（例 "POST"）`),
+  status: (v, w) => need(isInt(v) && v >= 200 && v <= 599, w, "HTTP の状態コードを 200〜599 の整数で書いてください"),
+  json: (v, w) => {
+    need(isText(v), w, `JSON の文字列で書いてください（例 "{\\"error\\": \\"x\\"}"）`);
+    try {
+      JSON.parse(v as string);
+    } catch {
+      need(false, w, "JSON として読めません");
+    }
+  },
+  dialog: (v, w) => need((DIALOG_ACTIONS as readonly unknown[]).includes(v), w, `${DIALOG_ACTIONS.map((a) => `"${a}"`).join(" か ")} を書いてください`),
+  window: (v, w) => need((WINDOW_EVENTS as readonly unknown[]).includes(v), w, `${WINDOW_EVENTS.map((a) => `"${a}"`).join(" か ")} を書いてください`),
+  positive: (v, w) => need(isInt(v) && v >= 1, w, "1 以上の整数で書いてください"),
+  ms: (v, w) => need(isInt(v) && v >= 1 && v <= SLEEP_MAX_MS, w, `1〜${SLEEP_MAX_MS} の整数（ミリ秒）で書いてください`),
+  until: (v, w) => {
+    need(isObject(v), w, `{"field": "content", "contains": "…"} の形のオブジェクトで書いてください`);
+    const o = v as Record<string, unknown>;
+    const extra = Object.keys(o).filter((k) => !(UNTIL_KEYS as readonly string[]).includes(k));
+    need(extra.length === 0, w, `使えない項目 ${extra.join(", ")}（until に使えるのは ${UNTIL_KEYS.join(", ")}）`);
+    need(UNTIL_CONDITIONS.some((k) => Object.hasOwn(o, k)), w, `${UNTIL_CONDITIONS.join("・")} の少なくとも1つを書いてください`);
+    if (Object.hasOwn(o, "field")) need(isText(o.field) && o.field.split(".").every((s) => s !== ""), `${w}.field`, `stdout の JSON の項目を、ドットで区切ったパスの空でない文字列で書いてください（例 "content"、"documents.0.title"）`);
+    for (const k of ["contains", "notContains"] as const) if (Object.hasOwn(o, k)) CHECK.text(o[k], `${w}.${k}`);
+    if (Object.hasOwn(o, "equals")) CHECK.string(o.equals, `${w}.equals`);
+  },
 };
 
 function opOf(step: unknown, i: number): Op {
@@ -885,6 +944,27 @@ function checkExpect(s: Step, where: string): void {
   }
 }
 
+// route・release・unroute のパスは pathname で照合するので、クエリ（?）・フラグメント（#）を書けない
+function checkRoutePath(v: unknown, where: string): void {
+  need(!/[?#]/.test(v as string), where, `pathname だけを書いてください（? と # は書けない。要求の pathname と完全一致で照合する）`);
+}
+
+// 手順の種類ごとの組み合わせの検査。measures はそれまでの手順の measure の name
+function checkCombination(op: Op, s: Step, where: string, measures: Set<string>): void {
+  if (op === "expect") checkExpect(s, where);
+  if (op === "route" || op === "release" || op === "unroute") checkRoutePath(s[op], `${where}.${op}`);
+  if (op === "route") {
+    need(Object.hasOwn(s, "hold") !== Object.hasOwn(s, "status"), where, "hold（保留する）と status（その状態コードで返す）のどちらか1つだけを書いてください");
+    need(!Object.hasOwn(s, "body") || Object.hasOwn(s, "status"), `${where}.body`, "body は status と一緒のときだけ書けます");
+  }
+  if (op === "measure") {
+    const name = s.name as string;
+    need(!measures.has(name), `${where}.name`, `measure の name "${name}" はこの呼び出しの前の手順で使っています（呼び出しの中で重複できない）`);
+    if (Object.hasOwn(s, "same")) need(measures.has(s.same as string), `${where}.same`, `この呼び出しの前の手順の measure の name を書いてください（前にある name: ${[...measures].join(", ") || "なし"}）`);
+    measures.add(name);
+  }
+}
+
 // 実行の前に、手順の形をこの定義ですべて確かめる（ブラウザも doctor も起動しない。途中まで操作してから書き間違いで止まらないように）
 function checkSteps(raw: string): Step[] {
   let steps: unknown;
@@ -894,6 +974,7 @@ function checkSteps(raw: string): Step[] {
     throw new Fail(`手順が JSON として読めません: ${e}`);
   }
   if (!Array.isArray(steps) || steps.length === 0) throw new Fail("手順は1つ以上の要素を持つ JSON の配列で書いてください");
+  const measures = new Set<string>();
   steps.forEach((step: unknown, i) => {
     const op = opOf(step, i);
     const s = step as Step;
@@ -906,7 +987,7 @@ function checkSteps(raw: string): Step[] {
     CHECK[schema.main](s[op], `${where}.${op}`);
     for (const [k, type] of Object.entries(schema.fields)) if (Object.hasOwn(s, k)) CHECK[type](s[k], `${where}.${k}`);
     if (Object.hasOwn(s, "note")) CHECK.note(s.note, `${where}.note`);
-    if (op === "expect") checkExpect(s, where);
+    checkCombination(op, s, where, measures);
   });
   return steps as Step[];
 }
@@ -976,6 +1057,69 @@ async function captioned(browser: Browser, png: Buffer, caption: string[]): Prom
   }
 }
 
+// paste・drop で送る 1×1 の PNG（packages/web/e2e/document.e2e.ts の PNG_BASE64 と同じ）
+const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+// measure が残す computed style の項目
+const SIDES = ["top", "right", "bottom", "left"];
+const MEASURE_STYLES = [
+  ...SIDES.flatMap((s) => ["width", "style", "color"].map((k) => `border-${s}-${k}`)),
+  "outline-style", "outline-width", "outline-color", "box-shadow", "background-color",
+  "font-family", "font-size", "font-weight", "line-height", "color",
+  ...SIDES.map((s) => `padding-${s}`),
+  ...SIDES.map((s) => `margin-${s}`),
+];
+// cli の until で CLI を実行し直す間隔
+const CLI_UNTIL_INTERVAL_MS = 250;
+// reload の dialog: "dismiss" で取り消したあと、読み込みが始まらないことを見届けるまで待つ時間
+const DISMISS_SETTLE_MS = 500;
+
+interface Measure {
+  box: { x: number; y: number; width: number; height: number };
+  style: Record<string, string>;
+}
+
+// ページで出たダイアログ（step は手順の番号。手順の前に出たものは null）
+interface DialogRecord {
+  step: number | null;
+  type: string;
+  message: string;
+  action: "accept" | "dismiss";
+}
+
+// route の指定。pathname（キー）に完全一致し、method があればその method の要求だけを、hold なら保留し、status ならその状態コードで返す
+interface RouteRule {
+  method: string | null;
+  hold: boolean;
+  status: number | null;
+  body: string | null;
+  requests: { method: string; url: string }[];
+  held: Route[];
+}
+
+interface PageRecord {
+  url: string;
+  navigations: string[];
+}
+
+// cli の until で比べる値。field を省くと stdout の全体、書くと stdout の JSON のその項目（文字列でなければ undefined）
+function untilValue(stdout: string, field: string | undefined): string | undefined {
+  if (field === undefined) return stdout;
+  let v: unknown;
+  try {
+    v = JSON.parse(stdout);
+  } catch {
+    return undefined;
+  }
+  for (const k of field.split(".")) v = isObject(v) || Array.isArray(v) ? (v as Record<string, unknown>)[k] : undefined;
+  return typeof v === "string" ? v : undefined;
+}
+
+function untilMet(value: string | undefined, u: Until): boolean {
+  if (value === undefined) return false;
+  const list = (t: string | string[] | undefined): string[] => (t === undefined ? [] : Array.isArray(t) ? t : [t]);
+  return list(u.contains).every((t) => value.includes(t)) && list(u.notContains).every((t) => !value.includes(t)) && (u.equals === undefined || value === u.equals);
+}
+
 interface StepResult {
   index: number;
   step: Step;
@@ -985,7 +1129,12 @@ interface StepResult {
   status?: number | null;
   read?: string[];
   artifact?: string;
-  cli?: { file: string; exitCode: number; actor: string };
+  cli?: { file: string; exitCode: number; actor: string; attempts?: number };
+  route?: { path: string; method: string | null; hold: boolean; status: number | null; readonly count: number; requests: { method: string; url: string }[] };
+  released?: { count: number; failed: number };
+  pages?: { file: string; count: number; pages: PageRecord[]; unassigned: string[] };
+  measure?: Measure & { file: string; name: string; same?: { name: string; diff: string[] } };
+  keydown?: { defaultPrevented: boolean };
   loads?: number;
   error?: string;
 }
@@ -1029,6 +1178,7 @@ async function browser(args: string[]): Promise<number> {
     blockCheck: null as { url: string; blocked: boolean } | null,
     consoleErrors: [] as string[],
     pageErrors: [] as string[],
+    dialogs: [] as DialogRecord[],
     error: null as string | null,
   };
 
@@ -1036,6 +1186,23 @@ async function browser(args: string[]): Promise<number> {
   process.env.TMPDIR = p.tmp;
   let instance: Browser | null = null;
   let page: Page | null = null;
+  // 文書の読み込み（goto・reload）の回数。手順ごとに記録し、再読み込みなしで変わったことを示す
+  let loads = 0;
+  // 実行中の手順の番号（ダイアログの記録に使う）
+  let currentStep: number | null = null;
+  // reload の手順の間だけ置く。want は reload の dialog（書かなければ null）、seen は beforeunload の確認が出たときに呼ぶ
+  let reloadDialog: { want: "accept" | "dismiss" | null; seen: () => void } | null = null;
+  // route の指定（キーは pathname）、measure の結果（キーは name）、ページごとの主フレームの遷移の要求の URL
+  const rules = new Map<string, RouteRule>();
+  const measures = new Map<string, Measure>();
+  const navigations: PwRequest[] = [];
+  let cdp: CDPSession | null = null;
+  const stepFile = (index: number, name: string): string => join(dir, `${seq}-${String(index).padStart(2, "0")}-${name}`);
+  const routePath = (v: unknown): string => {
+    const u = sameOriginUrl(v as string, origin);
+    if (!u) throw new Fail(`パス ${JSON.stringify(v)} は run の origin ${origin} の外に解けます`);
+    return u.pathname;
+  };
 
   const save = async (index: number, kind: "snapshot" | "screenshot", name: string, opts: { of?: Spec; fullPage?: boolean } = {}): Promise<string> => {
     if (!page || !instance) throw new Fail("ページがありません");
@@ -1057,7 +1224,7 @@ async function browser(args: string[]): Promise<number> {
   };
 
   // 手順を実行する。項目は get で読み、書いてあるのに実行で読まなかった項目があれば、成功にせず失敗にする
-  const run = async (pg: Page, op: Op, step: Step, rec: StepResult): Promise<void> => {
+  const run = async (pg: Page, ctx: BrowserContext, op: Op, step: Step, rec: StepResult): Promise<void> => {
     const used = new Set<string>([op, "note"]);
     const get = <T>(key: string): T | undefined => {
       used.add(key);
@@ -1076,9 +1243,39 @@ async function browser(args: string[]): Promise<number> {
           return;
         }
         case "reload": {
-          const res = await pg.reload();
-          rec.status = res?.status() ?? null;
-          return;
+          // beforeunload の確認は reloadDialog を見るダイアログの処理（context の dialog）が応じる
+          const want = get<"accept" | "dismiss">("dialog") ?? null;
+          let seen = false;
+          const dialogSeen = Promise.withResolvers<"dialog">();
+          reloadDialog = { want, seen: () => { seen = true; dialogSeen.resolve("dialog"); } };
+          try {
+            const before = { loads, url: pg.url() };
+            // dismiss では再読み込みが取り消され、reload() は待ち時間まで終わらない。結果は待たずに受ける（失敗も握る）
+            const reloading = pg.reload().then((res) => ({ res, error: null }), (error: unknown) => ({ res: null, error }));
+            if (want === "dismiss") {
+              const first = await Promise.race([dialogSeen.promise, reloading.then(() => "reloaded" as const)]);
+              if (first === "reloaded") {
+                const { error } = await reloading;
+                if (error) throw error;
+                throw new Fail("beforeunload の確認が出ずに再読み込みしました（dialog: \"dismiss\" は確認が出ることを求める）");
+              }
+              // 取り消したあと、読み込みが始まらず（loads が増えず）URL が同じことを確かめる
+              await Bun.sleep(DISMISS_SETTLE_MS);
+              if (loads !== before.loads || pg.url() !== before.url) {
+                throw new Fail(`beforeunload の確認を取り消しても、ページに留まりませんでした（読み込みの回数 ${before.loads} → ${loads}、URL ${before.url} → ${pg.url()}）`);
+              }
+              rec.status = null;
+              return;
+            }
+            const { res, error } = await reloading;
+            if (error) throw error;
+            rec.status = res?.status() ?? null;
+            if (want === "accept" && !seen) throw new Fail("beforeunload の確認が出ませんでした（dialog: \"accept\" は確認が出ることを求める）");
+            if (want === null && seen) throw new Fail("beforeunload の確認が出ました（記録して accept し、再読み込みした。確認を確かめるときは dialog を書く）");
+            return;
+          } finally {
+            reloadDialog = null;
+          }
         }
         case "url": {
           const want = sameOriginUrl(v as string, origin);
@@ -1087,12 +1284,17 @@ async function browser(args: string[]): Promise<number> {
           return;
         }
         case "click":
-          return loc().click();
+          return loc().click({ modifiers: get<Modifier[]>("modifiers") });
         case "fill":
           return loc().fill(get<string>("value") as string);
         case "press": {
           const on = get<Spec>("on");
           return on ? locate(pg, on).press(v as string) : pg.keyboard.press(v as string);
+        }
+        case "type": {
+          // 1文字ずつキーボードで打つ（キーに無い文字は入力として送られる）
+          const on = get<Spec>("on");
+          return on ? locate(pg, on).pressSequentially(v as string) : pg.keyboard.type(v as string);
         }
         case "select":
           await loc().selectOption(get<string>("value") as string);
@@ -1141,16 +1343,144 @@ async function browser(args: string[]): Promise<number> {
           await expect(pg.locator("html")).toHaveAttribute("data-server-events", v as string, { timeout });
           return;
         case "cli": {
-          // ページを開いたまま、同じ run の CLI で書く。記録は <番号>-<手順>-cli.json
+          // ページを開いたまま、同じ run の CLI で書く。記録は <番号>-<手順>-cli.json（until なら最後の実行）
           const actor = get<string>("actor") ?? DEFAULT_ACTOR;
+          const until = get<Until>("until");
           const nodArgs = v as string[];
-          const file = join(dir, `${seq}-${String(rec.index).padStart(2, "0")}-cli.json`);
-          const startedAt = new Date().toISOString();
-          const r = await runCli(p, actor, nodArgs, "ignore");
+          const file = stepFile(rec.index, "cli.json");
+          const deadline = Date.now() + timeout;
+          let attempts = 0;
+          let startedAt!: string;
+          let r!: CliResult;
+          let met = false;
+          do {
+            if (attempts > 0) await Bun.sleep(CLI_UNTIL_INTERVAL_MS);
+            startedAt = new Date().toISOString();
+            r = await runCli(p, actor, nodArgs, "ignore");
+            attempts += 1;
+            met = until === undefined || untilMet(untilValue(r.stdout, until.field), until);
+          } while (r.exitCode === 0 && !met && Date.now() < deadline);
           writeCliEvidence(p, file, feature, actor, nodArgs, r, startedAt);
           record.artifacts.push(file);
-          rec.cli = { file, exitCode: r.exitCode, actor };
+          rec.cli = until === undefined ? { file, exitCode: r.exitCode, actor } : { file, exitCode: r.exitCode, actor, attempts };
           if (r.exitCode !== 0) throw new Fail(`CLI が終了コード ${r.exitCode} で終わりました: ${r.stderr.trim() || r.stdout.trim()}`);
+          if (!met && until) {
+            const last = untilValue(r.stdout, until.field);
+            throw new Fail(`until の条件を ${attempts} 回の実行（${timeout}ms）で満たしませんでした（最後の値: ${last === undefined ? `${until.field ?? "stdout"} が文字列ではない` : JSON.stringify(last).slice(0, 300)}）`);
+          }
+          return;
+        }
+        case "paste":
+        case "drop":
+          // 1×1 の PNG を file の名前で入れた DataTransfer を、paste は ClipboardEvent で、drop は dragover と drop の DragEvent で送る
+          await loc().evaluate(
+            (el, [kind, b64, name]) => {
+              const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+              const data = new DataTransfer();
+              data.items.add(new File([bytes], name, { type: "image/png" }));
+              if (kind === "paste") el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+              else for (const type of ["dragover", "drop"]) el.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+            },
+            [op, PNG_BASE64, get<string>("file") as string] as const,
+          );
+          return;
+        case "compose": {
+          // IME の変換中の文字を今のフォーカスに置く（確定しない）。commit なら同じ文字で確定させる
+          const text = v as string;
+          cdp ??= await ctx.newCDPSession(pg);
+          await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+          if (get<true>("commit") === true) await cdp.send("Input.insertText", { text });
+          return;
+        }
+        case "keydown": {
+          // 変換中の Esc・Enter などを、isComposing を付けた keydown として要素に送る。記録に preventDefault されたかを残す
+          const prevented = await locate(pg, get<Spec>("on") as Spec).evaluate(
+            (el, [key, isComposing]) => !el.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing, bubbles: true, cancelable: true })),
+            [v as string, get<true>("isComposing") === true] as const,
+          );
+          rec.keydown = { defaultPrevented: prevented };
+          return;
+        }
+        case "route": {
+          // 同じパスの route は新しい指定で置き換える。保留中の要求は引き継ぐ（release で送り出す）
+          const path = routePath(v);
+          const status = get<number>("status") ?? null;
+          const hold = get<true>("hold") === true;
+          const rule: RouteRule = { method: get<string>("method") ?? null, hold, status, body: get<string>("body") ?? null, requests: [], held: rules.get(path)?.held ?? [] };
+          rules.set(path, rule);
+          rec.route = { path, method: rule.method, hold, status, get count() { return rule.requests.length; }, requests: rule.requests };
+          return;
+        }
+        case "release": {
+          const path = routePath(v);
+          const rule = rules.get(path);
+          if (!rule) throw new Fail(`${path} は route していません`);
+          rules.delete(path);
+          // 保留中の要求を本物の server に送る。送る前に取り消された要求（ページの移動など）は failed に数える
+          const sent = await Promise.all(rule.held.splice(0).map((r) => r.continue().then(() => true, () => false)));
+          rec.released = { count: sent.length, failed: sent.filter((ok) => !ok).length };
+          return;
+        }
+        case "unroute": {
+          const path = routePath(v);
+          const rule = rules.get(path);
+          if (!rule) throw new Fail(`${path} は route していません`);
+          if (rule.held.length > 0) throw new Fail(`${path} に保留中の要求が ${rule.held.length} 件あります（送り出すときは release を使う）`);
+          rules.delete(path);
+          return;
+        }
+        case "window":
+          // ウィンドウのフォーカスの出し入れ。document.visibilityState には触れない
+          await pg.evaluate((type) => { window.dispatchEvent(new Event(type)); }, v as string);
+          return;
+        case "pages": {
+          const count = get<number>("count");
+          if (count !== undefined) await expect.poll(() => ctx.pages().length, { timeout, message: `ページの数が ${count} になりませんでした` }).toBe(count);
+          // 遷移の要求をページに割り当てる。フレームがまだ無い・もう無い要求は unassigned に残す
+          const frames = navigations.map((r): [PwRequest, Frame | null] => {
+            try {
+              return [r, r.frame()];
+            } catch {
+              return [r, null];
+            }
+          });
+          const pages = ctx.pages().map((pp) => ({ url: pp.url(), navigations: frames.filter(([, f]) => f !== null && f.parentFrame() === null && f.page() === pp).map(([r]) => r.url()) }));
+          const unassigned = frames.filter(([, f]) => f === null).map(([r]) => r.url());
+          const file = stepFile(rec.index, `${v as string}.pages.json`);
+          writeJson(file, { runId: state.runId, feature, step: rec.index, at: new Date().toISOString(), count: pages.length, pages, unassigned });
+          record.artifacts.push(file);
+          rec.pages = { file, count: pages.length, pages, unassigned };
+          return;
+        }
+        case "sleep":
+          await Bun.sleep(v as number);
+          return;
+        case "measure": {
+          const name = get<string>("name") as string;
+          const same = get<string>("same");
+          const l = loc();
+          await l.waitFor({ timeout });
+          const box = await l.boundingBox({ timeout });
+          if (!box) throw new Fail("要素が見えていないので、位置と大きさを測れません");
+          const style = await l.evaluate((el, keys) => {
+            const cs = getComputedStyle(el);
+            return Object.fromEntries(keys.map((k) => [k, cs.getPropertyValue(k)]));
+          }, MEASURE_STYLES);
+          const m: Measure = { box, style };
+          measures.set(name, m);
+          const file = stepFile(rec.index, `${name}.measure.json`);
+          rec.measure = { file, name, ...m };
+          let diff: string[] = [];
+          if (same !== undefined) {
+            const prev = measures.get(same) as Measure;
+            const flat = (x: Measure): [string, unknown][] => [...Object.entries(x.box).map(([k, val]): [string, unknown] => [`box.${k}`, val]), ...Object.entries(x.style)];
+            const now = new Map(flat(m));
+            diff = flat(prev).filter(([k, val]) => now.get(k) !== val).map(([k, val]) => `${k}: ${JSON.stringify(val)} → ${JSON.stringify(now.get(k))}`);
+            rec.measure.same = { name: same, diff };
+          }
+          writeJson(file, { runId: state.runId, feature, step: rec.index, at: new Date().toISOString(), url: pg.url(), ...rec.measure });
+          record.artifacts.push(file);
+          if (diff.length > 0) throw new Fail(`measure "${same}" と一致しません: ${diff.join("、")}`);
           return;
         }
       }
@@ -1166,25 +1496,48 @@ async function browser(args: string[]): Promise<number> {
     const context = await instance.newContext({ viewport: VIEWPORT, locale: "ja-JP", serviceWorkers: "block" });
     context.setDefaultTimeout(timeout);
     context.setDefaultNavigationTimeout(timeout);
-    // その run の origin 以外（127.0.0.1:4700・localhost:4700 や外部）への要求はブラウザ側で止める
+    // その run の origin 以外（127.0.0.1:4700・localhost:4700 や外部）への要求はブラウザ側で止める。
+    // run の origin への要求は、route の手順の指定（pathname が完全一致し、method があればその method）に当たれば保留するかその状態コードで返す
     await context.route(() => true, (route) => {
-      const url = route.request().url();
-      if (new URL(url).origin === origin) return route.continue();
-      record.blocked.push(url);
-      return route.abort("blockedbyclient");
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) {
+        record.blocked.push(request.url());
+        return route.abort("blockedbyclient");
+      }
+      const rule = rules.get(url.pathname);
+      if (!rule || (rule.method !== null && rule.method !== request.method())) return route.continue();
+      rule.requests.push({ method: request.method(), url: request.url() });
+      if (rule.hold) {
+        rule.held.push(route);
+        return;
+      }
+      return route.fulfill({ status: rule.status ?? undefined, ...(rule.body === null ? {} : { contentType: "application/json", body: rule.body }) });
     });
     await context.routeWebSocket(() => true, (ws) => {
       if (new URL(ws.url()).host === new URL(origin).host) return ws.connectToServer();
       record.blocked.push(ws.url());
       return ws.close();
     });
+    // ページで出たダイアログ（beforeunload を含む）はすべて記録する。reload の手順の間の beforeunload は dialog の指定（書かなければ accept）で応じ、
+    // ほかは dismiss する。新しいタブ（ポップアップ）のダイアログも同じに扱う
+    context.on("dialog", (d) => {
+      const onReload = reloadDialog !== null && d.type() === "beforeunload" && d.page() === page;
+      const action = onReload ? (reloadDialog?.want ?? "accept") : "dismiss";
+      record.dialogs.push({ step: currentStep, type: d.type(), message: d.message(), action });
+      if (onReload) reloadDialog?.seen();
+      void (action === "accept" ? d.accept() : d.dismiss()).catch(() => undefined);
+    });
+    // 主フレームの遷移の要求（止めた別の origin のものも残す。pages の手順の記録に使う）。新しいタブの最初の要求はフレームができる前に出て、
+    // その時点では request.frame() が使えないので、どのページのものかは pages の手順のときに決める
+    context.on("request", (request) => {
+      if (request.isNavigationRequest()) navigations.push(request);
+    });
     page = await context.newPage();
     page.on("console", (m) => {
       if (m.type() === "error") record.consoleErrors.push(m.text());
     });
     page.on("pageerror", (e) => record.pageErrors.push(String(e)));
-    // 文書の読み込み（goto・reload）の回数。手順ごとに記録し、再読み込みなしで変わったことを示す
-    let loads = 0;
     page.on("load", () => {
       loads += 1;
     });
@@ -1199,9 +1552,10 @@ async function browser(args: string[]): Promise<number> {
       const op = opOf(step, index);
       const rec: StepResult = { index, step, ok: false, ms: 0, url: "" };
       record.steps.push(rec);
+      currentStep = index;
       const t0 = Date.now();
       try {
-        await run(page, op, step, rec);
+        await run(page, context, op, step, rec);
         rec.ok = true;
       } catch (e) {
         rec.error = e instanceof Error ? e.message : String(e);
