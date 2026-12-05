@@ -182,51 +182,61 @@ function callerRepo(sb: Sandbox) {
   };
 }
 
-describe("OMP の版が記録と違うと、取得せずに止まって理由を報告する", () => {
-  test("パッチ版だけが違うときも置き場に何も作らない", async () => {
+describe("OMP の版を確かめずに生成する", () => {
+  test.each([
+    { label: "OMP の版が固定の記録と違う", prepare: (sb: Sandbox) => sb.omp("19.1.1"), env: (): Record<string, string> => ({}) },
+    { label: "omp が無い", prepare: () => {}, env: (sb: Sandbox): Record<string, string> => ({ NOD_PSTACK_OMP_OMP_BIN: join(sb.root, "missing", "omp") }) },
+    { label: "omp が失敗する", prepare: (sb: Sandbox) => sb.omp(null), env: (): Record<string, string> => ({}) },
+  ])("$label: 止まらず、OMP の版について何も出さずに生成する", async ({ prepare, env }) => {
+    const sb = sandbox();
+    const commit = sb.commit("0.15.46");
+    sb.pin();
+    prepare(sb);
+
+    const run = await sb.run("sync", { env: env(sb) });
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).not.toContain("OMP の版");
+    expect(run.stdout).toContain(`OMP 向けのコピーを生成しました: ${sb.generated}（`);
+    expect(existsSync(join(sb.generated, "pstack", "skills", "poteto-mode", "SKILL.md"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(sb.generated, "manifest.json"), "utf8")).pin).toEqual({
+      repository: sb.upstream,
+      commit,
+      pstackVersion: "0.15.46",
+      ompVersion: "19.1.0",
+    });
+  });
+
+  test("omp を起動しない", async () => {
     const sb = sandbox();
     sb.commit("0.15.46");
     sb.pin();
-    sb.omp("19.1.1");
+    const started = join(sb.root, "omp-started");
+    writeFileSync(sb.ompBin, `#!/bin/sh\ntouch '${started}'\necho 'omp/19.1.0'\n`);
 
     const run = await sb.sync();
 
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("19.1.1");
-    expect(run.stderr).toContain("19.1.0");
-    expect(existsSync(sb.dataDir)).toBe(false);
+    expect(run.exitCode).toBe(0);
+    expect(existsSync(started)).toBe(false);
   });
 
-  test("既存の clone と前回の生成物と利用者の設定を変えない", async () => {
+  test("記録を新しいコミットに上げれば、OMP の版が違っても既存の clone と生成物を揃える", async () => {
     const sb = sandbox();
-    const pinned = sb.commit("0.15.46");
+    sb.commit("0.15.46");
     sb.pin();
     expect((await sb.sync()).exitCode).toBe(0);
-    const before = snapshot(sb.generated);
-    sb.commit("0.15.47", { "pstack/skills/newer/SKILL.md": skillMd("newer", "Newer.") });
+    const newer = sb.commit("0.15.47", { "pstack/skills/newer/SKILL.md": skillMd("newer", "Newer.") });
     sb.pin();
     sb.omp("19.0.1");
 
     const run = await sb.sync();
 
-    expect(run.exitCode).toBe(1);
-    expect(sb.cloneHead()).toBe(pinned);
-    expect(sb.cloneStatus()).toBe("");
-    expect(snapshot(sb.generated)).toEqual(before);
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    expect(sb.cloneHead()).toBe(newer);
+    expect(existsSync(join(sb.generated, "pstack", "skills", "newer", "SKILL.md"))).toBe(true);
     expect(existsSync(sb.agentDir)).toBe(false);
-  });
-
-  test("omp の版を確かめられないときも止まる", async () => {
-    const sb = sandbox();
-    sb.commit("0.15.46");
-    sb.pin();
-    sb.omp(null);
-
-    const run = await sb.sync();
-
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("omp: 壊れている");
-    expect(existsSync(sb.dataDir)).toBe(false);
   });
 });
 
@@ -332,17 +342,6 @@ describe("固定の生成先", () => {
 
     expect(run.exitCode).toBe(0);
     expect(snapshot(sb.agentDir)).toEqual(before);
-  });
-
-  test("NOD_PSTACK_OMP_OMP_BIN が無ければ、PATH の omp で版を確かめる", async () => {
-    const sb = sandbox();
-    sb.commit("0.15.46");
-    sb.pin();
-
-    const run = await sb.run("sync", { env: { NOD_PSTACK_OMP_OMP_BIN: undefined, PATH: [join(sb.ompBin, ".."), process.env.PATH].join(":") } });
-
-    expect(run.stderr).toBe("");
-    expect(run.exitCode).toBe(0);
   });
 });
 

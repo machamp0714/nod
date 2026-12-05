@@ -1,8 +1,8 @@
-// pstack を OMP 向けに使う道具の共通の部品: 固定の記録、置き場、OMP の版の確認、git の実行。
+// pstack を OMP 向けに使う道具の共通の部品: 固定の記録、置き場、OMP の版の読み取り（status が使う）、git の実行。
 // 置き場と実行ファイルは環境変数で差し替えられる（テストと別の Mac への可搬性のため）。
 //   NOD_PSTACK_OMP_PIN     固定の記録のパス（既定はこのディレクトリの pin.json）
 //   NOD_DATA_DIR           nod のデータ置き場（既定は ~/.local/share/nod）。この下の pstack-omp/ に書く（上流の clone と固定の生成先 generated/）
-//   NOD_PSTACK_OMP_OMP_BIN omp の実行ファイル（既定は PATH の omp）。版の確認だけに使う
+//   NOD_PSTACK_OMP_OMP_BIN omp の実行ファイル（既定は PATH の omp）。status が OMP の版を確かめるためだけに使う（sync は omp を起動しない）
 //   NOD_PSTACK_OMP_PACKAGE OMP 向けのディレクトリの中身（既定は nod のリポジトリの omp/content）
 //   NOD_PSTACK_OMP_TRANSFORM 変換の入力のディレクトリ（既定はこのディレクトリの transform/。rules.yml・denylist.yml・forks.yml と全文差し替えの本文）
 //   PI_CODING_AGENT_DIR    利用者の OMP の設定の置き場（既定は ~/.omp/agent。OMP と同じ環境変数）。設定は <dir>/config.yml（無ければ config.yaml）。
@@ -11,7 +11,7 @@
 //                          OMP が設定の根と profile を選ぶ環境変数。置き場は ompAgentDir で決め、決められなければ（名前つきの profile、
 //                          ~/.omp でない設定の根）、置き場を読む status は止まる
 //   HOME                   利用者のホーム（~ の展開と、通常の omp が読む ~/.agent/skills・~/.agents/skills などの利用者の置き場）
-//   PATH                   omp の実行ファイルを探す置き場
+//   PATH                   status が omp の実行ファイルを探す置き場（NOD_PSTACK_OMP_OMP_BIN が無いとき）
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,6 +20,9 @@ import { realAncestor } from "./config";
 // 道具が止まる理由。cli.ts が標準エラーに出して 1 で終わる
 export class PstackOmpError extends Error {}
 
+// 固定の記録（pin.json）。4項目ともに必須。repository・commit・pstackVersion は sync が取得して生成する上流。
+// ompVersion は status の読み込みの判定と変換の規則を確かめた OMP の版の記録で、この値で sync も status も止めない。
+// 生成物の manifest にはこの記録をそのまま写す
 export interface Pin {
   repository: string;
   commit: string;
@@ -32,7 +35,7 @@ export interface Context {
   pin: Pin;
   // データ置き場の下の pstack-omp/
   workDir: string;
-  // omp の実行ファイル（パスか、PATH から探す名前）
+  // omp の実行ファイル（パスか、PATH から探す名前）。status が版を確かめるためだけに使う
   ompBin: string;
   // OMP 向けのディレクトリの中身（エージェント定義などを置く）。利用者が extensions に登録し、通常の omp がここを直接読む
   packageDir: string;
@@ -133,18 +136,6 @@ export function readOmpVersion(ctx: Context): string {
   }
   const version = /^omp\/(\S+)$/.exec(stdout)?.[1];
   if (version === undefined) throw new PstackOmpError(`OMP の版を読めません（${bin} --version の出力: ${stdout}）`);
-  return version;
-}
-
-// OMP の版が固定の記録の OMP の版と同じでなければ止める。同じなら版を返す
-export function checkOmpVersion(ctx: Context): string {
-  const version = readOmpVersion(ctx);
-  if (version !== ctx.pin.ompVersion) {
-    throw new PstackOmpError(
-      `OMP の版 ${version} が固定の記録（${ctx.pinPath}）の ${ctx.pin.ompVersion} と違います。確かめていない組み合わせなので止めます。` +
-        `OMP の版を合わせるか、確かめた上で固定の記録を更新してください`,
-    );
-  }
   return version;
 }
 
