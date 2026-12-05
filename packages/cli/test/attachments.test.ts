@@ -129,6 +129,19 @@ describe("nod issue attach add --file -（標準入力）", () => {
     expect(empty.json).toMatchObject({ kind: "file", fileName: "empty.log", size: 0 });
   });
 
+  test("非ブロッキングの標準入力で入力が途切れても、終わりまで待って同じバイト列を添付する", async () => {
+    const { root, nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    const chunks = [Buffer.from("first\n"), Buffer.from("second\n")];
+
+    const r = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "run.log", "--json"], undefined, { nonblocking: chunks });
+
+    expect({ exitCode: r.exitCode, stderr: r.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(r.json).toMatchObject({ kind: "file", fileName: "run.log", size: 13 });
+    const [dir] = readdirSync(root);
+    expect(readFileSync(join(root, dir as string, "run.log"), "utf8")).toBe("first\nsecond\n");
+  });
+
   test("issue show の Activity で、標準入力の添付は「元: 標準入力」、パスの添付は「元: <パス>」で、リンクには元が出ない", async () => {
     const { repo, nod } = setupAttachments();
     await nod(["issue", "create", "a"]);

@@ -338,6 +338,36 @@ describe("手元のファイル入力の拒否", () => {
     expect(body.error.code).toBe("LOCAL_PATH_REJECTED");
     expect(body.error.message).toContain('say "hi".md');
   });
+
+  test("attach add の代わりの方法は、' を含む名前やパスでも、そのまま貼ればそのファイルをその名前で標準入力に渡す bash のコマンドになる", async () => {
+    const sb = sandbox();
+    const repo = makeRepo();
+    const cases = [
+      { dir: "Sam's notes", name: "run.log" },
+      { dir: "shots", name: "x'; touch INJECTED; '.png" },
+    ];
+    for (const { dir, name } of cases) {
+      mkdirSync(join(repo, dir), { recursive: true });
+      const content = `content of ${dir}/${name}\n`;
+      writeFileSync(join(repo, dir, name), content);
+      for (const json of [false, true]) {
+        const r = await runWrapper(sb, ["issue", "attach", "add", "NOD-1", "--file", `${dir}/${name}`, ...(json ? ["--json"] : [])], { cwd: repo });
+        expect(r.exitCode).toBe(1);
+        expect(r.sshCalls).toBe(0);
+        const message: string = json ? JSON.parse(r.stdout).error.message : r.stderr;
+        const command = /代わりに: (nod issue attach add .*) で内容を標準入力から渡して添付してください/.exec(message)?.[1];
+        expect(command).toBeDefined();
+        // 案内のコマンドを貼ったときと同じく bash に解釈させ、nod に渡る引数と標準入力を記録する
+        const script = `nod() { printf '%s\\0' "$@" > "$OUT/argv"; cat > "$OUT/stdin"; }\n${(command as string).replace("<Issue の ID>", "NOD-1")}\n`;
+        const out = tempDir("nod-alt-");
+        const p = Bun.spawnSync(["/bin/bash", "-c", script], { cwd: repo, env: { ...process.env, OUT: out }, stdout: "pipe", stderr: "pipe" });
+        expect({ exitCode: p.exitCode, stderr: p.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
+        expect(readFileSync(join(out, "argv"), "utf8").split("\0").slice(0, -1)).toEqual(["issue", "attach", "add", "NOD-1", "--file", "-", "--name", name]);
+        expect(readFileSync(join(out, "stdin"), "utf8")).toBe(content);
+        expect(existsSync(join(repo, "INJECTED"))).toBe(false);
+      }
+    }
+  });
 });
 
 describe("標準入力", () => {

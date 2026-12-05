@@ -57,6 +57,13 @@ is_workspace_ref() {
   return 1
 }
 
+# 値を単引用符で囲んだ bash の語にして SQ に入れる（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
+# 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため
+sq_word() {
+  local q="'" e="'\\''"
+  SQ="'${1//$q/$e}'"
+}
+
 # 拒否するファイル入力ごとの代わりの方法
 alternative() {
   case "$LEAF|$1" in
@@ -69,7 +76,10 @@ alternative() {
     "issue plan|--from")
       ALT="nod doc create plans/<名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
     "issue attach add|--file")
-      ALT="nod issue attach add <Issue の ID> --file - --name '${2##*/}' < '$2' で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
+      sq_word "${2##*/}"
+      local name=$SQ
+      sq_word "$2"
+      ALT="nod issue attach add <Issue の ID> --file - --name $name < $SQ で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
       ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")

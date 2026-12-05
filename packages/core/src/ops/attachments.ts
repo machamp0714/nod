@@ -320,17 +320,36 @@ export function addStdinAttachment(ctx: OpCtx, ref: string, input: AddStdinAttac
   return storeFileAttachment(ctx, ref, { title, name, mime, data, sourceStdin: true }, input.dir);
 }
 
-// fd を終わりまで読む。max を超えた時点で読むのをやめる（残りは読まない）
+// fd を終わりまで読む。読むのは max+1 バイトまでで、max を超えた時点で読むのをやめる（残りは読まない）。
+// 受け皿は埋まるたびに倍に広げるので、メモリは read の回数でなく読んだバイト数に比例する
 function readLimited(fd: number, max: number): Buffer {
-  const chunks: Buffer[] = [];
+  let buf = Buffer.allocUnsafe(Math.min(64 * 1024, max + 1));
   let total = 0;
   for (;;) {
-    const chunk = Buffer.allocUnsafe(64 * 1024);
-    const n = readSync(fd, chunk, 0, chunk.length, null);
-    if (n === 0) return Buffer.concat(chunks, total);
+    if (total === buf.length) {
+      const grown = Buffer.allocUnsafe(Math.min(buf.length * 2, max + 1));
+      buf.copy(grown, 0, 0, total);
+      buf = grown;
+    }
+    const n = readWaiting(fd, buf, total);
+    if (n === 0) return buf.subarray(0, total);
     total += n;
     if (total > max) throw tooLarge("標準入力の内容", max);
-    chunks.push(chunk.subarray(0, n));
+  }
+}
+
+const READ_RETRY = new Int32Array(new SharedArrayBuffer(4));
+
+// buf の offset から後ろへ読む。非ブロッキングの fd で入力が途切れたとき（EAGAIN）は EOF ではないので、
+// CPU を空回ししないよう 10 ミリ秒眠ってから読み直す
+function readWaiting(fd: number, buf: Buffer, offset: number): number {
+  for (;;) {
+    try {
+      return readSync(fd, buf, offset, buf.length - offset, null);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e;
+      Atomics.wait(READ_RETRY, 0, 0, 10);
+    }
   }
 }
 
