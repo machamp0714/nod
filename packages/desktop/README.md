@@ -119,12 +119,13 @@ bun run desktop:deploy    # ルートで実行する
 ### 流れ
 
 1. 前提を確認する（上記）。
-2. `desktop:build` を実行し、検査に通ること、成果物の build-info が HEAD と一致することを確認する。
-3. 稼働中のアプリがあれば、通常の終了（AppleScript の quit）を依頼し、停止を待つ（上限 30 秒）。止まらなければ中止する。強制終了はしない。
-4. 旧 `~/Applications/nod.app` を `~/.local/share/nod-app-archive/nod-<UTC 時刻>-<版>.app` へ退避し、新しい `.app` を置く（隔離属性が付かない `ditto --noqtn` で複製する）。
-5. `~/.local/bin/nod` を、`.app` 内バイナリを実行するラッパーへ書き換える。内容が同じなら何もしない。旧ラッパーは `nod-wrapper-<UTC 時刻>` として退避先へ置く。
-6. アプリを起動し、build-info の版、sidecar の `/api/workspaces` が 200 であること、`nod --version`（ラッパー経由）が一致することを確認して表示する。
-7. 成功したら、初回のみ旧配置 `~/.local/share/nod-app` を退避先へ移す（データ・DB は動かさない）。退避した `.app` は最新 3 件を残し、古いものを消す。
+2. リポジトリのルートで `bun install --frozen-lockfile` を実行する。依存がそろっていれば何も変えずに終わり、手元の `node_modules` が古ければ lockfile（`bun.lock`）どおりに依存を入れる。lockfile は書き換えない。
+3. `desktop:build` を実行し、検査に通ること、成果物の build-info が HEAD と一致することを確認する。
+4. 稼働中のアプリがあれば、通常の終了（AppleScript の quit）を依頼し、停止を待つ（上限 30 秒）。止まらなければ中止する。強制終了はしない。
+5. 旧 `~/Applications/nod.app` を `~/.local/share/nod-app-archive/nod-<UTC 時刻>-<版>.app` へ退避し、新しい `.app` を置く（隔離属性が付かない `ditto --noqtn` で複製する）。
+6. `~/.local/bin/nod` を、`.app` 内バイナリを実行するラッパーへ書き換える。内容が同じなら何もしない。旧ラッパーは `nod-wrapper-<UTC 時刻>` として退避先へ置く。
+7. アプリを起動し、build-info の版、sidecar の `/api/workspaces` が 200 であること、`nod --version`（ラッパー経由）が一致することを確認して表示する。
+8. 成功したら、初回のみ旧配置 `~/.local/share/nod-app` を退避先へ移す（データ・DB は動かさない）。退避した `.app` は最新 3 件を残し、古いものを消す。
 
 DB の migration 前バックアップは、アプリ（sidecar）が DB を開くときに core が自動で取る。deploy は DB を操作しない。
 
@@ -160,6 +161,7 @@ NOD_DEPLOY_ARCHIVE_DIR=/tmp/x/archive NOD_DEPLOY_LEGACY_DIR=/tmp/x/legacy bun ru
 | 失敗した段階 | 結果 |
 |--------------|------|
 | 前提（未コミット・手動 `nod ui` が稼働中） | 何もせず中止 |
+| 依存の導入（`bun install --frozen-lockfile`） | 何も入れ替えず中止。lockfile と package.json の不一致が原因なら、依存の定義を確かめ、意図した変更なら `bun.lock` を更新してコミットしてから再実行する |
 | ビルド・検査 | 何も入れ替えず中止 |
 | アプリが終了しない | 強制終了せず中止。自分で終了して再実行する |
 | 入れ替え中のエラー | 退避した旧 `.app` とラッパーを元へ戻して中止 |
