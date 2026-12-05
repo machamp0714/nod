@@ -1,4 +1,4 @@
-// desktop:deploy — ビルドから入れ替え・起動・版の確認までを 1 コマンドで行う（初回導入も更新も同じ）。
+// desktop:deploy — 依存の導入とビルドから入れ替え・起動・版の確認までを 1 コマンドで行う（初回導入も更新も同じ）。
 //   bun run desktop:deploy [--applications-dir <dir>] [--wrapper <path>] [--archive-dir <dir>] ...
 // 配置先・ラッパー・退避先・旧配置・ビルドコマンド・DB・待機上限は、引数か環境変数で差し替えられる（下の resolveConfig）。
 // 強制終了（kill）はしない。アプリには通常の終了（AppleScript quit）を依頼するだけで、止まらなければ中止する。
@@ -12,6 +12,8 @@ import { capture as execCapture, runInherit } from "./exec";
 
 export const BUNDLE_ID = "io.github.machamp0714.nod";
 export const APP_NAME = "nod.app";
+/** ビルドの前に repoRoot で実行する依存の導入。lockfile は書き換えない（差し替えの設定は無い） */
+export const INSTALL_DEPS_COMMAND = ["bun", "install", "--frozen-lockfile"];
 
 export interface DeployConfig {
   repoRoot: string;
@@ -59,6 +61,8 @@ export interface DeployDeps {
   gitStatus(): string;
   gitHead(): string;
   listProcesses(): ProcessInfo[];
+  /** INSTALL_DEPS_COMMAND を repoRoot で実行し、終了コードを返す */
+  installDeps(): number;
   /** sh -c <buildCommand> を実行し、終了コードを返す */
   runBuild(command: string): number;
   isAppRunning(appPath: string): boolean;
@@ -74,6 +78,7 @@ export interface DeployDeps {
 export type DeployOutcome =
   | "ok"
   | "aborted-precondition"
+  | "aborted-deps"
   | "aborted-build"
   | "aborted-quit-timeout"
   | "aborted-install"
@@ -229,7 +234,18 @@ export async function deploy(cfg: DeployConfig, deps: DeployDeps): Promise<Deplo
     );
   }
 
-  // 2. ビルド（検査は desktop:build の最後で行われ、通らなければ成果物は作られない）
+  // 2. 依存の導入（lockfile どおり。失敗したら lockfile を書き換えずに中止する）
+  log(`依存の導入: ${INSTALL_DEPS_COMMAND.join(" ")}`);
+  const depsCode = deps.installDeps();
+  if (depsCode !== 0) {
+    return abort(
+      "aborted-deps",
+      `依存の導入に失敗しました（終了コード ${depsCode}）。何も入れ替えていません。\n` +
+        "lockfile（bun.lock）と package.json の不一致が原因なら、依存の定義を確かめ、意図した変更なら bun.lock を更新してコミットしてから再実行してください。",
+    );
+  }
+
+  // 3. ビルド（検査は desktop:build の最後で行われ、通らなければ成果物は作られない）
   log(`ビルド: ${cfg.buildCommand}`);
   const code = deps.runBuild(cfg.buildCommand);
   if (code !== 0) return abort("aborted-build", `ビルドが失敗しました（終了コード ${code}）。何も入れ替えていません。`);
@@ -245,7 +261,7 @@ export async function deploy(cfg: DeployConfig, deps: DeployDeps): Promise<Deplo
 
   const target = join(cfg.applicationsDir, APP_NAME);
 
-  // 3. 稼働中のアプリの終了（通常の終了の依頼のみ。強制終了しない）
+  // 4. 稼働中のアプリの終了（通常の終了の依頼のみ。強制終了しない）
   const stopped = await quitAndWait(cfg, deps, target);
   if (!stopped) {
     return abort(
@@ -254,7 +270,7 @@ export async function deploy(cfg: DeployConfig, deps: DeployDeps): Promise<Deplo
     );
   }
 
-  // 4. 旧 .app の退避と新 .app の配置
+  // 5. 旧 .app の退避と新 .app の配置
   const backupsBefore = listBackups(cfg.dbPath);
   const now = deps.now();
   let archivedOld: string | null = null;
@@ -291,7 +307,7 @@ export async function deploy(cfg: DeployConfig, deps: DeployDeps): Promise<Deplo
     placed = true;
     log(`新しい .app を置きました: ${target}`);
 
-    // 5. ラッパー（同じ内容なら何もしない）
+    // 6. ラッパー（同じ内容なら何もしない）
     const wanted = wrapperContent(target);
     oldWrapper = existsSync(cfg.wrapperPath) ? readFileSync(cfg.wrapperPath, "utf8") : null;
     if (oldWrapper === wanted) {
@@ -316,7 +332,7 @@ export async function deploy(cfg: DeployConfig, deps: DeployDeps): Promise<Deplo
     return abort("aborted-install", `入れ替え中に失敗したため、元に戻しました: ${e instanceof Error ? e.message : e}`);
   }
 
-  // 6. 起動と確認
+  // 7. 起動と確認
   log(`\nアプリを起動します: ${target}`);
   let verification: LaunchVerification;
   try {
@@ -485,6 +501,7 @@ export function realDeps(cfg: DeployConfig): DeployDeps {
     gitStatus: () => capture(["git", "status", "--porcelain"], cfg.repoRoot).stdout,
     gitHead: () => capture(["git", "rev-parse", "HEAD"], cfg.repoRoot).stdout.trim(),
     listProcesses: psList,
+    installDeps: () => runInherit(INSTALL_DEPS_COMMAND, { cwd: cfg.repoRoot }),
     runBuild: (command) => runInherit(["sh", "-c", command], { cwd: cfg.repoRoot }),
     isAppRunning: (appPath) => {
       const r = capture(["osascript", "-e", `application id "${BUNDLE_ID}" is running`]);

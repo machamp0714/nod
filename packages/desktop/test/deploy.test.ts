@@ -1,5 +1,5 @@
 // desktop:deploy（scripts/deploy.ts）の通し。配置先・ラッパー・退避先・DB はすべて一時ディレクトリ。
-// ビルド・プロセス一覧・アプリの終了と起動・起動確認は差し替える。実プロセスへの kill や本番パスへの書き込みはしない。
+// 依存の導入・ビルド・プロセス一覧・アプリの終了と起動・起動確認は差し替える。実プロセスへの kill や本番パスへの書き込みはしない。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +37,9 @@ interface Harness {
     procs: { pid: number; command: string; appChild?: boolean }[];
     buildCode: number;
     buildCalls: number;
+    installDepsCode: number;
+    /** 依存の導入とビルドを呼んだ順 */
+    steps: ("installDeps" | "build")[];
     quitCalls: number;
     launchCalls: string[];
     verifyResult: () => LaunchVerification;
@@ -51,7 +54,8 @@ function harness(over: { newVersion?: string; keep?: number } = {}): Harness {
   const root = mkdtempSync(join(tmpdir(), "nod-deploy-test-"));
   roots.push(root);
   const state: Harness["state"] = {
-    running: false, stuck: false, status: "", procs: [], buildCode: 0, buildCalls: 0, quitCalls: 0,
+    running: false, stuck: false, status: "", procs: [], buildCode: 0, buildCalls: 0, installDepsCode: 0, steps: [],
+    quitCalls: 0,
     launchCalls: [], verifyResult: () => ({ ok: true, lines: ["ok stub"] }),
     clock: Date.UTC(2026, 9, 10, 12, 0, 0), newVersion: over.newVersion ?? "0.2.0",
   };
@@ -76,8 +80,13 @@ function harness(over: { newVersion?: string; keep?: number } = {}): Harness {
     gitStatus: () => state.status,
     gitHead: () => HEAD,
     listProcesses: () => state.procs,
+    installDeps: () => {
+      state.steps.push("installDeps");
+      return state.installDepsCode;
+    },
     runBuild: () => {
       state.buildCalls++;
+      state.steps.push("build");
       if (state.buildCode === 0) {
         rmSync(join(root, "dist"), { recursive: true, force: true });
         makeApp(join(root, "dist"), state.newVersion);
@@ -259,6 +268,49 @@ describe("deploy: 前提の確認での中止", () => {
     h.state.procs = [{ pid: 7, command: "/Users/x/Applications/nod.app/Contents/MacOS/nod ui --port 0 --no-open", appChild: true }];
     const r = await deploy(h.cfg, h.deps);
     expect(r.ok).toBe(true);
+  });
+});
+
+describe("deploy: 依存の導入", () => {
+  test("前提の確認を通ったら、ビルドの前に依存の導入を 1 回実行する", async () => {
+    const h = harness();
+    const r = await deploy(h.cfg, h.deps);
+    expect(r).toEqual({ ok: true, outcome: "ok" });
+    expect(h.state.steps).toEqual(["installDeps", "build"]);
+  });
+
+  test("依存の導入が失敗したら、ビルドも終了の依頼も入れ替えもせずに中止する", async () => {
+    const h = harness();
+    installOldLayout(h);
+    const oldApp = makeApp(h.cfg.applicationsDir, "0.1.0");
+    h.state.running = true;
+    h.state.installDepsCode = 1;
+    const r = await deploy(h.cfg, h.deps);
+    expect(r).toEqual({ ok: false, outcome: "aborted-deps" });
+    expect(h.state.steps).toEqual(["installDeps"]);
+    expect(h.state.quitCalls).toBe(0);
+    expect(h.state.launchCalls).toEqual([]);
+    expect(JSON.parse(readFileSync(join(oldApp, "Contents", "Resources", "build-info"), "utf8")).version).toBe("0.1.0");
+    expect(readFileSync(h.cfg.wrapperPath, "utf8")).toContain("OLD-WRAPPER");
+    expect(archiveApps(h)).toEqual([]);
+    const out = h.logs.join("\n");
+    expect(out).toContain("依存の導入に失敗しました（終了コード 1）");
+    expect(out).toContain("何も入れ替えていません");
+  });
+
+  test.each([
+    ["未コミットの変更", (h: Harness) => { h.state.status = " M packages/core/src/db.ts\n"; }],
+    ["手動の nod ui", (h: Harness) => {
+      h.state.procs = [
+        { pid: 100, command: "/Users/x/.local/share/nod-app/nod ui --web-dir /Users/x/.local/share/nod-app/web" },
+      ];
+    }],
+  ] as const)("前提の確認で中止したら、依存の導入を実行しない（%s）", async (_name, failPrecondition) => {
+    const h = harness();
+    failPrecondition(h);
+    const r = await deploy(h.cfg, h.deps);
+    expect(r).toEqual({ ok: false, outcome: "aborted-precondition" });
+    expect(h.state.steps).toEqual([]);
   });
 });
 

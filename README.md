@@ -202,7 +202,6 @@ nodはmacOS向けのTauri v2アプリです。
 ```sh
 git clone https://github.com/machamp0714/nod.git
 cd nod
-bun install
 bun run desktop:deploy
 ```
 
