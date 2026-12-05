@@ -5,15 +5,6 @@ export function uploadPlaceholder(): string {
   return `![アップロード中…](uploading-${id})`;
 }
 
-export function insertAt(text: string, at: number, insert: string): string {
-  return text.slice(0, at) + insert + text.slice(at);
-}
-
-// replacement の $& などを置換パターンとして読ませないよう、関数で渡す
-export function replacePlaceholder(text: string, placeholder: string, replacement: string): string {
-  return text.replace(placeholder, () => replacement);
-}
-
 // 保存した画像の Markdown。空白・括弧・<> を含むパスはそのままだとリンク先が途中で切れるので <> で囲む
 // （<> の中では < と > をエスケープする）
 export function imageMarkdown(path: string): string {

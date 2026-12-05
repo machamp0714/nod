@@ -49,7 +49,7 @@ test("新規ドキュメントを作ると Markdown ファイルができ、Issu
 
   await expect(page).toHaveURL(/\/documents\/\d+$/);
   await expect(page.getByRole("heading", { level: 1, name: "キャッシュの設計" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 3, name: "背景" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "本文" })).toContainText("## 背景");
   const links = region(page, "関連 Issue");
   await expect(links.getByRole("link", { name: MAIN_TITLE })).toBeVisible();
   expect(readFileSync(join(docsDir(nod.dir), "specs", "new-cache.md"), "utf8")).toBe("# キャッシュの設計\n\n## 背景\n\n遅い\n");
