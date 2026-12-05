@@ -276,6 +276,38 @@ test.describe("本文の編集", () => {
     await expect.poll(() => readSpec(nod)).toBe(original.replace(LINE, `${LINE}一二`));
   });
 
+  // NOD-225：自分の保存の応答で、エディタの内容・カーソル・Undo の履歴を作り直さない
+  test("先頭の行の前で改行して保存したあとも、カーソルはその位置のまま続けて入力できる", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "# 題\n\n本文の行。\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "本文の行。");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 題\n\n\n本文の行。\n");
+    // 保存の応答を受けて Document の詳細が更新されるのを待つ
+    await page.waitForTimeout(300);
+    await page.keyboard.type("前");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 題\n\n\n前本文の行。\n");
+  });
+
+  test("本文の先頭の行を消して保存したあとも、Cmd+Z（Ctrl+Z）で消した行が戻り、保存できる", async ({ page, nod }) => {
+    const original = "# 題\n\n消す行。\n残す行。\n";
+    writeFileSync(specPath(nod), original);
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "消す行。");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 題\n\n\n残す行。\n");
+    await page.waitForTimeout(300);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(bodyEditor(page)).toContainText("消す行。");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original);
+  });
+
   test("ファイルがない Document は編集できない", async ({ page }) => {
     await page.goto(`/documents/${DOC.missing}`);
     await page.getByRole("status").click();
@@ -485,6 +517,24 @@ test.describe("タイトルの編集", () => {
     await bodyEditor(page).blur();
     await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 新しい題改\n\n本文の行。（追記）\n");
   });
+
+  test("見出しの無いファイルの本文の先頭に # を打って自動で保存されても、続けた入力はその見出しの行に入る", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "新しい題\n\n本文の行。\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "新しい題");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("# ");
+    await expect.poll(() => readSpec(nod)).toBe("# 新しい題\n\n本文の行。\n");
+    // 保存の応答を受けて Document の詳細が更新されるのを待つ
+    await page.waitForTimeout(300);
+    await page.keyboard.type("改めて");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 改めて新しい題\n\n本文の行。\n");
+    // 本文から離れると、先頭の見出しは上部のタイトルが受け持つ
+    await bodyEditor(page).blur();
+    await expect(titleInput(page)).toHaveText("改めて新しい題");
+    await expect(bodyEditor(page)).not.toContainText("新しい題");
+  });
 });
 
 test.describe("本文の編集の競合", () => {
@@ -582,6 +632,96 @@ test.describe("本文の保存の一時的な失敗", () => {
     await editor.blur();
     await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(LINE, `${LINE}（一）（二）（三）`));
     await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  // 本文とタイトルのどちらに入力していても、「読み直す」を押したときは入力を送らずに破棄する
+  for (const field of ["本文", "タイトル"] as const) {
+    test(`500 の後に「読み直す」を押すと、${field}の入力を送らずに破棄し、ファイルと画面をファイルの内容のままにする`, async ({ page, nod }) => {
+      const original = readSpec(nod);
+      // 最初の保存だけ 500 にし、その後の保存は遅らせて通す（押すときに保存を送ると、読み直しの後に書かれる）
+      let puts = 0;
+      await page.route(`**/api/documents/${DOC.spec}/content`, async (route) => {
+        if (route.request().method() !== "PUT") return route.continue();
+        puts++;
+        if (puts === 1) {
+          return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "INTERNAL", message: "書けません" } }) });
+        }
+        const { promise: delayed, resolve } = Promise.withResolvers<void>();
+        setTimeout(resolve, 400);
+        await delayed;
+        return route.continue();
+      });
+      await page.goto(`/documents/${DOC.spec}`);
+      const editor = bodyEditor(page);
+      const title = titleInput(page);
+      if (field === "本文") {
+        await clickLineEnd(page, LINE);
+      } else {
+        await title.click();
+        await page.keyboard.press("End");
+      }
+      await page.keyboard.type("破棄する入力");
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect(page.getByRole("alert")).toHaveText("保存できませんでした：書けません");
+      await expect(field === "本文" ? editor : title).toBeFocused();
+      await page.getByRole("button", { name: "読み直す" }).click();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(editor).toContainText(LINE);
+      // 押したときに送った保存があれば、遅れて書かれるのを待つ
+      await page.waitForTimeout(1_000);
+      expect(puts).toBe(1);
+      expect(readSpec(nod)).toBe(original);
+      await expect(editor).not.toContainText("破棄する入力");
+      await expect(title).toHaveText(TITLE);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      // 読み直した後の入力は 409 にならずに保存できる
+      await clickLineEnd(page, LINE);
+      await page.keyboard.type("（読み直した後）");
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect.poll(() => readSpec(nod)).toBe(original.replace(LINE, `${LINE}（読み直した後）`));
+    });
+  }
+
+  test.describe("送信中の読み直し", () => {
+    test.use({ allowedConsoleErrors: [/status of (500|409)/] });
+
+    test("本文から離れたときの保存の送信中に「読み直す」を押すと、その応答を受けてから読み直し、遅れて届いた失敗で読み直した後の保存を止めない", async ({ page, nod }) => {
+      const original = readSpec(nod);
+      // 最初の保存は 500、本文から離れたときの保存は遅れて 409 にし、その後の保存は通す
+      let puts = 0;
+      await page.route(`**/api/documents/${DOC.spec}/content`, async (route) => {
+        if (route.request().method() !== "PUT") return route.continue();
+        puts++;
+        if (puts === 1) {
+          return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "INTERNAL", message: "書けません" } }) });
+        }
+        if (puts === 2) {
+          const { promise: delayed, resolve } = Promise.withResolvers<void>();
+          setTimeout(resolve, 400);
+          await delayed;
+          return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "CONFLICT", message: "変更されています" } }) });
+        }
+        return route.continue();
+      });
+      await page.goto(`/documents/${DOC.spec}`);
+      const editor = bodyEditor(page);
+      await clickLineEnd(page, LINE);
+      await page.keyboard.type("破棄する入力");
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect(page.getByRole("alert")).toHaveText("保存できませんでした：書けません");
+      // キーボードで「読み直す」に移ると、本文から離れたので保存を送る。その送信中に押す
+      await page.getByRole("button", { name: "読み直す" }).focus();
+      await expect.poll(() => puts).toBe(2);
+      await page.keyboard.press("Enter");
+      await expect(editor).not.toContainText("破棄する入力");
+      await page.waitForTimeout(600);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      expect(readSpec(nod)).toBe(original);
+      // 読み直した後の入力は、入力が止まれば自動で保存される
+      await clickLineEnd(page, LINE);
+      await page.keyboard.type("（読み直した後）");
+      await expect.poll(() => readSpec(nod), { timeout: 3_000 }).toBe(original.replace(LINE, `${LINE}（読み直した後）`));
+    });
   });
 });
 
@@ -850,6 +990,37 @@ test.describe("本文への画像の貼り付け・ドロップ", () => {
     await page.waitForTimeout(1_500);
     expect(readSpec(nod)).not.toContain("uploading-");
     expect(readSpec(nod).replace(IMAGE, "")).toBe(original);
+  });
+
+  test("アップロード中の画像の行を消し、アップロードが終わってから Cmd+Z（Ctrl+Z）で戻すと、仮の文字列ではなく画像の参照を保存する", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}/assets`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    const editor = bodyEditor(page);
+    await pasteImage(editor);
+    await expect(editor).toContainText("アップロード中…");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Backspace");
+    await expect(editor).not.toContainText(LINE);
+    const uploaded = page.waitForResponse((res) => res.url().endsWith(`/api/documents/${DOC.spec}/assets`));
+    release();
+    await uploaded;
+    // アップロードが終わったら、行を消したことが自動で保存される
+    await expect.poll(() => readSpec(nod)).not.toContain(LINE);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(editor).toContainText(LINE);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toContain(LINE);
+    const saved = readSpec(nod);
+    expect(saved).not.toContain("uploading-");
+    expect(saved).toMatch(new RegExp(`${literal(LINE)}${IMAGE.source}\n${literal(NEXT_LINE)}`));
+    expect(saved.replace(IMAGE, "")).toBe(original);
+    await expect(editor).not.toContainText("アップロード中…");
   });
 
   test("関連 Issue の入力欄への貼り付けは本文に取らない", async ({ page, nod }) => {

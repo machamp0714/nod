@@ -37,6 +37,8 @@ export class DocumentSaver {
   // 409 のあとか。外の変更を上書きしないよう、自動保存と blur では送り直さず、Cmd/Ctrl+S かページを離れるときか読み直すのを待つ。
   // ほかの失敗（ネットワークの失敗や 500 など）のあとは、次の入力が止まったときと blur でも送り直す
   private conflict = false;
+  // 読み直す（入力を破棄する）途中か。置き換えるまで、破棄する入力を保存しない
+  private discarding = false;
   private uploads = 0; // 進行中の画像のアップロード。0 でない間は保存しない（仮の文字列をファイルに書かない）
   private uploaded: (() => void)[] = []; // アップロードがすべて終わるのを待っているもの
   private timer: number | undefined;
@@ -52,14 +54,14 @@ export class DocumentSaver {
 
   // 本文が変わるたびに呼ぶ。入力が止まって AUTOSAVE_DELAY_MS 経ったら保存する
   changed(): void {
-    if (this.conflict) return;
+    if (this.conflict || this.discarding) return;
     this.schedule();
   }
 
   // 保存する。送信中なら今の送信の後に続けて送り、その保存まで終わるのを待てる
   flush(trigger: SaveTrigger): Promise<void> {
     clearTimeout(this.timer);
-    if (this.uploads > 0) return Promise.resolve();
+    if (this.uploads > 0 || this.discarding) return Promise.resolve();
     if (retries(trigger)) {
       this.failed = false;
       this.conflict = false;
@@ -91,6 +93,8 @@ export class DocumentSaver {
   // 残りを待ち時間を待たずに送る。失敗の後も送り直す。保存が確定したら true、失敗したら false
   async settle(): Promise<boolean> {
     for (;;) {
+      // 読み直している途中の入力は破棄するので、保存しないで離れてよい
+      if (this.discarding) return true;
       if (this.uploads > 0) await new Promise<void>((resolve) => this.uploaded.push(resolve));
       await this.flush("explicit");
       if (this.failed) return false;
@@ -110,12 +114,27 @@ export class DocumentSaver {
     this.changed();
   }
 
+  // 読み直す前に呼ぶ。入力を破棄するので、置き換える（replaced）か残す（keep）までは保存しない。
+  // 送信中の保存があれば、その応答（とエラー）を受け終わるまで待つ（読み直した内容を後から届いた応答で上書きしない）
+  discard(): Promise<void> {
+    clearTimeout(this.timer);
+    this.discarding = true;
+    this.queued = null;
+    return this.inflight;
+  }
+
+  // 読み直せなかったとき、破棄しようとした入力を残し、また保存できるようにする
+  keep(): void {
+    this.discarding = false;
+  }
+
   // 読み直しなどで本文をファイルの内容に置き換えたとき、それを保存済みの比較元にする
   replaced(base: SavedContent): void {
     clearTimeout(this.timer);
     this.base = base;
     this.failed = false;
     this.conflict = false;
+    this.discarding = false;
     this.queued = null;
     this.deps.report(null);
   }

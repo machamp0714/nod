@@ -1,5 +1,5 @@
 import { isolateHistory, undoDepth } from "@codemirror/commands";
-import { type ChangeSpec, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
+import { type ChangeSet, type ChangeSpec, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -128,16 +128,42 @@ function EditableBody({
   function moveTitleFromBody() {
     const view = editor.current?.view;
     if (!titled.current || !view || unsaved()) return;
-    const { head } = splitLeadingTitle(saver.saved.content);
-    if (view.hasFocus && view.state.selection.main.head < view.state.toText(head).length) return;
+    const next = splitLeadingTitle(saver.saved.content);
+    const head = view.state.toText(next.head).length;
+    if (view.hasFocus && view.state.selection.main.head < head) return;
     titled.current = false;
-    load(saver.saved, false);
+    // 見出しの行（と後ろの空行）だけをエディタから除く。残りの入力・カーソル・Undo の履歴はそのまま
+    view.dispatch({ changes: { from: 0, to: head }, annotations: Transaction.addToHistory.of(false) });
+    saved.current = { head: next.head, body: next.body, eol: saved.current.eol };
+    setHeading((h) => ({ title: next.title, version: h.version + 1 }));
   }
 
   const uploads = useRef<PendingUpload[]>([]);
   // アップロードが終わったか取り消した仮の文字列と、その置き換え先（画像の参照。失敗と取り消しは空）。
   // 仮の文字列が Undo などで本文に戻っても、置き換え先にする（仮の文字列をファイルに書かない）
   const settledUploads = useRef(new Map<string, string>());
+
+  // changes で本文に戻った、アップロードが終わったか取り消した仮の文字列と、その置き換え先
+  function returnedUploads(changes: ChangeSet): [string, string][] {
+    const settled = settledUploads.current;
+    if (changes.empty || settled.size === 0) return [];
+    const inserted: string[] = [];
+    changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
+      if (text.length > 0) inserted.push(text.toString());
+    });
+    return [...settled].filter(([placeholder]) => inserted.some((text) => text.includes(placeholder)));
+  }
+
+  // doc の中の、戻った仮の文字列を置き換え先にする変更
+  function settleReturned(doc: string, returned: [string, string][]): ChangeSpec[] {
+    const changes: ChangeSpec[] = [];
+    for (const [placeholder, replacement] of returned) {
+      for (let at = doc.indexOf(placeholder); at >= 0; at = doc.indexOf(placeholder, at + placeholder.length)) {
+        changes.push({ from: at, to: at + placeholder.length, insert: replacement });
+      }
+    }
+    return changes;
+  }
 
   // 仮の文字列を消す。そのために足した区切りの改行がまだ隣にあれば一緒に消す。位置ではなく文字列で探す（アップロードの間に
   // 入力が続いて位置がずれても壊れない）。仮の文字列は Undo の履歴に入れない
@@ -262,27 +288,25 @@ function EditableBody({
         },
       ]),
     ),
-    // アップロードが終わったか取り消した仮の文字列が本文に戻ったら（その文字列を消した編集の Undo など）、置き換え先にする
+    // アップロードが終わったか取り消した仮の文字列が本文に戻ったら（貼り付けなど）、同じ編集の中で置き換え先にする
     EditorState.transactionFilter.of((tr) => {
-      const settled = settledUploads.current;
-      if (!tr.docChanged || settled.size === 0) return tr;
-      const inserted: string[] = [];
-      tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
-        if (text.length > 0) inserted.push(text.toString());
-      });
-      const returned = [...settled].filter(([placeholder]) => inserted.some((text) => text.includes(placeholder)));
+      const returned = returnedUploads(tr.changes);
       if (returned.length === 0) return tr;
-      const doc = tr.newDoc.toString();
-      const changes: ChangeSpec[] = [];
-      for (const [placeholder, replacement] of returned) {
-        for (let at = doc.indexOf(placeholder); at >= 0; at = doc.indexOf(placeholder, at + placeholder.length)) {
-          changes.push({ from: at, to: at + placeholder.length, insert: replacement });
-        }
-      }
-      return [tr, { changes, sequential: true }];
+      return [tr, { changes: settleReturned(tr.newDoc.toString(), returned), sequential: true }];
     }),
     EditorView.updateListener.of((u) => {
-      if (u.docChanged) saver.changed();
+      if (u.docChanged) {
+        saver.changed();
+        // Undo・Redo は transactionFilter を通らないので、戻った仮の文字列は更新の後で置き換え先にする（Undo の履歴には入れない）。
+        // 保存は早くても待ち時間の後か次のキーの操作なので、その前に置き換わる
+        const returned = returnedUploads(u.changes);
+        if (returned.length > 0) {
+          queueMicrotask(() => {
+            const changes = settleReturned(u.view.state.sliceDoc(), returned);
+            if (changes.length > 0) u.view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+          });
+        }
+      }
       if (u.focusChanged && !u.view.hasFocus) void saver.flush("blur").then(moveTitleFromBody);
       // カーソルが本文の先頭の見出しの行から出たら、その見出しを上部のタイトルに移す（更新の途中では本文を変えられない）
       else if (u.selectionSet && titled.current) queueMicrotask(moveTitleFromBody);
@@ -319,17 +343,18 @@ function EditableBody({
   function load(base: SavedContent, force: boolean) {
     const handle = editor.current;
     if (!handle) return;
-    const next = splitLeadingTitle(base.content);
-    if (!force && base.content === saver.saved.content && base.mtime === saver.saved.mtime && next.head === saved.current.head) return;
-    const { view } = handle;
-    if (!force && saved.current.head === "" && next.head !== "" && view.state.toText(base.content).eq(view.state.doc)) {
-      // 本文の先頭に書いた # 見出しの行（と後ろの空行）だけをエディタから除く。残りの入力・カーソル・Undo の履歴はそのまま
-      view.dispatch({ changes: { from: 0, to: view.state.toText(next.head).length }, annotations: Transaction.addToHistory.of(false) });
-    } else if (force || !view.state.toText(next.body).eq(view.state.doc)) {
-      handle.replace(next.body);
+    // 最後に保存した中身（自分の保存の応答を含む）と同じなら、エディタは今のまま（タイトルの行と本文を分け直さない。
+    // 入力・カーソル・Undo の履歴を保つ）にし、変更日時だけを進める。見出しをタイトルに移すのは moveTitleFromBody が受け持つ
+    if (!force && base.content === saver.saved.content) {
+      if (base.mtime !== saver.saved.mtime) saver.replaced(base);
+      return;
     }
+    const next = splitLeadingTitle(base.content);
+    const { view } = handle;
+    if (force || !view.state.toText(next.body).eq(view.state.doc)) handle.replace(next.body);
     const title = splitLeadingTitle(saved.current.head).title;
     saved.current = { head: next.head, body: next.body, eol: lineEnding(base.content) };
+    titled.current = false;
     if (force || next.title !== title) setHeading((h) => ({ title: next.title, version: h.version + 1 }));
     saver.replaced(base);
   }
@@ -381,18 +406,23 @@ function EditableBody({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   });
 
-  // 読み直す: 入力を破棄し、ファイルの最新の内容と mtime を比較元にする。置き換える前の入力には Cmd+Z で戻れない
+  // 読み直す: 入力を破棄し、ファイルの最新の内容と mtime を比較元にする。置き換える前の入力には Cmd+Z で戻れない。
+  // 破棄する入力は送らず、送信中の保存があればその応答を受けてから読む（読み直した内容を後から届いた応答で上書きしない）
   async function reload() {
+    const sent = saver.discard();
+    // タイトルの入力から本文に移っても、破棄する入力は保存しない
+    editor.current?.view.focus();
+    await sent;
     let d: DocumentDetail;
     try {
       d = await apiFetch<DocumentDetail>(`/documents/${id}`);
     } catch (e) {
+      saver.keep();
       setFailure(`読み直せませんでした：${errorMessage(e)}`);
       return;
     }
     await storeDocument(queryClient, d);
     adopt(d, true);
-    editor.current?.view.focus();
   }
 
   // 見出しの無いファイルではタイトルは表示だけ（行を足さない）。見出しがあれば、ファイルの見出しの文字を編集できるように出す
@@ -444,8 +474,9 @@ function EditableBody({
             <Icon name="circle-alert" size={13} />
             {failure}
           </p>
-          {/* 失敗（409 を含む）の後は入力を残し、読み直す手段を出す。押すときの blur は失敗の後なので送り直さない */}
-          <Button title="編集中の内容は破棄されます" onClick={() => void reload()}>
+          {/* 失敗（409 を含む）の後は入力を残し、読み直す手段を出す。押しても本文・タイトルからフォーカスを外さない
+              （外したときの blur で、破棄する入力を保存しない） */}
+          <Button title="編集中の内容は破棄されます" onMouseDown={(e) => e.preventDefault()} onClick={() => void reload()}>
             読み直す
           </Button>
         </div>
