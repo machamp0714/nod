@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import {
   addFileAttachment,
   addLinkAttachment,
+  addStdinAttachment,
   archiveIssue,
   askQuestion,
   type AskResult,
@@ -774,17 +775,29 @@ export function registerIssueCommands(program: Command): void {
     .command("add <id>")
     .description("http/https のリンクか、ファイル（添付ディレクトリ NOD_ATTACHMENTS_DIR にコピーする）を添付する")
     .option("--url <url>", "添付するリンク（http:// か https://）")
-    .option("--file <path>", "添付するファイル（10MB まで、録画の mp4/webm は 100MB まで。拡張子は png/jpg/gif/webp/mp4/webm/pdf/txt/log/md/csv/json/yaml/zip）")
+    .option(
+      "--file <path>",
+      "添付するファイル。- なら標準入力から読み、--name でファイル名を指定する（10MB まで、録画の mp4/webm は 100MB まで。拡張子は png/jpg/gif/webp/mp4/webm/pdf/txt/log/md/csv/json/yaml/zip）",
+    )
+    .option("--name <fileName>", "--file - のときの添付のファイル名（必須。拡張子で種類と上限が決まる。/ は使えない）")
     .option("--title <text>", "表示名（省略時はホスト名かファイル名）")
     .action(
-      act((cli, _cmd, id: string, o: { url?: string; file?: string; title?: string }) => {
+      act((cli, _cmd, id: string, o: { url?: string; file?: string; name?: string; title?: string }) => {
         if ((o.url === undefined) === (o.file === undefined)) {
           throw new NodError("INVALID_ARGS", "--url と --file のどちらか一方を指定してください");
+        }
+        if (o.file === "-" && o.name === undefined) {
+          throw new NodError("INVALID_ARGS", "--file - では --name で添付のファイル名を指定してください");
+        }
+        if (o.file !== "-" && o.name !== undefined) {
+          throw new NodError("INVALID_ARGS", "--name は --file - と一緒にだけ指定できます");
         }
         const added =
           o.url !== undefined
             ? addLinkAttachment(cli.ctx, id, { url: o.url, title: o.title })
-            : addFileAttachment(cli.ctx, id, { path: o.file as string, title: o.title });
+            : o.name !== undefined
+              ? addStdinAttachment(cli.ctx, id, { name: o.name, title: o.title })
+              : addFileAttachment(cli.ctx, id, { path: o.file as string, title: o.title });
         print(cli, added, () => `添付しました: ${formatAttachment(added)}`);
       }),
     );

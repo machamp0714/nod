@@ -1,15 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GUIDE } from "../src/guide";
-import { makeRepo, registerRepo, runNod, tempDb, tempDir } from "./helpers";
+import { makeRepo, type NodStdin, registerRepo, runNod, tempDb, tempDir } from "./helpers";
 
 function setupAttachments() {
   const db = tempDb();
   const repo = makeRepo();
   registerRepo(db, repo, "API");
   const root = join(tempDir("nod-attachments-"), "root");
-  const nod = (args: string[], actor?: string) => runNod(args, { cwd: repo, db, actor, env: { NOD_ATTACHMENTS_DIR: root } });
+  const nod = (args: string[], actor?: string, stdin?: NodStdin) =>
+    runNod(args, { cwd: repo, db, actor, stdin, env: { NOD_ATTACHMENTS_DIR: root } });
   return { repo, root, nod };
 }
 
@@ -65,6 +66,99 @@ describe("nod issue attach", () => {
   });
 });
 
+describe("nod issue attach add --file -（標準入力）", () => {
+  test("改行と NUL を含むバイト列が、--name のファイル名と種類の同じバイト列の添付になる", async () => {
+    const { root, nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0xff, 0x0a, 0x00]);
+
+    const r = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "shot.png", "--title", "修正後の画面", "--json"], "claude-code", bytes);
+    expect(r.exitCode).toBe(0);
+    expect(r.json).toMatchObject({ kind: "file", fileName: "shot.png", mime: "image/png", size: bytes.length, title: "修正後の画面" });
+    const [dir] = readdirSync(root);
+    expect(readFileSync(join(root, dir as string, "shot.png")).equals(bytes)).toBe(true);
+
+    const untitled = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "out.log", "--json"], "claude-code", "a\nb\n");
+    expect(untitled.json).toMatchObject({ kind: "file", fileName: "out.log", mime: "text/plain; charset=utf-8", size: 4, title: null });
+    expect((await nod(["issue", "attach", "list", "API-1"])).stdout).toContain(`${untitled.json.id}  out.log  4 B`);
+  });
+
+  test("--name の欠落・併用・/ を含む名前・使えない拡張子・無い Issue は、標準入力を読まずにエラーになり、添付を作らない", async () => {
+    const { repo, root, nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    writeFileSync(join(repo, "a.log"), "x");
+    // 標準入力は開いたままにする。読もうとすると待ち続けて、エラーコードが返らない
+    const code = async (args: string[]) => {
+      const r = await nod(["issue", "attach", "add", ...args, "--json"], undefined, { open: new Uint8Array() });
+      expect(r.exitCode).not.toBe(0);
+      return r.json?.error?.code;
+    };
+    expect(await code(["API-1", "--file", "-"])).toBe("INVALID_ARGS");
+    expect(await code(["API-1", "--file", "-", "--name", "dir/a.png"])).toBe("INVALID_ARGS");
+    expect(await code(["API-1", "--file", "-", "--name", "a.exe"])).toBe("INVALID_ARGS");
+    expect(await code(["API-1", "--url", "https://example.com", "--name", "a.png"])).toBe("INVALID_ARGS");
+    expect(await code(["API-1", "--file", "a.log", "--name", "a.png"])).toBe("INVALID_ARGS");
+    expect(await code(["API-9", "--file", "-", "--name", "a.png"])).toBe("NOT_FOUND");
+
+    expect((await nod(["issue", "attach", "list", "API-1", "--json"])).json).toEqual([]);
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
+  });
+
+  test("上限を超える標準入力は、超えた時点で読むのをやめてエラーになり、添付ディレクトリにも DB にも何も残らない", async () => {
+    const { root, nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    // 書いたあとも閉じない。終わりまで読もうとすると待ち続けるので、上限を超えた時点で止めたことが分かる
+    const over = new Uint8Array(10 * 1024 * 1024 + 1);
+    const r = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "big.png", "--json"], undefined, { open: over });
+    expect(r.exitCode).toBe(1);
+    expect(r.json.error.code).toBe("INVALID_ARGS");
+    expect(r.json.error.message).toContain("標準入力");
+    expect(r.json.error.message).toContain("上限 10MB");
+
+    expect((await nod(["issue", "attach", "list", "API-1", "--json"])).json).toEqual([]);
+    expect((await nod(["issue", "show", "API-1"])).stdout).not.toContain("添付した");
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
+  });
+
+  test("上限は --name の拡張子で決まり、録画は 10MB を超えても添付できる。0 バイトも添付できる", async () => {
+    const { nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    const video = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "demo.mp4", "--json"], undefined, new Uint8Array(11 * 1024 * 1024));
+    expect(video.json).toMatchObject({ kind: "file", fileName: "demo.mp4", mime: "video/mp4", size: 11 * 1024 * 1024 });
+    const empty = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "empty.log", "--json"], undefined, "");
+    expect(empty.json).toMatchObject({ kind: "file", fileName: "empty.log", size: 0 });
+  });
+
+  test("issue show の Activity で、標準入力の添付は「元: 標準入力」、パスの添付は「元: <パス>」で、リンクには元が出ない", async () => {
+    const { repo, nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    writeFileSync(join(repo, "result.log"), "ok\n");
+    await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "shot.png"], "claude-code", "PNG");
+    await nod(["issue", "attach", "add", "API-1", "--file", "result.log"], "claude-code");
+    await nod(["issue", "attach", "add", "API-1", "--url", "https://example.com/spec"], "claude-code");
+
+    const lines = (await nod(["issue", "show", "API-1"])).stdout.split("\n");
+    const lineOf = (text: string) => lines.find((l) => l.includes(text)) ?? "";
+    expect(lineOf("ファイルを添付した：shot.png")).toEndWith("ファイルを添付した：shot.png（元: 標準入力）");
+    expect(lineOf("ファイルを添付した：result.log")).toEndWith(`ファイルを添付した：result.log（元: ${join(repo, "result.log")}）`);
+    expect(lineOf("リンクを添付した：example.com")).toEndWith("リンクを添付した：example.com");
+    expect(lines.filter((l) => l.includes("標準入力"))).toHaveLength(1);
+  });
+
+  test("標準入力が端末なら、入力を待たずにエラーで終わり、添付を作らない", async () => {
+    const { root, nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    const started = Date.now();
+    // 擬似端末の中で起動する。端末を読んでしまうと（script が EOF を送るので）0 バイトの添付ができ、終了コード 0 になる
+    const r = await nod(["issue", "attach", "add", "API-1", "--file", "-", "--name", "a.png"], undefined, "tty");
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout + r.stderr).toContain("標準入力が端末です");
+    expect((await nod(["issue", "attach", "list", "API-1", "--json"])).json).toEqual([]);
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
+  });
+});
+
 describe("nod attachments gc と Workspace の削除", () => {
   test("gc は参照されないディレクトリだけを消し、--dry-run では消さない。Workspace の削除で添付ファイルも消える", async () => {
     const { repo, root, nod } = setupAttachments();
@@ -115,4 +209,15 @@ test("手引きに添付の使い方と Document との使い分けを書く", (
   expect(GUIDE).toContain("NOD_ATTACHMENTS_DIR");
   expect(GUIDE).toContain("登録済み Workspace か OS の一時ディレクトリの下");
   expect(GUIDE).toContain("mp4/webm は 100MB まで");
+});
+
+test("手引きと --help に、標準入力から添付する形と、標準入力では場所の制限がかからない注意を書く", async () => {
+  const { nod } = setupAttachments();
+  const guide = (await nod(["skills", "get", "nod"])).stdout;
+  expect(guide).toContain("nod issue attach add <id> --file - --name <ファイル名> [--title <表示名>] < <ファイル>");
+  expect(guide).toContain("標準入力では元ファイルの場所の制限がかからないので、認証情報");
+  expect(guide).toContain("登録済み Workspace か OS の一時ディレクトリの下");
+  const help = (await nod(["issue", "attach", "add", "--help"])).stdout;
+  expect(help).toContain("--name <fileName>");
+  expect(help).toContain("- なら標準入力から読み");
 });
