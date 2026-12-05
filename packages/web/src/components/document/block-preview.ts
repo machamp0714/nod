@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, WidgetType } from "@codemirror/view";
+import { autolinkHref, destination, linkAttributes, openLinkOnModifiedClick } from "./link";
 
 // 表とコードブロックの描画（NOD-225）。カーソルが無いときは描画した見た目で出し、カーソル（選択範囲）がブロックに
 // 入ったら、ブロック全体（表は | の区切りと区切りの行、コードは開始・終了の記号）を原文で見せる。
@@ -67,7 +68,7 @@ interface TextPiece {
   from: number;
   to: number;
 }
-type Inline = TextPiece | { tag: string; className?: string; children: Inline[] } | { image: string; alt: string };
+type Inline = TextPiece | { tag: string; className?: string; attributes?: Record<string, string>; children: Inline[] } | { image: string; alt: string };
 interface Cell {
   from: number;
   to: number;
@@ -124,9 +125,13 @@ function inline(cx: Context, node: SyntaxNode): Inline | null {
     case "InlineCode":
       return { tag: "code", className: "cm-md-code", children: inlines(cx, node, node.from, node.to) };
     case "Link": {
-      // インラインのリンク（[文字](参照先)）だけ。参照の定義に頼る [文字] は原文のまま
+      // インラインのリンク（[文字](参照先)）だけ。参照の定義に頼る [文字] は原文のまま。開く先は本文の行のリンクと同じ
       const [open, close, paren] = node.getChildren("LinkMark");
-      if (open && close && paren && slice(paren) === "(") return { tag: "span", className: "cm-md-link", children: inlines(cx, node, open.to, close.from) };
+      if (open && close && paren && slice(paren) === "(") {
+        const url = node.getChild("URL");
+        const attributes = linkAttributes(url ? destination(slice(url)) : "");
+        return { tag: "span", className: "cm-md-link", attributes, children: inlines(cx, node, open.to, close.from) };
+      }
       break;
     }
     case "Image": {
@@ -138,11 +143,11 @@ function inline(cx: Context, node: SyntaxNode): Inline | null {
     }
     case "Autolink": {
       const url = node.getChild("URL");
-      if (url) return { tag: "span", className: "cm-md-link", children: [textPiece(cx, url.from, url.to)] };
+      if (url) return { tag: "span", className: "cm-md-link", attributes: linkAttributes(autolinkHref(slice(url))), children: [textPiece(cx, url.from, url.to)] };
       break;
     }
     case "URL":
-      return { tag: "span", className: "cm-md-link", children: [textPiece(cx, node.from, node.to)] };
+      return { tag: "span", className: "cm-md-link", attributes: linkAttributes(autolinkHref(slice(node))), children: [textPiece(cx, node.from, node.to)] };
     case "Escape":
       return textPiece(cx, node.from, node.to, cx.state.sliceDoc(node.from + 1, node.to));
     case "Comment":
@@ -224,6 +229,7 @@ function renderInlines(parent: HTMLElement, pieces: Inline[]) {
     } else {
       const element = document.createElement(piece.tag);
       if (piece.className) element.className = piece.className;
+      for (const [name, value] of Object.entries(piece.attributes ?? {})) element.setAttribute(name, value);
       renderInlines(element, piece.children);
       parent.append(element);
     }
@@ -293,9 +299,10 @@ class TableWidget extends WidgetType {
     if (this.model.rows.length > 0) section("tbody", this.model.rows, "td");
     wrap.append(table);
     // セルを押したら、そのセルの文字に対応する原文の位置にカーソルを置く（表は原文になる）。
-    // 表の先頭は押した時点の位置で求める（表より前の編集で位置がずれても、同じ原文の表は描画を使い回すため）
+    // 表の先頭は押した時点の位置で求める（表より前の編集で位置がずれても、同じ原文の表は描画を使い回すため）。
+    // セルの中のリンクの Cmd+クリック（Ctrl+クリック）は、本文の行のリンクと同じく新しいタブに開き、カーソルを置かない
     wrap.addEventListener("mousedown", (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || openLinkOnModifiedClick(event)) return;
       event.preventDefault();
       const anchor = view.posAtDOM(wrap) + offsetAt(event);
       view.focus();

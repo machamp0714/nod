@@ -805,6 +805,162 @@ test.describe("本文の表とコードブロック", () => {
   });
 });
 
+// NOD-225：リンクのただのクリックはカーソルを置き、Cmd+クリック（Ctrl+クリック）で新しいタブに開く。
+// 外部に出ないよう、リンク先はこのアプリの画面にする
+const TARGET = `/issues/${ISSUE.main}`;
+const ANGLE_TARGET = `/documents/${DOC.plan}`;
+const BARE_TARGET = `/documents/${DOC.missing}`;
+const linked = (origin: string) => `# 検索 API の高速化 設計
+
+## リンクとタスク
+
+[文中のリンク](${TARGET})を含む行。
+山括弧のリンク <${origin}${ANGLE_TARGET}> を含む行。
+文中の URL ${origin}${BARE_TARGET} を含む行。
+[危険なリンク](javascript:alert(1))を含む行。
+
+- [ ] 未完了のタスク
+- [X] 大文字で完了したタスク
+- [ ] [タスクのリンク](${TARGET})
+
+> [引用のリンク](${TARGET})を含む行。
+
+| 名前 | 先 |
+| --- | --- |
+| 課題 | [表のリンク](${TARGET}) |
+`;
+
+test.describe("本文のリンク", () => {
+  test("リンクをただクリックするとページを離れず新しいタブも開かずに、カーソルが置かれてその行の原文が見える", async ({ page, nod, context, baseURL }) => {
+    const origin = baseURL as string;
+    writeFileSync(specPath(nod), linked(origin));
+    const opened: Page[] = [];
+    context.on("page", (p) => opened.push(p));
+    await page.goto(`/documents/${DOC.spec}`);
+    const url = page.url();
+    const editor = bodyEditor(page);
+    for (const [text, raw] of [
+      ["文中のリンク", `[文中のリンク](${TARGET})を含む行。`],
+      [`${origin}${ANGLE_TARGET}`, `山括弧のリンク <${origin}${ANGLE_TARGET}> を含む行。`],
+      ["タスクのリンク", `- [ ] [タスクのリンク](${TARGET})`],
+      ["引用のリンク", `> [引用のリンク](${TARGET})を含む行。`],
+      ["表のリンク", `| 課題 | [表のリンク](${TARGET}) |`],
+    ] as const) {
+      await editor.getByText(text, { exact: true }).click();
+      await expect(editor).toBeFocused();
+      await expect(editor).toContainText(raw);
+    }
+    await editor.getByText(`${origin}${BARE_TARGET}`, { exact: true }).click();
+    await expect(editor).toBeFocused();
+    await page.waitForTimeout(300);
+    expect(page.url()).toBe(url);
+    expect(opened).toHaveLength(0);
+  });
+
+  test("Cmd+クリック（Ctrl+クリック）でリンク先を新しいタブに開き、元のページに残ってカーソルを動かさない", async ({ page, nod, context, baseURL }) => {
+    const origin = baseURL as string;
+    writeFileSync(specPath(nod), linked(origin));
+    await page.goto(`/documents/${DOC.spec}`);
+    const url = page.url();
+    const editor = bodyEditor(page);
+    for (const [text, target] of [
+      ["文中のリンク", TARGET],
+      [`${origin}${ANGLE_TARGET}`, ANGLE_TARGET],
+      [`${origin}${BARE_TARGET}`, BARE_TARGET],
+      ["タスクのリンク", TARGET],
+      ["引用のリンク", TARGET],
+      ["表のリンク", TARGET],
+    ] as const) {
+      const [popup] = await Promise.all([context.waitForEvent("page"), editor.getByText(text, { exact: true }).click({ modifiers: ["ControlOrMeta"] })]);
+      await expect(popup).toHaveURL(`${origin}${target}`);
+      // 今の Markdown の表示のリンク（rel=noreferrer）と同じく、開いたページから元のページを操作させない
+      expect(await popup.evaluate(() => window.opener)).toBeNull();
+      await popup.close();
+      expect(page.url()).toBe(url);
+      // カーソルを置かない（本文にフォーカスが移らず、すべての行が描画した見た目のまま）
+      await expect(editor).not.toBeFocused();
+      await expect(editor).not.toContainText("](");
+      await expect(editor.getByRole("table")).toBeVisible();
+    }
+    // javascript: など危険なスキームのリンクは開かない
+    const pages = context.pages().length;
+    await editor.getByText("危険なリンク", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
+    await page.waitForTimeout(300);
+    expect(context.pages()).toHaveLength(pages);
+    expect(page.url()).toBe(url);
+
+    // 本文にカーソルがあるときも、カーソルを動かさず選択も足さない（続けて打った文字は元の位置にだけ入る）
+    await clickLineEnd(page, "引用のリンクを含む行。");
+    const [popup] = await Promise.all([context.waitForEvent("page"), editor.getByText("文中のリンク", { exact: true }).click({ modifiers: ["ControlOrMeta"] })]);
+    await popup.close();
+    await expect(editor).not.toContainText(`[文中のリンク](${TARGET})`);
+    await page.keyboard.type("末");
+    await editor.blur();
+    const quote = `> [引用のリンク](${TARGET})を含む行。`;
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(linked(origin).replace(quote, `${quote}末`));
+  });
+});
+
+// NOD-225：タスクのチェックボックスは押して [ ] と [x] を切り替え、文字の入力と同じく保存・Undo・競合の検知が働く
+test.describe("本文のタスクのチェックボックス", () => {
+  test("未完了のチェックボックスを押すとチェックが付いてその項目だけが [x] で保存され、Cmd+Z（Ctrl+Z）で戻る", async ({ page, nod, baseURL }) => {
+    const original = linked(baseURL as string);
+    writeFileSync(specPath(nod), original);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    const open = editor.getByRole("checkbox", { name: "未完了のタスク" });
+    await expect(open).not.toBeChecked();
+    // 本文にフォーカスが無いときに押しても、本文への編集になる
+    await open.click();
+    await expect(open).toBeChecked();
+    await expect.poll(() => readSpec(nod)).toBe(original.replace("- [ ] 未完了のタスク", "- [x] 未完了のタスク"));
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(open).not.toBeChecked();
+    await expect.poll(() => readSpec(nod)).toBe(original);
+
+    // [X] も完了として扱い、押すと外れる
+    const upper = editor.getByRole("checkbox", { name: "大文字で完了したタスク" });
+    await expect(upper).toBeChecked();
+    await upper.click();
+    await expect(upper).not.toBeChecked();
+    await expect.poll(() => readSpec(nod)).toBe(original.replace("- [X] 大文字で完了したタスク", "- [ ] 大文字で完了したタスク"));
+  });
+
+  test("チェックボックスの隣の文字を押すと切り替わらず、その位置にカーソルが置かれる", async ({ page, nod, baseURL }) => {
+    const original = linked(baseURL as string);
+    writeFileSync(specPath(nod), original);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    // 「未完了のタスク」の最初の文字（チェックボックスのすぐ右）の直前
+    const item = editor.getByText("未完了のタスク", { exact: true });
+    await clickBeforeChar(page, item, (await item.textContent())?.indexOf("未完了") ?? 0);
+    await expect(editor).toContainText("- [ ] 未完了のタスク");
+    await page.keyboard.type("今は");
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace("- [ ] 未完了のタスク", "- [ ] 今は未完了のタスク"));
+    await expect(editor.getByRole("checkbox", { name: "今は未完了のタスク" })).not.toBeChecked();
+  });
+});
+
+test.describe("本文のタスクのチェックボックスの競合", () => {
+  test.use({ allowedConsoleErrors: [/status of 409/] });
+
+  test("ほかで書き換えられたあとにチェックボックスを押すと、切り替えを残して「読み直す」を出す", async ({ page, nod, baseURL }) => {
+    writeFileSync(specPath(nod), linked(baseURL as string));
+    await page.goto(`/documents/${DOC.spec}`);
+    const open = bodyEditor(page).getByRole("checkbox", { name: "未完了のタスク" });
+    await expect(open).not.toBeChecked();
+    const external = "# 検索 API の高速化 設計\n\nほかの変更\n";
+    writeFileSync(specPath(nod), external);
+    utimesSync(specPath(nod), new Date(), new Date(Date.now() + 5_000));
+    await open.click();
+    await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
+    await expect(page.getByRole("button", { name: "読み直す" })).toBeVisible();
+    await expect(open).toBeChecked();
+    expect(readSpec(nod)).toBe(external);
+  });
+});
+
 // 原文を正規表現の中にそのまま入れる
 function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");

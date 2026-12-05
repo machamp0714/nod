@@ -1,3 +1,4 @@
+import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
@@ -5,6 +6,7 @@ import { defaultUrlTransform } from "react-markdown";
 import { documentAssetSrc } from "../../lib/document";
 import { isUploadPlaceholder } from "../../lib/document-paste";
 import { blockPreview } from "./block-preview";
+import { autolinkHref, destination, linkAttributes, openLinkOnModifiedClick } from "./link";
 
 // ライブプレビュー（NOD-225）。カーソルの無い行は Markdown の記号を隠して描画した見た目で出し、
 // カーソル（選択範囲を含む）のある行だけ記号を見せる。本文にフォーカスが無いときはすべての行を描画した見た目にする。
@@ -34,21 +36,40 @@ class BulletWidget extends PlacingWidget {
   }
 }
 
-// タスクのチェックボックス。今は見た目だけで、押しても切り替えない（切り替えは NOD-225 の Task 5）
+// タスクのチェックボックス。押すとその項目の [ ] と [x] を切り替える（[X] も完了）。切り替えは文字の入力と同じく
+// 本文への1回の編集で、Undo の履歴に入り、自動保存される。押してもカーソルは動かさず、チェックボックスを描画したまま
+// 結果を見せる。本文にフォーカスが無ければ本文に移す（続く Cmd+Z で戻せるように）。
+// at はこの部品の頭（箇条書きの記号）から、[ ] の中の文字までの距離。label は項目の文字（支援技術と e2e が項目で指すため）
 class TaskWidget extends WidgetType {
-  constructor(readonly checked: boolean) {
+  constructor(
+    readonly checked: boolean,
+    readonly at: number,
+    readonly label: string,
+  ) {
     super();
   }
   override eq(other: TaskWidget) {
-    return other.checked === this.checked;
+    return other.checked === this.checked && other.at === this.at && other.label === this.label;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.className = "cm-md-task";
     box.checked = this.checked;
     box.tabIndex = -1;
-    box.addEventListener("click", (e) => e.preventDefault());
+    box.setAttribute("aria-label", this.label);
+    box.addEventListener("mousedown", (e) => e.preventDefault());
+    // チェックの見た目は文書から描画し直すので、ブラウザには切り替えさせない
+    box.addEventListener("click", (e) => {
+      e.preventDefault();
+      const from = view.posAtDOM(box) + this.at;
+      view.focus();
+      view.dispatch({
+        changes: { from, to: from + 1, insert: this.checked ? " " : "x" },
+        userEvent: "input.toggle",
+        annotations: isolateHistory.of("full"),
+      });
+    });
     return box;
   }
 }
@@ -107,14 +128,9 @@ const strong = mark("cm-md-strong");
 const em = mark("cm-md-em");
 const strike = mark("cm-md-strike");
 const code = mark("cm-md-code");
-const link = mark("cm-md-link");
+// リンクは開く先を持たせ、Cmd+クリック（Ctrl+クリック）で開けるようにする
+const link = (href: string) => Decoration.mark({ class: "cm-md-link", attributes: linkAttributes(href) });
 const comment = mark("cm-md-comment");
-
-// リンク・画像の参照先。<> で囲んだもの（空白を含むパス）は外し、\ のエスケープを戻す
-function destination(raw: string): string {
-  const inner = raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw;
-  return inner.replace(/\\([!-/:-@[-`{-~])/g, "$1");
-}
 
 function build(view: EditorView, documentId: number): DecorationSet {
   const { state } = view;
@@ -188,7 +204,8 @@ function build(view: EditorView, documentId: number): DecorationSet {
           const marks = n.node.getChildren("LinkMark");
           const [open, close, paren] = marks;
           if (!open || !close || !paren || state.sliceDoc(paren.from, paren.to) !== "(") break;
-          out.push(link.range(open.to, close.from));
+          const url = n.node.getChild("URL");
+          out.push(link(url ? destination(state.sliceDoc(url.from, url.to)) : "").range(open.to, close.from));
           if (!shown(n.from, n.to)) {
             replace(open.from, open.to);
             replace(close.from, n.to);
@@ -200,7 +217,9 @@ function build(view: EditorView, documentId: number): DecorationSet {
           break;
         case "URL":
           // 文中の URL（GFM の自動リンク）と <URL> はリンクの見た目にする。リンク・画像・参照の定義の参照先は除く
-          if (parent?.name !== "Link" && parent?.name !== "Image" && parent?.name !== "LinkReference") out.push(link.range(n.from, n.to));
+          if (parent?.name !== "Link" && parent?.name !== "Image" && parent?.name !== "LinkReference") {
+            out.push(link(autolinkHref(state.sliceDoc(n.from, n.to))).range(n.from, n.to));
+          }
           break;
         case "Image": {
           const [open, close] = n.node.getChildren("LinkMark");
@@ -219,8 +238,11 @@ function build(view: EditorView, documentId: number): DecorationSet {
           const task = n.node.nextSibling;
           const marker = task?.name === "Task" ? task.getChild("TaskMarker") : null;
           // タスクは箇条書きの記号を出さず、- [ ] をチェックボックスにする（Markdown の表示と同じ）
-          if (marker) replace(n.from, marker.to, Decoration.replace({ widget: new TaskWidget(/x/i.test(state.sliceDoc(marker.from, marker.to))) }));
-          else if (parent?.parent?.name === "BulletList") replace(n.from, n.to, Decoration.replace({ widget: new BulletWidget() }));
+          if (marker) {
+            const checked = /x/i.test(state.sliceDoc(marker.from, marker.to));
+            const label = state.sliceDoc(marker.to, doc.lineAt(marker.to).to).trim();
+            replace(n.from, marker.to, Decoration.replace({ widget: new TaskWidget(checked, marker.from + 1 - n.from, label) }));
+          } else if (parent?.parent?.name === "BulletList") replace(n.from, n.to, Decoration.replace({ widget: new BulletWidget() }));
           break;
         }
         case "Blockquote":
@@ -302,6 +324,8 @@ export function livePreview(documentId: number) {
       { decorations: (plugin) => plugin.decorations },
     ),
     theme,
+    // リンクの Cmd+クリック（Ctrl+クリック）は新しいタブに開き、カーソルの移動や選択の追加をしない
+    EditorView.domEventHandlers({ mousedown: openLinkOnModifiedClick }),
     // 表のセルの画像は、本文の行の画像と同じ規則で src を解決する。アップロード中の仮の文字列は描画しない
     blockPreview((raw) => {
       const src = destination(raw);
