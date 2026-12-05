@@ -78,9 +78,11 @@ export interface Manifest {
   pin: Pin;
   names: string[];
   rename: Rename[];
-  // 変換の入力のディレクトリからの相対パス → sha256（INPUT_FILES、全文差し替えの本文の順）
-  inputs: Map<string, string>;
-  // 変換の入力の指紋の記録（transform・forks）が無い・形が正しくないので、inputs に入れられなかった理由
+  // 記録した変換の入力の指紋（変換の入力のディレクトリからの相対パスと sha256。INPUT_FILES、全文差し替えの本文の順。同じ本文を使う差し替えは項目ごとに）
+  inputs: { path: string; sha256: string }[];
+  // 全文差し替えの項目の記録がある差し替え先（forks の各項目の path）。forks の記録が無い・配列でなければ undefined
+  forked: Set<string> | undefined;
+  // 変換の入力の指紋の記録（transform・forks。その群か、群の中のファイル・項目）が無い・形が正しくないので、inputs に入れられなかった理由
   unrecorded: string[];
 }
 
@@ -96,27 +98,36 @@ export function readManifest(dir: string): Manifest | undefined {
     return undefined;
   }
   const { transform, forks } = manifest;
-  const inputs = new Map<string, string>();
+  const inputs: Manifest["inputs"] = [];
   const unrecorded: string[] = [];
   const fingerprint = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
   if (transform === undefined) {
     unrecorded.push("manifest.json に変換の入力の指紋（transform）がありません");
-  } else if (!isMapping(transform) || !INPUT_FILES.every((file) => fingerprint(transform[file]))) {
+  } else if (!isMapping(transform)) {
     unrecorded.push("manifest.json の変換の入力の指紋（transform）の形が正しくありません");
   } else {
-    for (const file of INPUT_FILES) inputs.set(file, transform[file] as string);
+    for (const file of INPUT_FILES) {
+      const recorded = transform[file];
+      if (fingerprint(recorded)) inputs.push({ path: file, sha256: recorded });
+      else if (recorded === undefined) unrecorded.push(`manifest.json の変換の入力の指紋（transform）に ${file} がありません`);
+      else unrecorded.push(`manifest.json の変換の入力の指紋（transform）の ${file} の形が正しくありません`);
+    }
   }
+  let forked: Set<string> | undefined;
   if (forks === undefined) {
     unrecorded.push("manifest.json に全文差し替えの本文の指紋（forks）がありません");
-  } else if (
-    !Array.isArray(forks) ||
-    !forks.every((fork) => isMapping(fork) && typeof fork.body === "string" && isRelativePath(fork.body) && fingerprint(fork.bodySha256))
-  ) {
+  } else if (!Array.isArray(forks)) {
     unrecorded.push("manifest.json の全文差し替えの本文の指紋（forks）の形が正しくありません");
   } else {
-    for (const fork of forks as ForkRecord[]) inputs.set(fork.body, fork.bodySha256);
+    forked = new Set();
+    for (const [i, fork] of forks.entries()) {
+      const { path, body, bodySha256 }: Record<string, unknown> = isMapping(fork) ? fork : {};
+      if (typeof path === "string") forked.add(path);
+      if (typeof body === "string" && isRelativePath(body) && fingerprint(bodySha256)) inputs.push({ path: body, sha256: bodySha256 });
+      else unrecorded.push(`manifest.json の全文差し替えの本文の指紋（forks）の ${i + 1} 番目${typeof body === "string" ? `（${body}）` : ""}の形が正しくありません`);
+    }
   }
-  return { pin: manifest.pin, names, rename: manifest.rename ?? [], inputs, unrecorded };
+  return { pin: manifest.pin, names, rename: manifest.rename ?? [], inputs, forked, unrecorded };
 }
 
 export function generate(ctx: Context, upstreamDir: string): Generated {

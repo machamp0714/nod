@@ -436,6 +436,26 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     return sb;
   }
 
+  // 上流の setup-pstack の SKILL.md を forks/setup.md に、同じスキルの models.md を body の本文に全文差し替えして同期した sandbox
+  // （body が forks/setup.md なら、2件の差し替えが同じ本文のファイルを使う）
+  const MODELS = "pstack/skills/setup-pstack/models.md";
+  const MODELS_UPSTREAM = "# Models\n\nPick one.\n";
+  async function forkedTwice(body: string): Promise<Sandbox> {
+    const sb = sandbox();
+    sb.commit("0.15.46", { [SETUP]: SETUP_UPSTREAM, [MODELS]: MODELS_UPSTREAM });
+    sb.pin();
+    sb.transform("forks/setup.md", skillMd("setup-pstack", "Use the OMP setup."));
+    if (body !== "forks/setup.md") sb.transform(body, "# Models\n\nUse the OMP models.\n");
+    sb.transform(
+      "forks.yml",
+      `forks:\n  - path: ${SETUP}\n    upstreamSha256: ${sha256(SETUP_UPSTREAM)}\n    body: forks/setup.md\n    reason: OMP では使わない\n` +
+        `  - path: ${MODELS}\n    upstreamSha256: ${sha256(MODELS_UPSTREAM)}\n    body: ${body}\n    reason: OMP では使わない\n`,
+    );
+    const run = await sb.sync();
+    if (run.exitCode !== 0) throw new Error(`同期に失敗（${run.exitCode}）: ${run.stderr}${run.stdout}`);
+    return sb;
+  }
+
   // 変換の入力のファイルの末尾に text を足す
   function append(sb: Sandbox, path: string, text: string): void {
     sb.transform(path, readFileSync(join(sb.transformDir, path), "utf8") + text);
@@ -501,7 +521,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     {
       label: "変換の入力の指紋（transform）の形が正しくない",
       edit: (manifest) => (manifest.transform!["rules.yml"] = "abc"),
-      reason: "manifest.json の変換の入力の指紋（transform）の形が正しくありません",
+      reason: "manifest.json の変換の入力の指紋（transform）の rules.yml の形が正しくありません",
     },
     {
       label: "全文差し替えの本文の指紋（forks）が無い",
@@ -511,7 +531,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     {
       label: "全文差し替えの本文のパスの形が正しくない",
       edit: (manifest) => (manifest.forks![0]!.body = "../setup.md"),
-      reason: "manifest.json の全文差し替えの本文の指紋（forks）の形が正しくありません",
+      reason: "manifest.json の全文差し替えの本文の指紋（forks）の 1 番目（../setup.md）の形が正しくありません",
     },
   ])("生成物の manifest で $label とき、変換の入力を比べられない理由を出し、一致とも違うとも言わない", async ({ edit, reason }) => {
     const sb = await forked();
@@ -552,6 +572,70 @@ describe("生成物・OMP の版・読み込みの設定", () => {
         `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json に全文差し替えの本文の指紋（forks）がありません）")}\n`,
     );
     expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  // 生成物の manifest.json を読み、edit で書き換えて戻す
+  function editManifest(sb: Sandbox, edit: (manifest: ManifestRecord) => void): void {
+    const path = join(sb.generated, "manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as ManifestRecord;
+    edit(manifest);
+    put(path, JSON.stringify(manifest, null, 2));
+  }
+
+  test("今の forks.yml が宣言する差し替えの1件の記録が manifest に無ければ、その本文を書き換えても一致と言わず、記録が無い理由を出す", async () => {
+    const sb = await forkedTwice("forks/models.md");
+    editManifest(sb, (manifest) => manifest.forks!.splice(1, 1));
+    append(sb, "forks/models.md", "Added line.\n");
+
+    const run = await sb.run("status");
+
+    expect(run.stdout).toContain(
+      `${inputLine(sb, `生成物の元にした入力と比べられません（manifest.json に全文差し替え ${MODELS} の本文（forks/models.md）の指紋がありません）`)}\n`,
+    );
+    expectUncompared(sb, run);
+  });
+
+  test("変換の入力の指紋の記録から1つのファイルが欠けても、記録のあるファイルの違いは出してやり直しを案内し、欠けたファイルについては理由を出す", async () => {
+    const sb = await forked();
+    editManifest(sb, (manifest) => delete manifest.transform!["denylist.yml"]);
+    append(sb, "rules.yml", "# 足した行\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `${inputLine(sb, "生成物の元にした入力と違います（rules.yml）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n` +
+        `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json の変換の入力の指紋（transform）に denylist.yml がありません）")}\n`,
+    );
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  test("差し替えの1件の本文の指紋の記録が壊れても、記録の正しい本文の違いは出してやり直しを案内し、壊れた項目については理由を出す", async () => {
+    const sb = await forkedTwice("forks/models.md");
+    editManifest(sb, (manifest) => (manifest.forks![1]!.bodySha256 = "broken"));
+    append(sb, "forks/setup.md", "Added line.\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `${inputLine(sb, "生成物の元にした入力と違います（forks/setup.md）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n` +
+        `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json の全文差し替えの本文の指紋（forks）の 2 番目（forks/models.md）の形が正しくありません）")}\n`,
+    );
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  test("同じ本文のファイルを使う差し替えが2件あれば、それぞれの記録した指紋を今の本文と比べ、どれかが違えばその本文の名前を一度だけ出す", async () => {
+    const sb = await forkedTwice("forks/setup.md");
+    // 同期の途中で本文が入れ替わり、先の項目だけが古い本文の指紋を記録した状態
+    editManifest(sb, (manifest) => (manifest.forks![0]!.bodySha256 = sha256("older body\n")));
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`${inputLine(sb, "生成物の元にした入力と違います（forks/setup.md）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n`);
+    expect(run.stdout).not.toContain(SAME_INPUT);
+    expect(run.stdout).not.toContain("比べられません");
   });
 
   // OMP の版が確かめた版と違っても、版を確かめられなくても、読み込みの判定（3つの読み込みの設定、どの tdd が使われるか、
