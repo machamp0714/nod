@@ -4,13 +4,14 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import { defaultUrlTransform } from "react-markdown";
 import { documentAssetSrc } from "../../lib/document";
 import { isUploadPlaceholder } from "../../lib/document-paste";
+import { blockPreview } from "./block-preview";
 
 // ライブプレビュー（NOD-225）。カーソルの無い行は Markdown の記号を隠して描画した見た目で出し、
 // カーソル（選択範囲を含む）のある行だけ記号を見せる。本文にフォーカスが無いときはすべての行を描画した見た目にする。
 // 装飾は Decoration だけで行い、文書（保存する原文）は変えない。
-// 行の高さや書体の大きさはカーソルの有無で変えない（見出しの大きさ・引用・コードの行の装飾は常に付ける）。
+// 行の高さや書体の大きさはカーソルの有無で変えない（見出しの大きさ・引用の行の装飾は常に付ける）。
 // 段落の中の改行は原文の行のまま見せ、行をつないだり置き換えたりしない。
-// 表は原文のまま、フェンスのコードブロックは行の装飾だけにする（描画は NOD-225 の Task 4）
+// 表とコードブロックは block-preview.ts が描画する（カーソルが入ったらブロックごと原文で見せる）
 
 const hidden = Decoration.replace({});
 
@@ -101,7 +102,6 @@ class UploadingWidget extends PlacingWidget {
 const line = (className: string) => Decoration.line({ class: className });
 const headingLines = [1, 2, 3, 4, 5, 6].map((level) => line(`cm-md-heading cm-md-h${level}`));
 const quoteLine = line("cm-md-quote");
-const codeLine = line("cm-md-code-block");
 const mark = (className: string) => Decoration.mark({ class: className });
 const strong = mark("cm-md-strong");
 const em = mark("cm-md-em");
@@ -235,21 +235,21 @@ function build(view: EditorView, documentId: number): DecorationSet {
         case "Escape":
           if (!shown(n.from, n.to)) replace(n.from, n.from + 1);
           break;
+        // 表とコードブロックは block-preview.ts が描画する
         case "FencedCode":
         case "CodeBlock":
-          eachLine(n.from, n.to, codeLine);
+        case "Table":
           return false;
         // HTML コメントは記号も含めて隠さず、本文と見分けられる色で出す
         case "Comment":
         case "CommentBlock":
           out.push(comment.range(n.from, n.to));
           return false;
-        // 生の HTML は文字のまま（描画しない）。表と参照の定義は原文のまま
+        // 生の HTML は文字のまま（描画しない）。参照の定義は原文のまま
         case "HTMLBlock":
         case "HTMLTag":
         case "ProcessingInstruction":
         case "ProcessingInstructionBlock":
-        case "Table":
         case "LinkReference":
           return false;
       }
@@ -270,12 +270,6 @@ const theme = EditorView.theme({
   ".cm-md-code": {
     padding: "1px 4px",
     borderRadius: "4px",
-    background: "var(--sunken)",
-    fontFamily: "var(--font-mono)",
-    fontSize: "12.5px",
-  },
-  ".cm-line.cm-md-code-block": {
-    padding: "0 14px",
     background: "var(--sunken)",
     fontFamily: "var(--font-mono)",
     fontSize: "12.5px",
@@ -308,5 +302,10 @@ export function livePreview(documentId: number) {
       { decorations: (plugin) => plugin.decorations },
     ),
     theme,
+    // 表のセルの画像は、本文の行の画像と同じ規則で src を解決する。アップロード中の仮の文字列は描画しない
+    blockPreview((raw) => {
+      const src = destination(raw);
+      return isUploadPlaceholder(src) ? null : defaultUrlTransform(documentAssetSrc(documentId, src)) || null;
+    }),
   ];
 }

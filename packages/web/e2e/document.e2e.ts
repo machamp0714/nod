@@ -607,6 +607,204 @@ test.describe("本文の描画", () => {
   });
 });
 
+// NOD-225：表とコードブロックは、カーソルが無いときは描画し、カーソルが入ったらブロックごと原文で見せる
+const TABLE_ROW = "| 検索件数 | 1\\|2 |  |";
+const CODE_FIRST = "const limit = 200;";
+const CODE_LAST = "const offset = 0;";
+const INDENTED = "indented_code();";
+const BLOCKS = `# 検索 API の高速化 設計
+
+## 表とコード
+
+表の前の段落。
+
+| 項目 | 値 | 備考 |
+| :--- | ---: | :---: |
+${TABLE_ROW}
+| **速度** | \`p95\` | [詳細](https://example.com/) |
+件数なし | 3
+
+コードの前の段落。
+
+\`\`\`ts
+${CODE_FIRST}
+${CODE_LAST}
+\`\`\`
+
+最後の段落。
+
+    ${INDENTED}
+`;
+
+// 要素の文字の index 番目の1文字が画面に占める範囲（セルの罫線や余白を含まない、文字そのものの位置）
+function charBox(target: Locator, index: number) {
+  return target.evaluate((el, i) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let rest = i;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const length = node.textContent?.length ?? 0;
+      if (rest < length) {
+        const range = document.createRange();
+        range.setStart(node, rest);
+        range.setEnd(node, rest + 1);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x, y, width, height };
+      }
+      rest -= length;
+    }
+    throw new Error(`${i} 文字目が無い`);
+  }, index);
+}
+
+// 要素の index 番目の文字の左寄り（その文字の直前にカーソルが置かれる位置）をクリックする
+async function clickBeforeChar(page: Page, target: Locator, index: number) {
+  const box = await charBox(target, index);
+  await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
+}
+
+test.describe("本文の表とコードブロック", () => {
+  test.beforeEach(({ nod }) => writeFileSync(specPath(nod), BLOCKS));
+
+  test("カーソルが無いとき、表は列のそろった表で、コードブロックは記号を隠した等幅のブロックで出す", async ({ page }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    const table = editor.getByRole("table");
+    await expect(table).toBeVisible();
+    await expect(table.getByRole("columnheader")).toHaveText(["項目", "値", "備考"]);
+    const rows = table.getByRole("row");
+    await expect(rows).toHaveCount(4);
+    // エスケープした \| は | として、空のセルと、端の | の無い行の足りないセルは空のセルとして出す
+    await expect(rows.nth(1).getByRole("cell")).toHaveText(["検索件数", "1|2", ""]);
+    await expect(rows.nth(2).getByRole("cell")).toHaveText(["速度", "p95", "詳細"]);
+    await expect(rows.nth(3).getByRole("cell")).toHaveText(["件数なし", "3", ""]);
+    for (const mark of ["| 項目", ":---", "---:", "**速度**", "`p95`", "[詳細]", "```"]) await expect(editor).not.toContainText(mark);
+
+    // 列ごとに左端がそろい、区切りの行の :--- ---: :---: のとおりにそろえる
+    const left = async (row: number, column: number) => (await rows.nth(row).getByRole(row === 0 ? "columnheader" : "cell").nth(column).boundingBox())?.x;
+    for (const column of [0, 1, 2]) {
+      for (const row of [1, 2, 3]) expect(await left(row, column)).toBe(await left(0, column));
+    }
+    expect(await css(rows.nth(1).getByRole("cell").nth(0), "text-align")).toBe("left");
+    expect(await css(rows.nth(1).getByRole("cell").nth(1), "text-align")).toBe("right");
+    expect(await css(rows.nth(1).getByRole("cell").nth(2), "text-align")).toBe("center");
+
+    // セルの中の強調・インラインのコード・リンクは、本文の行と同じく描画する
+    const ink = await css(editor.getByText("表の前の段落。", { exact: true }), "color");
+    expect(Number(await css(table.getByText("速度", { exact: true }), "font-weight"))).toBeGreaterThanOrEqual(600);
+    expect(await css(table.getByText("p95", { exact: true }), "font-family")).toContain("IBM Plex Mono");
+    expect(await css(table.getByText("詳細", { exact: true }), "color")).not.toBe(ink);
+
+    // コードブロックは、開始・終了の記号と言語名を隠し、中身を等幅の書体と背景で出す。字下げのコードは字下げを隠し、
+    // フェンスのコードの中身と同じ位置から出す
+    for (const text of [CODE_FIRST, CODE_LAST, INDENTED]) {
+      const code = editor.getByText(text, { exact: true });
+      await expect(code).toBeVisible();
+      expect(await css(code, "font-family")).toContain("IBM Plex Mono");
+      expect(await css(code, "background-color")).not.toBe(await css(editor.getByText("表の前の段落。", { exact: true }), "background-color"));
+    }
+    const textLeft = async (text: string) => {
+      const code = editor.getByText(text, { exact: true });
+      return (await charBox(code, (await code.textContent())?.indexOf(text) ?? 0)).x;
+    };
+    expect(await textLeft(INDENTED)).toBe(await textLeft(CODE_FIRST));
+  });
+
+  test("表の2行目のセルの文字をクリックすると表全体が原文になり、入力はファイルのそのセルの位置に入る", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    // 「検索件数」の「件」の直前をクリックする
+    await clickBeforeChar(page, editor.getByRole("cell", { name: "検索件数", exact: true }), 2);
+    await expect(editor).toBeFocused();
+    await expect(editor.getByRole("table")).toHaveCount(0);
+    for (const raw of ["| 項目 | 値 | 備考 |", "| :--- | ---: | :---: |", TABLE_ROW, "| **速度** | `p95` | [詳細](https://example.com/) |", "件数なし | 3"]) {
+      await expect(editor).toContainText(raw);
+    }
+    // コードブロックは描画したまま
+    await expect(editor).not.toContainText("```");
+    await page.keyboard.type("（新）");
+    await editor.blur();
+    // 本文から離れると表の描画に戻り、ファイルはそのセルの位置だけが変わる
+    await expect(editor.getByRole("cell", { name: "検索（新）件数", exact: true })).toBeVisible();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(BLOCKS.replace(TABLE_ROW, "| 検索（新）件数 | 1\\|2 |  |"));
+  });
+
+  test("表の空のセル、エスケープした | の隣、セルの余白をクリックしても、そのセルの原文の位置に入力される", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    const row = () => editor.getByRole("row").nth(1).getByRole("cell");
+    // 空のセル
+    await row().nth(2).click();
+    await page.keyboard.type("空");
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(BLOCKS.replace(TABLE_ROW, "| 検索件数 | 1\\|2 | 空 |"));
+    // 「1|2」の「2」の直前（原文では \| の後ろ）
+    await clickBeforeChar(page, row().nth(1), 2);
+    await page.keyboard.type("x");
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(BLOCKS.replace(TABLE_ROW, "| 検索件数 | 1\\|x2 | 空 |"));
+    // セルの文字の右の余白はそのセルの文字の末尾
+    const cell = await row().nth(0).boundingBox();
+    if (!cell) throw new Error("セルが見えない");
+    await page.mouse.click(cell.x + cell.width - 3, cell.y + cell.height / 2);
+    await page.keyboard.type("末");
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(BLOCKS.replace(TABLE_ROW, "| 検索件数末 | 1\\|x2 | 空 |"));
+  });
+
+  test("コードブロックの中をクリックすると開始・終了の記号を含む原文になり、入力はファイルの対応する位置に入り、外に出ると描画に戻る", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    // 最後の行の末尾（隠した終了の記号の手前）と、1行目の文字の間
+    await clickLineEnd(page, CODE_LAST);
+    await expect(editor.getByText("```ts", { exact: true })).toBeVisible();
+    await expect(editor.getByText("```", { exact: true })).toBeVisible();
+    // 表は描画したまま
+    await expect(editor.getByRole("table")).toBeVisible();
+    await page.keyboard.type(" // 末尾");
+    await editor.blur();
+    await expect(editor).not.toContainText("```");
+    await clickBeforeChar(page, editor.getByText(CODE_FIRST, { exact: true }), "const ".length);
+    await page.keyboard.type("new_");
+    await expect(editor.getByText("```ts", { exact: true })).toBeVisible();
+    // 矢印でブロックの外（終了の記号の次の空行）に出ると描画に戻る
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+    await expect(editor).not.toContainText("```");
+    await expect(editor).toBeFocused();
+    await editor.blur();
+    await expect
+      .poll(() => readSpec(nod), IMMEDIATE)
+      .toBe(BLOCKS.replace(CODE_FIRST, `const new_limit = 200;`).replace(CODE_LAST, `${CODE_LAST} // 末尾`));
+  });
+
+  test("矢印のキーで表やコードブロックに入っても、ブロックごと原文になる", async ({ page }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await clickLineEnd(page, "表の前の段落。");
+    await page.keyboard.press("ArrowDown");
+    await expect(editor.getByRole("table")).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(editor.getByRole("table")).toHaveCount(0);
+    await expect(editor).toContainText("| :--- | ---: | :---: |");
+    // 下から上へ入るときも同じ
+    await clickLineEnd(page, "コードの前の段落。");
+    await expect(editor.getByRole("table")).toBeVisible();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(editor.getByRole("table")).toHaveCount(0);
+
+    await clickLineEnd(page, "コードの前の段落。");
+    await page.keyboard.press("ArrowDown");
+    await expect(editor).not.toContainText("```");
+    await page.keyboard.press("ArrowDown");
+    await expect(editor.getByText("```ts", { exact: true })).toBeVisible();
+    await clickLineEnd(page, "最後の段落。");
+    await page.keyboard.press("ArrowUp");
+    await expect(editor).not.toContainText("```");
+    await page.keyboard.press("ArrowUp");
+    await expect(editor.getByText("```ts", { exact: true })).toBeVisible();
+  });
+});
+
 // 原文を正規表現の中にそのまま入れる
 function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
