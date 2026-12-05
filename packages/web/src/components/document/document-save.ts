@@ -5,7 +5,7 @@ import { errorMessage } from "../../api/errors";
 export const AUTOSAVE_DELAY_MS = 1000;
 
 // 保存のきっかけ。auto は入力が止まったとき、blur は本文から離れたとき、explicit は Cmd/Ctrl+S とアプリの中でページを移るとき、
-// unload は再読み込みやタブ・ウィンドウを閉じるとき（ページが消えても送信を続ける）。explicit と unload は失敗の後も送り直す
+// unload は再読み込みやタブ・ウィンドウを閉じるとき（ページが消えても送信を続ける）。explicit と unload は 409 の後も送り直す
 export type SaveTrigger = "auto" | "blur" | "explicit" | "unload";
 
 const retries = (trigger: SaveTrigger | null) => trigger === "explicit" || trigger === "unload";
@@ -33,7 +33,10 @@ export class DocumentSaver {
   private sending = false;
   private inflight: Promise<void> = Promise.resolve(); // 今の送信と、その後に続けて送る保存が終わるまで
   private queued: SaveTrigger | null = null; // 送信中に来たきっかけ。送信が終わったら続けて保存する
-  private failed = false; // 失敗の後は自動保存と blur では送り直さず、Cmd/Ctrl+S かページを離れるときを待つ
+  private failed = false; // 失敗のあと、保存が確定するか読み直すまで（この間は外の変更を取り込まない）
+  // 409 のあとか。外の変更を上書きしないよう、自動保存と blur では送り直さず、Cmd/Ctrl+S かページを離れるときか読み直すのを待つ。
+  // ほかの失敗（ネットワークの失敗や 500 など）のあとは、次の入力が止まったときと blur でも送り直す
+  private conflict = false;
   private uploads = 0; // 進行中の画像のアップロード。0 でない間は保存しない（仮の文字列をファイルに書かない）
   private uploaded: (() => void)[] = []; // アップロードがすべて終わるのを待っているもの
   private timer: number | undefined;
@@ -49,7 +52,7 @@ export class DocumentSaver {
 
   // 本文が変わるたびに呼ぶ。入力が止まって AUTOSAVE_DELAY_MS 経ったら保存する
   changed(): void {
-    if (this.failed) return;
+    if (this.conflict) return;
     this.schedule();
   }
 
@@ -59,8 +62,9 @@ export class DocumentSaver {
     if (this.uploads > 0) return Promise.resolve();
     if (retries(trigger)) {
       this.failed = false;
+      this.conflict = false;
       this.deps.report(null);
-    } else if (this.failed) {
+    } else if (this.conflict) {
       return Promise.resolve();
     } else if (this.deps.composing()) {
       // 変換中の途中の文字は書かない。変換が終わるのを待って自動保存に回す
@@ -111,6 +115,7 @@ export class DocumentSaver {
     clearTimeout(this.timer);
     this.base = base;
     this.failed = false;
+    this.conflict = false;
     this.queued = null;
     this.deps.report(null);
   }
@@ -129,11 +134,16 @@ export class DocumentSaver {
     try {
       const saved = await this.deps.send({ content, mtime: this.base.mtime }, keepalive);
       this.base = { content, mtime: saved.mtime ?? this.base.mtime };
+      // 失敗のあとに自動保存か blur で送り直して通ったら、失敗の表示を消す
+      if (this.failed) {
+        this.failed = false;
+        this.deps.report(null);
+      }
     } catch (e) {
       this.failed = true;
       this.queued = null;
-      const conflict = e instanceof ApiError && e.status === 409;
-      this.deps.report(conflict ? "ファイルがほかで変更されています。読み直してください" : `保存できませんでした：${errorMessage(e)}`);
+      this.conflict = e instanceof ApiError && e.status === 409;
+      this.deps.report(this.conflict ? "ファイルがほかで変更されています。読み直してください" : `保存できませんでした：${errorMessage(e)}`);
       return;
     } finally {
       this.sending = false;

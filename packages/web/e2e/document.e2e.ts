@@ -509,7 +509,7 @@ test.describe("本文の編集の競合", () => {
     // 外の変更を上書きする手段は出さない
     await expect(page.getByRole("button", { name: /上書き/ })).toHaveCount(0);
 
-    // 失敗の後は、入力が止まっても本文から離れても送り直さない
+    // 409 の後は、入力が止まっても本文から離れても送り直さない（外の変更を上書きしない）
     const failed = puts;
     await page.keyboard.type("続き");
     await page.waitForTimeout(1_500);
@@ -523,7 +523,7 @@ test.describe("本文の編集の競合", () => {
     await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
     expect(readSpec(nod)).toBe(external);
 
-    // タイトルの入力も、失敗の後は送り直さない
+    // タイトルの入力も、409 の後は送り直さない
     await titleInput(page).click();
     await page.keyboard.type("私の題");
     await page.getByRole("button", { name: "読み直す" }).click();
@@ -543,6 +543,44 @@ test.describe("本文の編集の競合", () => {
     await page.keyboard.type("と読み直した後の変更");
     await page.keyboard.press("ControlOrMeta+s");
     await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\n\nほかの変更と読み直した後の変更\n");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+});
+
+// 競合（409）でない一時的な失敗（ネットワークの失敗や 500 など）は、次の入力が止まったときと本文から離れたときに送り直す
+test.describe("本文の保存の一時的な失敗", () => {
+  test.use({ allowedConsoleErrors: [/status of 500/] });
+
+  test("500 の後も、入力が止まれば自動で、本文から離れればすぐ保存を試み、通ればエラーを消す", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    // 本文の保存を次の1回だけ 500 にする
+    let failNext = true;
+    await page.route(`**/api/documents/${DOC.spec}/content`, (route) => {
+      if (route.request().method() !== "PUT" || !failNext) return route.continue();
+      failNext = false;
+      return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "INTERNAL", message: "書けません" } }) });
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    const editor = bodyEditor(page);
+    await page.keyboard.type("（一）");
+    // 自動保存が 500 になる
+    await expect(page.getByRole("alert")).toHaveText("保存できませんでした：書けません");
+    expect(readSpec(nod)).toBe(original);
+
+    // 次の入力が止まったら、自動で保存する
+    await page.keyboard.type("（二）");
+    await expect.poll(() => readSpec(nod), { timeout: 3_000 }).toBe(original.replace(LINE, `${LINE}（一）（二）`));
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // Cmd+S の保存が 500 になった後、本文から離れたら、すぐ保存する
+    failNext = true;
+    await page.keyboard.type("（三）");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("alert")).toHaveText("保存できませんでした：書けません");
+    expect(readSpec(nod)).toBe(original.replace(LINE, `${LINE}（一）（二）`));
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(LINE, `${LINE}（一）（二）（三）`));
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 });
