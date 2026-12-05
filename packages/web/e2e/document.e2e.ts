@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
@@ -13,14 +13,17 @@ const bodyEditor = (page: Page) => page.getByRole("textbox", { name: "本文" })
 const LINE = "/search の p95 を 200ms 以下にする。";
 const NEXT_LINE = "計測は本番相当のデータで行う。";
 
-test("Document はタイトル、パス、本文の Markdown の原文を出す", async ({ page }) => {
+test("Document はタイトル、パス、本文を描画した見た目で出す", async ({ page }) => {
   await page.goto(`/documents/${DOC.spec}`);
   await expect(page.getByRole("heading", { level: 1, name: "検索 API の高速化 設計" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "検索 API の高速化 設計" })).toHaveCount(1);
   await expect(page.getByText(SPEC_FILE, { exact: false })).toBeVisible();
   const editor = bodyEditor(page);
-  await expect(editor).toContainText("## 方針");
-  await expect(editor).toContainText("- (workspace_id, created_at) の複合インデックスを足す");
+  // フォーカスが無いときは、見出しや箇条書きの記号を隠して描画した見た目で出す
+  await expect(editor.getByText("方針", { exact: true })).toBeVisible();
+  await expect(editor).not.toContainText("## 方針");
+  await expect(editor).toContainText("(workspace_id, created_at) の複合インデックスを足す");
+  await expect(editor).not.toContainText("- (workspace_id");
   // 段落の中の改行は、原文の行のまま改行して見せる（1段落につながない。NOD-225）
   const first = await editor.getByText(LINE, { exact: true }).boundingBox();
   const second = await editor.getByText(NEXT_LINE, { exact: true }).boundingBox();
@@ -46,7 +49,7 @@ test("Issue 詳細から Document に移り、再読み込みしても同じ画�
   await page.goBack();
   await region(page, "Documents").getByRole("link", { name: "検索 API の N+1 解消 実装計画" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "検索 API の N+1 解消 実装計画" })).toBeVisible();
-  await expect(bodyEditor(page)).toContainText("### Task 2: インデックス設計");
+  await expect(bodyEditor(page).getByText("Task 2: インデックス設計", { exact: true })).toBeVisible();
 });
 
 test("数字でない Document の ID は、API を呼ばずに見つかりませんと出す", async ({ page }) => {
@@ -166,7 +169,8 @@ test.describe("本文の編集", () => {
   test("本文の先頭の見出しを直して保存すると、タイトルが追従する", async ({ page, nod }) => {
     const original = readSpec(nod);
     await page.goto(`/documents/${DOC.spec}`);
-    await clickLineEnd(page, "# 検索 API の高速化 設計");
+    // カーソルの無い見出しは # を隠して描画しているので、見出しの文字の右端をクリックする
+    await clickLineEnd(page, "検索 API の高速化 設計");
     await page.keyboard.type(" 改");
     await bodyEditor(page).blur();
     await expect(page.getByRole("heading", { level: 1, name: "検索 API の高速化 設計 改" })).toBeVisible();
@@ -393,12 +397,17 @@ test.describe("本文への画像の貼り付け・ドロップ", () => {
     await page.keyboard.press("ControlOrMeta+s");
     await page.waitForTimeout(1_500);
     await editor.blur();
+    // 本文から離れると仮の文字列の行も描画した見た目にするが、壊れた画像は出さない
+    await expect(editor).toContainText("アップロード中…");
+    await expect(editor.locator("img[src]")).toHaveCount(0);
     await page.waitForTimeout(300);
     expect(puts).toBe(0);
     expect(readSpec(nod)).toBe(original);
     release();
     await expect.poll(() => readSpec(nod)).toMatch(new RegExp(`前置き${literal(LINE)}${IMAGE.source}\n`));
     expect(readSpec(nod)).not.toContain("uploading-");
+    // 終わったら画像の参照に置き換わり、カーソルの無い行なので画像として読み込まれる
+    await expect.poll(() => editor.locator("img[src]").evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await expect(editor).not.toBeFocused();
   });
 
@@ -430,6 +439,171 @@ test.describe("本文への画像のアップロードの失敗", () => {
     await expect(editor).not.toContainText("uploading-");
     await expect(editor).toContainText(`${LINE}（残る）`);
     await expect.poll(() => readSpec(nod)).toBe(original.replace(LINE, `${LINE}（残る）`));
+  });
+});
+
+// NOD-225：カーソルの無い行は記号を隠して描画した見た目で出し、カーソルのある行だけ記号を見せる
+const RICH_PLAIN = ["一行目の文。", "二行目の文。", "三行目の文。"];
+const RICH_MARKED = "本文の**太字の語**と*斜体の語*と~~消した語~~と`コードの語`を含む行。";
+const RICH_LINK = "[リンクの文字](https://example.com/)を含む行。";
+const RICH = `# 検索 API の高速化 設計
+
+## 描画の確認
+
+${RICH_PLAIN.join("\n")}
+
+${RICH_MARKED}
+${RICH_LINK}
+
+- 箇条書きの項目
+- [ ] 未完了のタスク
+- [x] 完了したタスク
+
+1. 番号付きの項目
+
+> 引用の行
+
+---
+
+![図](images/fig.png)
+
+![空白を含む図](<images/my shot.png>)
+
+<!-- 公開前に消す -->
+
+<b>太字のタグ</b>はそのまま。
+`;
+
+// spec の Document のファイルを、描画する要素をそろえた本文と、それが参照する画像に書き換える
+function writeRich(nod: { repo(name: string): string }) {
+  writeFileSync(specPath(nod), RICH);
+  const images = join(dirname(specPath(nod)), "images");
+  mkdirSync(images, { recursive: true });
+  for (const name of ["fig.png", "my shot.png"]) writeFileSync(join(images, name), Buffer.from(PNG_BASE64, "base64"));
+}
+
+const css = (target: Locator, property: string) => target.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), property);
+
+// 文字の色と、その要素の後ろにある背景の色とのコントラスト比（WCAG の相対輝度で計算する）
+function contrastRatio(target: Locator): Promise<number> {
+  return target.evaluate((el) => {
+    const channels = (color: string) => (color.match(/[\d.]+/g) ?? []).map(Number);
+    const luminance = ([r = 0, g = 0, b = 0]: number[]) => {
+      const linear = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    let background = [255, 255, 255];
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const c = channels(getComputedStyle(e).backgroundColor);
+      if (c.length === 3 || (c[3] ?? 0) > 0) {
+        background = c.slice(0, 3);
+        break;
+      }
+    }
+    const [a, b] = [luminance(channels(getComputedStyle(el).color)), luminance(background)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+}
+
+test.describe("本文の描画", () => {
+  test("カーソルの無い行は、記号を隠して見出し・強調・リンク・リスト・タスク・引用・区切り線・画像を描画した見た目で出す", async ({ page, nod }) => {
+    writeRich(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    const plain = editor.getByText(RICH_PLAIN[0] as string, { exact: true });
+    await expect(plain).toBeVisible();
+    for (const mark of ["## 描画の確認", "**", "~~", "`", "[リンクの文字]", "](https://example.com/)", "- 箇条書き", "[ ]", "[x]", "> 引用", "---", "![図]"]) {
+      await expect(editor).not.toContainText(mark);
+    }
+    await expect(editor).toContainText("本文の太字の語と斜体の語と消した語とコードの語を含む行。");
+    await expect(editor).toContainText("リンクの文字を含む行。");
+    await expect(editor).toContainText("1. 番号付きの項目");
+
+    const headingSize = Number.parseFloat(await css(editor.getByText("描画の確認", { exact: true }), "font-size"));
+    expect(headingSize).toBeGreaterThan(Number.parseFloat(await css(plain, "font-size")));
+    expect(Number(await css(editor.getByText("太字の語", { exact: true }), "font-weight"))).toBeGreaterThanOrEqual(600);
+    expect(await css(editor.getByText("斜体の語", { exact: true }), "font-style")).toBe("italic");
+    expect(await css(editor.getByText("消した語", { exact: true }), "text-decoration-line")).toContain("line-through");
+    expect(await css(editor.getByText("コードの語", { exact: true }), "font-family")).toContain("IBM Plex Mono");
+    const ink = await css(plain, "color");
+    expect(await css(editor.getByText("リンクの文字", { exact: true }), "color")).not.toBe(ink);
+    expect(await css(editor.getByText("引用の行", { exact: true }), "color")).not.toBe(ink);
+
+    const tasks = editor.getByRole("checkbox");
+    await expect(tasks).toHaveCount(2);
+    await expect(tasks.nth(0)).not.toBeChecked();
+    await expect(tasks.nth(1)).toBeChecked();
+
+    // 画像の src は .md からの相対パスとして server の配信 URL に解決する（<> で囲んだ空白を含むパスも）
+    for (const name of ["図", "空白を含む図"]) {
+      const image = editor.getByRole("img", { name, exact: true });
+      await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    }
+
+    // HTML コメントは記号も含めて隠さず、本文と違う、背景に対して読める色で出す
+    const comment = editor.getByText("<!-- 公開前に消す -->", { exact: true });
+    await expect(comment).toBeVisible();
+    expect(await css(comment, "color")).not.toBe(ink);
+    expect(await contrastRatio(comment)).toBeGreaterThanOrEqual(4.5);
+    // 生の HTML は文字のまま出し、要素として描画しない
+    await expect(editor.getByText("<b>太字のタグ</b>はそのまま。", { exact: true })).toBeVisible();
+    await expect(editor.locator("b")).toHaveCount(0);
+  });
+
+  test("カーソルのある行だけ記号を見せ、本文から離れるとすべての行を描画した見た目に戻り、ファイルは変わらない", async ({ page, nod }) => {
+    writeRich(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await clickLineEnd(page, "本文の太字の語と斜体の語と消した語とコードの語を含む行。");
+    await expect(editor).toContainText(RICH_MARKED);
+    await expect(editor).not.toContainText("## 描画の確認");
+    await expect(editor).not.toContainText("[リンクの文字]");
+
+    await page.keyboard.press("ArrowDown");
+    await expect(editor).toContainText(RICH_LINK);
+    await expect(editor).not.toContainText("**");
+    // 画像をクリックすると、その行にカーソルが置かれて原文が見える
+    await editor.getByRole("img", { name: "図", exact: true }).click();
+    await expect(editor).toContainText("![図](images/fig.png)");
+    await expect(editor).not.toContainText("[リンクの文字]");
+
+    await editor.blur();
+    await expect(editor).not.toContainText("[リンクの文字]");
+    await expect(editor.getByText("リンクの文字", { exact: true })).toBeVisible();
+    // 記号を出し入れしても文書は変えないので、自動保存の待ち時間を過ぎてもファイルは原文のまま
+    await page.waitForTimeout(1_500);
+    expect(readSpec(nod)).toBe(RICH);
+  });
+
+  test("記号を隠した行を編集して保存しても、記号は原文のまま残り、編集した所だけが変わる", async ({ page, nod }) => {
+    writeRich(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "本文の太字の語と斜体の語と消した語とコードの語を含む行。");
+    await page.keyboard.type("（追記）");
+    await bodyEditor(page).blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(RICH.replace(RICH_MARKED, `${RICH_MARKED}（追記）`));
+  });
+
+  test("カーソルを段落に出し入れしても、段落の各行の位置と高さが変わらない", async ({ page, nod }) => {
+    writeRich(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    const boxes = () => Promise.all(RICH_PLAIN.map((line) => editor.getByText(line, { exact: true }).boundingBox()));
+    const before = await boxes();
+    // 原文の行のまま、1行ずつ下に並ぶ
+    for (const [i, box] of before.entries()) {
+      if (i > 0) expect(box?.y).toBeGreaterThanOrEqual((before[i - 1]?.y ?? 0) + (before[i - 1]?.height ?? 0));
+    }
+    await editor.getByText(RICH_PLAIN[1] as string, { exact: true }).click();
+    await expect(editor).toBeFocused();
+    expect(await boxes()).toEqual(before);
+    // 段落の外（記号を見せる見出しの行）にカーソルを移す
+    await clickLineEnd(page, "描画の確認");
+    await expect(editor).toContainText("## 描画の確認");
+    expect(await boxes()).toEqual(before);
+    await editor.blur();
+    await expect(editor).not.toContainText("## 描画の確認");
+    expect(await boxes()).toEqual(before);
   });
 });
 

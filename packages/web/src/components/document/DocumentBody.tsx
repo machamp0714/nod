@@ -12,6 +12,7 @@ import s from "../../pages/document.module.css";
 import { Button, Icon } from "../ui";
 import { DocumentEditor, type DocumentEditorHandle } from "./DocumentEditor";
 import { DocumentSaver } from "./document-save";
+import { livePreview } from "./live-preview";
 
 // 貼り付け・ドロップされたもののうち画像だけ。画像とテキストの両方があれば画像だけを扱う
 const imagesOf = (data: DataTransfer | null) => Array.from(data?.files ?? []).filter((f) => f.type.startsWith("image/"));
@@ -99,6 +100,7 @@ function EditableBody({ id, content, mtime }: { id: number; content: string; mti
   }
 
   const [extensions] = useState(() => [
+    livePreview(id),
     Prec.highest(
       EditorView.domEventHandlers({
         // 日本語の変換中の Enter・Esc などは変換の操作。改行や保存など本文の操作に使わない

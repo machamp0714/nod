@@ -5,6 +5,11 @@ export function uploadPlaceholder(): string {
   return `![アップロード中…](uploading-${id})`;
 }
 
+// uploadPlaceholder が入れた仮の文字列の参照先か。描画で、まだ無い画像を読みに行かない（壊れた画像を出さない）ために見分ける
+export function isUploadPlaceholder(src: string): boolean {
+  return /^uploading-[a-z0-9]{8}$/.test(src);
+}
+
 // 保存した画像の Markdown。空白・括弧・<> を含むパスはそのままだとリンク先が途中で切れるので <> で囲む
 // （<> の中では < と > をエスケープする）
 export function imageMarkdown(path: string): string {
