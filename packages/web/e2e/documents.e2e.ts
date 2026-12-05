@@ -49,7 +49,10 @@ test("新規ドキュメントを作ると Markdown ファイルができ、Issu
 
   await expect(page).toHaveURL(/\/documents\/\d+$/);
   await expect(page.getByRole("heading", { level: 1, name: "キャッシュの設計" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 3, name: "背景" })).toBeVisible();
+  // 本文は描画した見た目で出すので、見出しの ## は隠れて文字だけが見える（NOD-225）
+  const body = page.getByRole("textbox", { name: "本文" });
+  await expect(body.getByText("背景", { exact: true })).toBeVisible();
+  await expect(body).toContainText("遅い");
   const links = region(page, "関連 Issue");
   await expect(links.getByRole("link", { name: MAIN_TITLE })).toBeVisible();
   expect(readFileSync(join(docsDir(nod.dir), "specs", "new-cache.md"), "utf8")).toBe("# キャッシュの設計\n\n## 背景\n\n遅い\n");

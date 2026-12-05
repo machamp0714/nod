@@ -43,9 +43,20 @@
 }
 
 .title {
+  align-self: stretch; /* タイトルを編集できるとき、行の右の余白を押しても行の末尾にカーソルを置く */
   font-size: 26px;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* ページ上部のタイトルの入力。フォーカスしても枠・背景を変えず、h1 の書体のまま。空になっても1行の高さを保つ。
+   pre-wrap は入力した空白を &nbsp; にしないため（ファイルの見出しの行に普通の空白で書く） */
+.titleField {
+  display: block;
+  min-height: 1lh;
+  white-space: pre-wrap;
+  outline: none;
+  caret-color: var(--ink);
 }
 
 .meta {
@@ -213,26 +224,6 @@
   background: var(--fail-soft);
   color: var(--fail);
   font-size: 13px;
-}
-
-.editor {
-  display: block;
-  width: 100%;
-  min-height: 240px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.6;
-  resize: vertical;
-}
-
-.editor:focus {
-  outline: none;
-  border-color: var(--accent);
 }
 
 .editError {
