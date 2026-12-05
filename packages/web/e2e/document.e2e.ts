@@ -535,6 +535,94 @@ test.describe("タイトルの編集", () => {
     await expect(titleInput(page)).toHaveText("改めて新しい題");
     await expect(bodyEditor(page)).not.toContainText("新しい題");
   });
+
+  test("見出しの無い空のファイルに、改行の無い # 見出しを打って自動で保存されても、続けた入力はその見出しの行に入る", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "");
+    await page.goto(`/documents/${DOC.spec}`);
+    await bodyEditor(page).click();
+    await page.keyboard.type("# New");
+    await expect.poll(() => readSpec(nod)).toBe("# New");
+    // 保存の応答を受けて Document の詳細が更新されるのを待つ
+    await page.waitForTimeout(300);
+    await page.keyboard.type("Title");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# NewTitle");
+  });
+
+  test("見出しの無いファイルの先頭を # 見出しにして保存したあと、見出しから本文の先頭まで選んで入力すると、選んだ範囲がその入力になる", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "Title\n\nBODY\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "Title");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("# ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# Title\n\nBODY\n");
+    await page.waitForTimeout(300);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.type("NEWTEXT");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("NEWTEXTBODY\n");
+  });
+
+  test("先頭を # 見出しにして上部のタイトルに移ったあとの Cmd+Z（Ctrl+Z）1回で見出しにする前に戻り、前の本文の入力は残り、やり直すと見出しに戻る", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "Title\n\nBODY\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await clickLineEnd(page, "BODY");
+    await page.keyboard.type("-earlier");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("Title\n\nBODY-earlier\n");
+    await clickLineEnd(page, "Title");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("# ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# Title\n\nBODY-earlier\n");
+    await page.waitForTimeout(300);
+    // カーソルが見出しの行から出ると、見出しは上部のタイトルが受け持つ
+    await clickLineEnd(page, "BODY-earlier");
+    await expect(titleInput(page)).toHaveText("Title");
+    await expect(editor).not.toContainText("Title");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("Title\n\nBODY-earlier\n");
+    await expect(titleInput(page)).toHaveCount(0);
+    await expect(editor).toContainText("Title");
+    // やり直すと見出しに戻り、上部のタイトルが受け持つ
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# Title\n\nBODY-earlier\n");
+    await expect(titleInput(page)).toHaveText("Title");
+    await expect(editor).not.toContainText("Title");
+    // 戻し続けると、見出しにする前に戻り、次に前の本文の入力が戻る
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("Title\n\nBODY-earlier\n");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("Title\n\nBODY\n");
+  });
+
+  test("先頭の行を直して # 見出しにし、上部のタイトルに移ったあとに Cmd+Z（Ctrl+Z）を続けても、直していない本文の行を変えない", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "新しい題X\n\n本文の行。\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "新しい題X");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("# ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 新しい題\n\n本文の行。\n");
+    await page.waitForTimeout(300);
+    await clickLineEnd(page, "本文の行。");
+    await expect(titleInput(page)).toHaveText("新しい題");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("新しい題\n\n本文の行。\n");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("新しい題X\n\n本文の行。\n");
+  });
 });
 
 test.describe("本文の編集の競合", () => {
@@ -594,6 +682,82 @@ test.describe("本文の編集の競合", () => {
     await page.keyboard.press("ControlOrMeta+s");
     await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\n\nほかの変更と読み直した後の変更\n");
     await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+});
+
+// 「読み直す」を押してから最新の内容に置き換わるまで（取得中）は、本文とタイトルに入力を受け付けない（受け付けた入力を置き換えで失わない）
+test.describe("読み直しの取得中の入力", () => {
+  test.use({ allowedConsoleErrors: [/status of 409/] });
+
+  // 本文の入力の保存を 409 にして「読み直す」を出し、読み直しの取得を止めたまま押す。返す関数で取得を通す
+  async function holdReload(page: Page, nod: { repo(name: string): string }): Promise<() => void> {
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("破棄する入力");
+    writeExternally(nod, EXTERNAL);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const { promise: requested, resolve: arrived } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}`, async (route) => {
+      if (route.request().method() === "GET") {
+        arrived();
+        await held;
+      }
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "読み直す" }).click();
+    await requested;
+    return release;
+  }
+
+  test("本文には入力・貼り付け・Undo を受け付けず、置き換わったらすぐ入力でき、その入力は保存される", async ({ page, nod }) => {
+    const release = await holdReload(page, nod);
+    const editor = bodyEditor(page);
+    await expect(editor).toBeFocused();
+    await page.keyboard.type("取得中の入力");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("ControlOrMeta+z");
+    await pasteImage(editor);
+    await page.waitForTimeout(300);
+    await expect(editor).toContainText(`${LINE}破棄する入力`);
+    await expect(editor).not.toContainText("取得中の入力");
+    await expect(editor).not.toContainText(/アップロード中|images\//);
+    release();
+    await expect(editor).toContainText("ほかの変更");
+    await expect(editor).not.toContainText("破棄する入力");
+    await expect(editor).toBeFocused();
+    await clickLineEnd(page, "ほかの変更");
+    await page.keyboard.type("と続き");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\n\nほかの変更と続き\n");
+  });
+
+  test("タイトルには入力を受け付けず、置き換わったら入力して保存できる", async ({ page, nod }) => {
+    const release = await holdReload(page, nod);
+    const title = titleInput(page);
+    await title.click();
+    await page.keyboard.type("取得中の題");
+    await expect(title).toHaveText(TITLE);
+    release();
+    await expect(title).toHaveText("外で直した題");
+    await title.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("改");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題改\n\nほかの変更\n");
+  });
+
+  test("取得中にアプリの中で移っても、受け付けた入力は無く、ファイルを変えずに移る", async ({ page, nod }) => {
+    const release = await holdReload(page, nod);
+    await page.keyboard.type("取得中の入力");
+    await expect(bodyEditor(page)).not.toContainText("取得中の入力");
+    await documentsLink(page).click();
+    await expect(page).toHaveURL(/\/documents$/);
+    release();
+    await page.waitForTimeout(300);
+    expect(readSpec(nod)).toBe(EXTERNAL);
   });
 });
 
@@ -1021,6 +1185,73 @@ test.describe("本文への画像の貼り付け・ドロップ", () => {
     expect(saved).toMatch(new RegExp(`${literal(LINE)}${IMAGE.source}\n${literal(NEXT_LINE)}`));
     expect(saved.replace(IMAGE, "")).toBe(original);
     await expect(editor).not.toContainText("アップロード中…");
+  });
+
+  // 仮の文字列の一部だけを変えてから戻すと、戻した編集で仮の文字列が元どおりになる
+  for (const variant of ["閉じ括弧を消す", "中に1文字入れる"] as const) {
+    test(`アップロード中に仮の文字列の${variant}編集をし、アップロードが終わってから Cmd+Z（Ctrl+Z）で戻すと、仮の文字列ではなく画像の参照を保存する`, async ({ page, nod }) => {
+      const original = readSpec(nod);
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      await page.route(`**/api/documents/${DOC.spec}/assets`, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.goto(`/documents/${DOC.spec}`);
+      await clickLineEnd(page, LINE);
+      const editor = bodyEditor(page);
+      await pasteImage(editor);
+      await expect(editor).toContainText("アップロード中…");
+      if (variant === "閉じ括弧を消す") {
+        await page.keyboard.press("Backspace");
+      } else {
+        await page.keyboard.press("ArrowLeft");
+        await page.keyboard.type("x");
+      }
+      const uploaded = page.waitForResponse((res) => res.url().endsWith(`/api/documents/${DOC.spec}/assets`));
+      release();
+      await uploaded;
+      // アップロードの終わりを受け終えるのを待つ
+      await page.waitForTimeout(300);
+      await page.keyboard.press("ControlOrMeta+z");
+      await page.keyboard.press("ControlOrMeta+s");
+      await expect.poll(() => readSpec(nod), IMMEDIATE).toMatch(new RegExp(`${literal(LINE)}${IMAGE.source}\n${literal(NEXT_LINE)}`));
+      const saved = readSpec(nod);
+      expect(saved).not.toContain("uploading-");
+      expect(saved.replace(IMAGE, "")).toBe(original);
+    });
+  }
+
+  test("アップロード中の画像の行を消し、終わってから Cmd+Z（Ctrl+Z）で戻してやり直すと画像の参照も一緒に消え、また戻すと画像の参照が1つ戻る", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    const deleted = original.replace(LINE, "");
+    const restored = new RegExp(`${literal(LINE)}${IMAGE.source}\n${literal(NEXT_LINE)}`);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}/assets`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    const editor = bodyEditor(page);
+    await pasteImage(editor);
+    await expect(editor).toContainText("アップロード中…");
+    await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Backspace");
+    await expect(editor).not.toContainText(LINE);
+    release();
+    await expect.poll(() => readSpec(nod)).toBe(deleted);
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toMatch(restored);
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(deleted);
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toMatch(restored);
+    const saved = readSpec(nod);
+    expect(saved.match(new RegExp(IMAGE.source, "g"))).toHaveLength(1);
+    expect(saved.replace(IMAGE, "")).toBe(original);
   });
 
   test("関連 Issue の入力欄への貼り付けは本文に取らない", async ({ page, nod }) => {

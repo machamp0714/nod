@@ -1,5 +1,15 @@
-import { isolateHistory, undoDepth } from "@codemirror/commands";
-import { type ChangeSet, type ChangeSpec, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
+import { invertedEffects, isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
+import {
+  ChangeSet,
+  Compartment,
+  EditorSelection,
+  EditorState,
+  Prec,
+  StateEffect,
+  type StateCommand,
+  type Text,
+  Transaction,
+} from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -29,6 +39,40 @@ interface PendingUpload {
   placeholder: string;
   unit: string;
   depth: number;
+}
+
+// 本文に戻った、アップロードが終わったか取り消した仮の文字列の位置と、置き換え先。inserted は、仮の文字列がまるごと1つの変更で
+// 入ったか（崩した仮の文字列が元どおりになったのではないか）
+interface ReturnedUpload {
+  from: number;
+  to: number;
+  insert: string;
+  inserted: boolean;
+}
+
+// 本文の先頭の # 見出しの行を上部のタイトルに移したこと。値は移したときのファイルの頭（見出しの行と前後の空行）と本文と見出しの文字
+interface TitleMove {
+  head: string;
+  body: string;
+  title: string;
+}
+const titleMoved = StateEffect.define<TitleMove>();
+// 見出しを移したことを Undo で戻し、見出しの行を本文に戻したこと
+const titleReturned = StateEffect.define<TitleMove>();
+// 見出しを移したことと戻したことを Undo の履歴に載せる（Undo で本文に戻し、Redo でまた移す）
+const titleHistory = invertedEffects.of((tr) =>
+  tr.effects.flatMap((e) => (e.is(titleMoved) ? [titleReturned.of(e.value)] : e.is(titleReturned) ? [titleMoved.of(e.value)] : [])),
+);
+
+// 「読み直す」の取得中の本文。キー入力・貼り付け・ドロップ・Undo・Redo・チェックボックスの切り替えなど、利用者の操作による変更を
+// 受け付けない（アップロードの結果を入れるなど、利用者の操作でない変更は受け付ける）
+const lockedInput = [EditorState.readOnly.of(true), EditorState.changeFilter.of((tr) => tr.annotation(Transaction.userEvent) === undefined)];
+
+// Undo・Redo の次の1歩（反映する前の変更）。無ければ null
+function historyStep(state: EditorState, command: StateCommand): Transaction | null {
+  const steps: Transaction[] = [];
+  command({ state, dispatch: (tr) => steps.push(tr) });
+  return steps[0] ?? null;
 }
 
 // ページ上部のタイトルと本文をページの並び（layout）に渡す。ファイルの先頭の `# 見出し` の行はタイトルが受け持ち、
@@ -103,8 +147,10 @@ function EditableBody({
         composing: () => (editor.current?.view.composing ?? false) || titleComposing.current,
         send: async (body, keepalive) => {
           const sent = reading.current;
+          const split = saved.current;
           const result = await save(body, keepalive);
-          saved.current = sent;
+          // 送信中に見出しを上部のタイトルに移したか本文に戻したなら、頭と本文の分け方はそれに従う（送ったときの分け方に戻さない）
+          if (saved.current === split) saved.current = sent;
           return result;
         },
         confirmed: () => {
@@ -124,18 +170,37 @@ function EditableBody({
   const titled = useRef(false);
 
   // 本文の先頭に書いて保存した # 見出しの行を、上部のタイトルに移す（本文に重ねて出さず、タイトルで編集できるようにする）。
-  // 未保存の変更があるとき（保存した中身と違う）と、カーソルがその見出しの行にあるとき（入力の途中で行を動かさない）は待つ
+  // 未保存の変更があるとき（保存した中身と違う）と、カーソルや選択範囲がその見出しの行（後ろの空行を含み、見出しの後に改行が無ければ
+  // 行の終わりも含む）に掛かっているとき（入力の途中で行を動かさず、入力先や選択範囲を変えない）は待つ。
+  // 移したことは Undo の履歴に入れる（Undo で見出しの行を本文に戻し、その前の編集の履歴を壊さない）
   function moveTitleFromBody() {
     const view = editor.current?.view;
     if (!titled.current || !view || unsaved()) return;
-    const next = splitLeadingTitle(saver.saved.content);
-    const head = view.state.toText(next.head).length;
-    if (view.hasFocus && view.state.selection.main.head < head) return;
-    titled.current = false;
-    // 見出しの行（と後ろの空行）だけをエディタから除く。残りの入力・カーソル・Undo の履歴はそのまま
-    view.dispatch({ changes: { from: 0, to: head }, annotations: Transaction.addToHistory.of(false) });
-    saved.current = { head: next.head, body: next.body, eol: saved.current.eol };
-    setHeading((h) => ({ title: next.title, version: h.version + 1 }));
+    const { head, body, title } = splitLeadingTitle(saver.saved.content);
+    if (title === null) return;
+    const end = view.state.toText(head).length;
+    const reach = /[\r\n]$/.test(head) ? end : end + 1;
+    if (view.hasFocus && view.state.selection.ranges.some((r) => r.from < reach)) return;
+    // 見出しの行（と後ろの空行）だけをエディタから除く。残りの入力・カーソルはそのまま
+    view.dispatch({ changes: { from: 0, to: end }, effects: titleMoved.of({ head, body, title }), annotations: isolateHistory.of("full") });
+  }
+
+  // 見出しを上部のタイトルに移したこと（Redo を含む）と、Undo で本文に戻したことを、ファイルの頭と本文の分け方と上部のタイトルに
+  // 反映する（ファイルの中身は変えない）
+  function applyTitleEffects(tr: Transaction) {
+    for (const effect of tr.effects) {
+      if (effect.is(titleMoved)) {
+        const { head, body, title } = effect.value;
+        saved.current = { head, body, eol: saved.current.eol };
+        titled.current = false;
+        setHeading((h) => ({ title, version: h.version + 1 }));
+      } else if (effect.is(titleReturned)) {
+        const { head, body, eol } = saved.current;
+        saved.current = { head: "", body: joinLeadingTitle(head, body, eol), eol };
+        titled.current = true;
+        setHeading((h) => ({ title: null, version: h.version + 1 }));
+      }
+    }
   }
 
   const uploads = useRef<PendingUpload[]>([]);
@@ -143,26 +208,25 @@ function EditableBody({
   // 仮の文字列が Undo などで本文に戻っても、置き換え先にする（仮の文字列をファイルに書かない）
   const settledUploads = useRef(new Map<string, string>());
 
-  // changes で本文に戻った、アップロードが終わったか取り消した仮の文字列と、その置き換え先
-  function returnedUploads(changes: ChangeSet): [string, string][] {
+  // 本文に戻った、アップロードが終わったか取り消した仮の文字列と、その置き換え先。changes の変更の範囲の周り（仮の文字列の長さの分）
+  // だけを、変更の後の本文 doc で調べる（一部を消した仮の文字列が Undo で元どおりになったときも見つける）
+  function returnedUploads(changes: ChangeSet, doc: Text): ReturnedUpload[] {
     const settled = settledUploads.current;
     if (changes.empty || settled.size === 0) return [];
-    const inserted: string[] = [];
-    changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
-      if (text.length > 0) inserted.push(text.toString());
-    });
-    return [...settled].filter(([placeholder]) => inserted.some((text) => text.includes(placeholder)));
-  }
-
-  // doc の中の、戻った仮の文字列を置き換え先にする変更
-  function settleReturned(doc: string, returned: [string, string][]): ChangeSpec[] {
-    const changes: ChangeSpec[] = [];
-    for (const [placeholder, replacement] of returned) {
-      for (let at = doc.indexOf(placeholder); at >= 0; at = doc.indexOf(placeholder, at + placeholder.length)) {
-        changes.push({ from: at, to: at + placeholder.length, insert: replacement });
+    const found = new Map<number, ReturnedUpload>();
+    changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+      for (const [placeholder, insert] of settled) {
+        const start = Math.max(0, fromB - placeholder.length);
+        const near = doc.sliceString(start, Math.min(doc.length, toB + placeholder.length));
+        for (let at = near.indexOf(placeholder); at >= 0; at = near.indexOf(placeholder, at + placeholder.length)) {
+          const from = start + at;
+          const to = from + placeholder.length;
+          const inserted = (fromB <= from && to <= toB) || (found.get(from)?.inserted ?? false);
+          found.set(from, { from, to, insert, inserted });
+        }
       }
-    }
-    return changes;
+    });
+    return [...found.values()];
   }
 
   // 仮の文字列を消す。そのために足した区切りの改行がまだ隣にあれば一緒に消す。位置ではなく文字列で探す（アップロードの間に
@@ -219,10 +283,10 @@ function EditableBody({
 
   // 本文にフォーカスがあればカーソル位置に、無ければ本文の末尾に1行ずつ仮の文字列を入れる。末尾では、改行で終わる本文なら
   // 各行の後ろに、終わらない本文なら各行の前に改行を足す。仮の文字列は Undo の履歴に入れない（アップロードが終わったときに、
-  // 画像の参照を入れたことを履歴に入れる）
+  // 画像の参照を入れたことを履歴に入れる）。「読み直す」の取得中は入れない
   function addImages(files: File[], pasted: boolean) {
     const view = editor.current?.view;
-    if (!view) return;
+    if (!view || view.state.readOnly) return;
     const placeholders = files.map(() => uploadPlaceholder());
     const end = view.state.doc.length;
     const ended = end === 0 || view.state.sliceDoc(end - 1, end) === "\n";
@@ -258,8 +322,60 @@ function EditableBody({
     return false;
   }
 
+  // Undo・Redo の1歩を反映する。Undo・Redo は transactionFilter を通らないので、戻ったアップロード済みの仮の文字列はこの後で
+  // 置き換え先にする（Undo の履歴には入れない）。仮の文字列がまるごとこの1歩で戻ったなら、反対の1歩（Undo の後の Redo、Redo の後の
+  // Undo）を、置き換え先も一緒に出し入れする変更に書き直す（置き換え先だけが本文に残らないように）
+  function applyHistoryStep(view: EditorView, step: Transaction) {
+    view.dispatch(step);
+    const handle = editor.current;
+    const returned = returnedUploads(step.changes, step.newDoc);
+    if (!handle || returned.length === 0) return;
+    const side = step.isUserEvent("undo") ? "undone" : "done";
+    const opposite = returned.every((r) => r.inserted) ? handle.history()[side] : [];
+    const settle = ChangeSet.of(returned, step.newDoc.length);
+    view.dispatch({ changes: settle, annotations: Transaction.addToHistory.of(false) });
+    const top = opposite[opposite.length - 1];
+    if (!top) return;
+    // 反対の1歩は、置き換えたあとの本文から、この1歩の前の本文に戻す
+    const changes = settle.invert(step.newDoc).compose(step.changes.invert(step.startState.doc));
+    const branch = [...opposite.slice(0, -1), { ...top, json: { ...top.json, changes: changes.toJSON() } }];
+    const history = handle.history();
+    handle.setHistory(side === "undone" ? { done: history.done, undone: branch } : { done: branch, undone: history.undone });
+  }
+
+  // Cmd+Z（Undo）。アップロード中の画像を入れたことを先に取り消す。見出しを上部のタイトルに移したことを戻したら、続けて見出しに
+  // した編集も戻す（利用者からは1回の Undo で見出しにする前に戻る）。移したあとにタイトルを直していたら、移す前には戻さない
+  // （本文に戻す見出しの行が、今のタイトルと違う）
+  function undoBody(view: EditorView): boolean {
+    if (view.state.readOnly) return false;
+    if (undoUpload(view)) return true;
+    const step = historyStep(view.state, undo);
+    if (!step) return false;
+    const returned = step.effects.find((e) => e.is(titleReturned))?.value;
+    if (returned && retitle(saved.current.head, titleField.current?.textContent ?? "") !== returned.head) return true;
+    applyHistoryStep(view, step);
+    const earlier = returned && historyStep(view.state, undo);
+    if (earlier) applyHistoryStep(view, earlier);
+    return true;
+  }
+
+  // Cmd+Shift+Z（Redo）。見出しにした編集をやり直したら、続けて見出しを上部のタイトルに移したこともやり直す（Undo の逆順）
+  function redoBody(view: EditorView): boolean {
+    if (view.state.readOnly) return false;
+    const step = historyStep(view.state, redo);
+    if (!step) return false;
+    applyHistoryStep(view, step);
+    const moved = historyStep(view.state, redo);
+    if (moved?.effects.some((e) => e.is(titleMoved))) applyHistoryStep(view, moved);
+    return true;
+  }
+
+  // 「読み直す」の取得中は本文に入力を受け付けない。置き換えた本文は受け付ける状態から始まる
+  const [inputLock] = useState(() => new Compartment());
   const [extensions] = useState(() => [
     livePreview(id),
+    inputLock.of([]),
+    titleHistory,
     Prec.highest(
       EditorView.domEventHandlers({
         // 日本語の変換中の Enter・Esc などは変換の操作。改行や保存など本文の操作に使わない
@@ -267,17 +383,21 @@ function EditableBody({
         // 画像の貼り付け・ドロップは document と本文の枠で受ける。ここでは CodeMirror の既定の扱い（文字として入れる）を止める
         paste: (e) => imagesOf(e.clipboardData).length > 0,
         drop: (e) => carriesFiles(e.dataTransfer),
-        // 編集のメニューなどからの Undo も、アップロード中の画像を入れたことを先に取り消す
+        // 編集のメニューなどからの Undo・Redo も、Cmd+Z・Cmd+Shift+Z と同じに扱う
         beforeinput: (e, view) => {
-          if (e.inputType !== "historyUndo" || !undoUpload(view)) return false;
+          const command = e.inputType === "historyUndo" ? undoBody : e.inputType === "historyRedo" ? redoBody : null;
+          if (!command) return false;
           e.preventDefault();
+          command(view);
           return true;
         },
       }),
     ),
     Prec.high(
       keymap.of([
-        { key: "Mod-z", preventDefault: true, run: undoUpload },
+        { key: "Mod-z", preventDefault: true, run: undoBody },
+        { key: "Mod-y", mac: "Mod-Shift-z", preventDefault: true, run: redoBody },
+        { linux: "Ctrl-Shift-z", preventDefault: true, run: redoBody },
         {
           key: "Mod-s",
           preventDefault: true, // ブラウザの保存の画面を出さない
@@ -288,25 +408,15 @@ function EditableBody({
         },
       ]),
     ),
-    // アップロードが終わったか取り消した仮の文字列が本文に戻ったら（貼り付けなど）、同じ編集の中で置き換え先にする
+    // アップロードが終わったか取り消した仮の文字列が本文に戻ったら（貼り付けや、崩した仮の文字列を打ち直したときなど）、
+    // 同じ編集の中で置き換え先にする
     EditorState.transactionFilter.of((tr) => {
-      const returned = returnedUploads(tr.changes);
-      if (returned.length === 0) return tr;
-      return [tr, { changes: settleReturned(tr.newDoc.toString(), returned), sequential: true }];
+      const returned = returnedUploads(tr.changes, tr.newDoc);
+      return returned.length === 0 ? tr : [tr, { changes: returned, sequential: true }];
     }),
     EditorView.updateListener.of((u) => {
-      if (u.docChanged) {
-        saver.changed();
-        // Undo・Redo は transactionFilter を通らないので、戻った仮の文字列は更新の後で置き換え先にする（Undo の履歴には入れない）。
-        // 保存は早くても待ち時間の後か次のキーの操作なので、その前に置き換わる
-        const returned = returnedUploads(u.changes);
-        if (returned.length > 0) {
-          queueMicrotask(() => {
-            const changes = settleReturned(u.view.state.sliceDoc(), returned);
-            if (changes.length > 0) u.view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
-          });
-        }
-      }
+      for (const tr of u.transactions) applyTitleEffects(tr);
+      if (u.docChanged) saver.changed();
       if (u.focusChanged && !u.view.hasFocus) void saver.flush("blur").then(moveTitleFromBody);
       // カーソルが本文の先頭の見出しの行から出たら、その見出しを上部のタイトルに移す（更新の途中では本文を変えられない）
       else if (u.selectionSet && titled.current) queueMicrotask(moveTitleFromBody);
@@ -406,10 +516,20 @@ function EditableBody({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   });
 
+  // 「読み直す」の取得中か。この間はタイトルにも入力を受け付けない
+  const [locked, setLocked] = useState(false);
+  function lockInput(lock: boolean) {
+    setLocked(lock);
+    editor.current?.view.dispatch({ effects: inputLock.reconfigure(lock ? lockedInput : []) });
+  }
+
   // 読み直す: 入力を破棄し、ファイルの最新の内容と mtime を比較元にする。置き換える前の入力には Cmd+Z で戻れない。
-  // 破棄する入力は送らず、送信中の保存があればその応答を受けてから読む（読み直した内容を後から届いた応答で上書きしない）
+  // 破棄する入力は送らず、送信中の保存があればその応答を受けてから読む（読み直した内容を後から届いた応答で上書きしない）。
+  // 押してから置き換えるまでは本文とタイトルに入力を受け付けない（受け付けた入力を置き換えで失わない）。読み直せなければ、
+  // 破棄しようとした入力を残して、また入力を受け付ける
   async function reload() {
     const sent = saver.discard();
+    lockInput(true);
     // タイトルの入力から本文に移っても、破棄する入力は保存しない
     editor.current?.view.focus();
     await sent;
@@ -417,12 +537,14 @@ function EditableBody({
     try {
       d = await apiFetch<DocumentDetail>(`/documents/${id}`);
     } catch (e) {
+      lockInput(false);
       saver.keep();
       setFailure(`読み直せませんでした：${errorMessage(e)}`);
       return;
     }
     await storeDocument(queryClient, d);
     adopt(d, true);
+    lockInput(false);
   }
 
   // 見出しの無いファイルではタイトルは表示だけ（行を足さない）。見出しがあれば、ファイルの見出しの文字を編集できるように出す
@@ -433,6 +555,7 @@ function EditableBody({
       <EditableTitle
         key={heading.version}
         initial={heading.title}
+        locked={locked}
         field={titleField}
         composing={titleComposing}
         saver={saver}
@@ -487,15 +610,18 @@ function EditableBody({
 
 // ページ上部のタイトル。h1 の文字をその場で編集し（フォームに切り替えない）、本文と同じ saver で保存する。
 // 改行は入れさせず、Enter で編集を終える。文字は作ったときにだけ入れ、保存の応答で Document のタイトルが変わっても
-// 入力中の値を置き換えない。空（空白だけ）のまま編集を終えたら、最後に保存したタイトルに戻す
+// 入力中の値を置き換えない。空（空白だけ）のまま編集を終えたら、最後に保存したタイトルに戻す。locked の間（「読み直す」の取得中）は
+// 入力を受け付けない
 function EditableTitle({
   initial,
+  locked,
   field,
   composing,
   saver,
   savedTitle,
 }: {
   initial: string;
+  locked: boolean;
   field: React.RefObject<HTMLSpanElement | null>;
   composing: React.RefObject<boolean>;
   saver: DocumentSaver;
@@ -512,7 +638,8 @@ function EditableTitle({
         className={s.titleField}
         role="textbox"
         aria-label="タイトル"
-        contentEditable="plaintext-only"
+        aria-readonly={locked || undefined}
+        contentEditable={locked ? "false" : "plaintext-only"}
         suppressContentEditableWarning
         spellCheck={false}
         onInput={() => saver.changed()}
