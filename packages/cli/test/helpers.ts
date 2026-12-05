@@ -75,7 +75,7 @@ export type NodStdin = string | Uint8Array | { open: Uint8Array } | "tty";
 // 擬似端末の中で動かす。script の引数は macOS（BSD）と Linux（util-linux）で違う。
 // script 自身の標準入力は /dev/null にする（macOS の script は socket の標準入力では端末の設定を読めずに失敗する）。
 // script は /dev/null の終わりを端末の EOF として送るので、nod が端末を読んでも待ち続けずに 0 バイトで終わる
-function inTerminal(argv: string[]): string[] {
+export function inTerminal(argv: string[]): string[] {
   if (process.platform === "linux") return ["script", "-qec", argv.map((s) => `'${s.replaceAll("'", `'\\''`)}'`).join(" "), "/dev/null"];
   return ["script", "-q", "/dev/null", ...argv];
 }

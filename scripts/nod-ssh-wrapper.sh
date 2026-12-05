@@ -4,7 +4,10 @@
 # - 実行元の worktree とブランチは NOD_WORKTREE・NOD_BRANCH で渡す（Air の checkout と混ぜない）
 # - Air の Orca を操作しないよう NOD_ORCA=0 にする
 # - ファイルは転送しない。ファイル入力に手元のパスが指定されたら、Air の同じパスの別ファイルを読ませないよう実行せずに止める。
-#   通すのは、Air の nod doc create が返す Documents ディレクトリの絶対パスと、標準入力を受ける入力の - だけ
+#   通すのは、Air の nod doc create が返す Documents ディレクトリの絶対パスと、標準入力を受ける入力の - だけ。
+#   標準入力は SSH でそのまま Air の nod に渡るので、手元のファイルは標準入力で渡す
+#   （添付なら nod issue attach add <Issue の ID> --file - --name <ファイル名> < <手元のファイル>）
+# - issue attach add の --file - は、標準入力が端末なら（リダイレクトの付け忘れ）入力を待たせないよう実行せずに止める
 # - タイトルや本文などファイル入力でない値は、手元のファイル名と一致しても書き換えも拒否もしない
 # 稼働中のラッパーとして使うときは ~/.local/bin/nod に置く（Air の nod は ~/.local/bin/nod）
 set -euo pipefail
@@ -31,11 +34,12 @@ json_escape() {
   printf '%s' "$s"
 }
 
+# fail <コード> <文言>
 fail() {
   if ((JSON)); then
-    printf '{\n  "error": {\n    "code": "LOCAL_PATH_REJECTED",\n    "message": "%s"\n  }\n}\n' "$(json_escape "$1")"
+    printf '{\n  "error": {\n    "code": "%s",\n    "message": "%s"\n  }\n}\n' "$1" "$(json_escape "$2")"
   else
-    printf 'エラー（LOCAL_PATH_REJECTED）: %s\n' "$1" >&2
+    printf 'エラー（%s）: %s\n' "$1" "$2" >&2
   fi
   exit 1
 }
@@ -65,7 +69,7 @@ alternative() {
     "issue plan|--from")
       ALT="nod doc create plans/<名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
     "issue attach add|--file")
-      ALT="リンクなら --url で添付してください。ファイルは、そのファイルがあるマシンの nod で直接添付してください" ;;
+      ALT="nod issue attach add <Issue の ID> --file - --name '${2##*/}' < '$2' で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
       ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
@@ -81,18 +85,31 @@ alternative() {
 
 reject_file() {
   alternative "$1" "$2"
-  fail "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
+  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
 }
 
 reject_workspace() {
-  fail "${LEAF:+nod $LEAF の }$1 に指定された '$2' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
+  fail LOCAL_PATH_REJECTED "${LEAF:+nod $LEAF の }$1 に指定された '$2' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
 }
 
-# 種類は f（ファイル）・i（ファイルか標準入力の -）・w（Workspace のキーかパス）。それ以外の値は見ない
+# ラッパーは SSH に端末を割り当てないので、Air の nod の標準入力は端末にならず、Air の nod では止まらない
+reject_terminal() {
+  fail INVALID_ARGS "標準入力が端末です。nod $LEAF の $1 - は添付する内容を標準入力から読むので、< <手元のファイル> のリダイレクトを付けて実行してください（例: nod issue attach add <Issue の ID> --file - --name <ファイル名> < <手元のファイル>）"
+}
+
+# 種類は f（ファイル）・i（ファイルか標準入力の -）・a（i と同じで、- なら標準入力が端末でないこと）・w（Workspace のキーかパス）。
+# それ以外の値は見ない
 check_value() {
   case $1 in
     f) if ! is_air_document "$3"; then reject_file "$2" "$3"; fi ;;
     i) if [[ $3 != - ]] && ! is_air_document "$3"; then reject_file "$2" "$3"; fi ;;
+    a)
+      if [[ $3 == - ]]; then
+        if [[ -t 0 ]]; then reject_terminal "$2"; fi
+      elif ! is_air_document "$3"; then
+        reject_file "$2" "$3"
+      fi
+      ;;
     w) if ! is_workspace_ref "$3"; then reject_workspace "$2" "$3"; fi ;;
   esac
   return 0
@@ -116,7 +133,7 @@ is_option_like() {
 }
 
 # nod の CLI（commander 12）の parseOptions と同じ規則で、1 階層ぶんの引数を分けて値を確かめる。
-# 種類は r（値あり）・o（値は省略可）・b（値なし）と、値を確かめる f・i・w。
+# 種類は r（値あり）・o（値は省略可）・b（値なし）と、値を確かめる f・i・a・w。
 # 結果は P_OPS（位置引数）と P_UNK（この階層が知らないオプションとその後ろ。下の階層で読み直す）に入れる
 parse_level() {
   local spec=$1 arg name dest=ops
@@ -187,7 +204,7 @@ describe_node() {
       ;;
     "issue doc remove" | "project doc remove") NODE_POS="r:<id> f:<path>" ;;
     "issue plan") NODE_OPTS="--from:f --step:r --cycle:o" ;;
-    "issue attach add") NODE_OPTS="--url:r --file:f --title:r --cycle:o" ;;
+    "issue attach add") NODE_OPTS="--url:r --file:a --name:r --title:r --cycle:o" ;;
     "issue publish") NODE_OPTS="--title:r --body-file:f --dry-run:b --clear-unknown:b --yes:b --cycle:o" ;;
     "scrum configure" | "sprint create" | "sprint update" | "sprint plan propose" | "sprint plan accept" | \
       "sprint activate" | "sprint cancel" | "sprint end" | "sprint record add")

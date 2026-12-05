@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { Command } from "commander";
 import { buildProgram } from "../src/main";
-import { git, makeRepo, tempDir } from "./helpers";
+import { git, inTerminal, makeRepo, tempDir } from "./helpers";
 
 // Studio から Air の nod を SSH で呼ぶラッパーの候補。
 // 本物の ssh・rsync・Air の nod の代わりに偽物を PATH と HOME に置き、本番の DB やネットワークには触れない。
@@ -60,7 +60,8 @@ interface NodCall {
   branch?: string;
   orca?: string;
   actor?: string;
-  stdin?: string;
+  // 受け取った標準入力のバイト列
+  stdin?: Buffer;
 }
 
 interface WrapperResult {
@@ -74,10 +75,14 @@ interface WrapperResult {
   nod: NodCall | null;
 }
 
+// 標準入力。省くと空（/dev/null）で、文字列・バイト列は渡して閉じる。
+// "tty" は擬似端末にする（script で起動するので、ラッパーの標準エラーも stdout に入る。script は /dev/null の終わりを端末の EOF として送る）
+type WrapperStdin = string | Uint8Array | "tty";
+
 async function runWrapper(
   sb: Sandbox,
   args: string[],
-  opts: { cwd: string; stdin?: string; env?: Record<string, string> },
+  opts: { cwd: string; stdin?: WrapperStdin; env?: Record<string, string> },
 ): Promise<WrapperResult> {
   const out = join(sb.home, "nod-call");
   for (const record of ["ssh-calls", "ssh-argv", "rsync-calls", "nod-call"]) rmSync(join(sb.home, record), { recursive: true, force: true });
@@ -87,12 +92,16 @@ async function runWrapper(
     if (v !== undefined && !k.startsWith("NOD_") && !k.startsWith("GIT_") && !["CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"].includes(k)) env[k] = v;
   }
   Object.assign(env, { HOME: sb.home, PATH: `${sb.bin}:${process.env.PATH}` }, opts.env);
-  const proc = Bun.spawn(["/bin/bash", WRAPPER, ...args], {
+  const argv = ["/bin/bash", WRAPPER, ...args];
+  const tty = opts.stdin === "tty";
+  const proc = Bun.spawn(tty ? inTerminal(argv) : argv, {
     cwd: opts.cwd,
     env,
-    stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]),
+    stdin: opts.stdin === undefined || tty ? "ignore" : typeof opts.stdin === "string" ? Buffer.from(opts.stdin) : opts.stdin,
     stdout: "pipe",
     stderr: "pipe",
+    // 端末の入力を待ち続けたら 10 秒で止める
+    ...(tty ? { timeout: 10_000 } : {}),
   });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -117,7 +126,7 @@ async function runWrapper(
             branch: readIfExists(join(out, "NOD_BRANCH")),
             orca: readIfExists(join(out, "NOD_ORCA")),
             actor: readIfExists(join(out, "NOD_ACTOR")),
-            stdin: readIfExists(join(out, "stdin")),
+            stdin: existsSync(join(out, "stdin")) ? readFileSync(join(out, "stdin")) : undefined,
           },
   };
 }
@@ -267,6 +276,8 @@ describe("手元のファイル入力の拒否", () => {
       { args: ["template", "add", "bug", "--from", join(repo, "notes.md")], hint: "--body -" },
       { args: ["workspace", "rules", "set", "--from=notes.md"], hint: "--text" },
       { args: ["issue", "attach", "add", "NOD-1", "--file", "shot.png"], hint: "--url" },
+      { args: ["issue", "attach", "add", "NOD-1", "--file", "shot.png"], hint: "--file - --name 'shot.png' < 'shot.png'" },
+      { args: ["issue", "attach", "add", "NOD-1", `--file=${join(repo, "logs", "run.log")}`], hint: `--file - --name 'run.log' < '${join(repo, "logs", "run.log")}'` },
       { args: ["issue", "publish", "NOD-1", "--body-file", "notes.md"], hint: "--body -" },
       { args: ["sprint", "create", "--input", "sprint.json"], hint: "--input -" },
       { args: ["ui", "--web-dir", "dist"], hint: "--web-dir を省いて" },
@@ -337,13 +348,67 @@ describe("標準入力", () => {
     const input = '{"requestKey":"k1"}\n';
     const r1 = await runWrapper(sb, ["sprint", "create", "--input", "-"], { cwd: repo, stdin: input });
     expectPassedThrough(r1, ["sprint", "create", "--input", "-"]);
-    expect(r1.nod?.stdin).toBe(input);
+    expect(r1.nod?.stdin).toEqual(Buffer.from(input));
 
     const body = "本文の1行目\n2行目\n";
     const args = ["doc", "create", "specs/example.md", "--body", "-", "--issue", "NOD-1"];
     const r2 = await runWrapper(sb, args, { cwd: repo, stdin: body });
     expectPassedThrough(r2, args);
-    expect(r2.nod?.stdin).toBe(body);
+    expect(r2.nod?.stdin).toEqual(Buffer.from(body));
+  });
+
+  test("issue attach add の --file - と --file=- は、改行や NUL を含むバイト列を変えずに標準入力ごと Air の nod へ渡す", async () => {
+    const sb = sandbox();
+    const repo = makeRepo();
+    // PNG の先頭（CR LF・0x1a・LF を含む）に NUL・LF・0xff を続けたもの
+    const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x0a, 0xff, 0x00, 0x41, 0x0a]);
+    const cases = [
+      ["issue", "attach", "add", "NOD-1", "--file", "-", "--name", "shot.png"],
+      ["--json", "issue", "attach", "add", "NOD-1", "--file=-", "--name", "画面 2.png", "--title", "修正後の画面"],
+    ];
+    for (const args of cases) {
+      const r = await runWrapper(sb, args, { cwd: repo, stdin: bytes });
+      expectPassedThrough(r, args);
+      expect(r.nod?.stdin).toEqual(Buffer.from(bytes));
+    }
+  });
+
+  test("issue attach add の --file - で標準入力が端末なら、入力を待たずに SSH を呼ばずに止め、リダイレクトを促す", async () => {
+    const sb = sandbox();
+    const repo = makeRepo();
+    const started = Date.now();
+
+    const r = await runWrapper(sb, ["issue", "attach", "add", "NOD-1", "--file", "-", "--name", "a.png"], { cwd: repo, stdin: "tty" });
+
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(r.exitCode).toBe(1);
+    expect(r.sshCalls).toBe(0);
+    expect(r.nod).toBeNull();
+    expect(r.stdout + r.stderr).toContain("エラー（INVALID_ARGS）: 標準入力が端末です");
+    expect(r.stdout + r.stderr).toContain("< <手元のファイル>");
+
+    const j = await runWrapper(sb, ["issue", "attach", "add", "NOD-1", "--file=-", "--name", "a.png", "--json"], { cwd: repo, stdin: "tty" });
+    expect(j.exitCode).toBe(1);
+    expect(j.sshCalls).toBe(0);
+    // script は端末の EOF（^D）のエコーを先に出すことがあるので、JSON の始まりから読む
+    const body = JSON.parse(j.stdout.slice(j.stdout.indexOf("{")));
+    expect(body.error.code).toBe("INVALID_ARGS");
+    expect(body.error.message).toContain("標準入力が端末です");
+  });
+
+  test("--file - 以外の標準入力の入力は、標準入力が端末でも止めずに渡す", async () => {
+    const sb = sandbox();
+    const repo = makeRepo();
+    const cases = [
+      ["doc", "create", "specs/example.md", "--body", "-", "--issue", "NOD-1"],
+      ["sprint", "create", "--input", "-"],
+    ];
+    for (const args of cases) {
+      const r = await runWrapper(sb, args, { cwd: repo, stdin: "tty" });
+      expect(r.exitCode).toBe(0);
+      expect(r.sshCalls).toBe(1);
+      expect(r.nod?.argv).toEqual(args);
+    }
   });
 });
 
