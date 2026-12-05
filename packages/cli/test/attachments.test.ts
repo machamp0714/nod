@@ -83,6 +83,16 @@ describe("nod issue attach add --file -（標準入力）", () => {
     expect((await nod(["issue", "attach", "list", "API-1"])).stdout).toContain(`${untitled.json.id}  out.log  4 B`);
   });
 
+  test("- で始まる名前は --name=<名前> の形で、別のオプションとして読まれずにその名前で添付できる", async () => {
+    const { nod } = setupAttachments();
+    await nod(["issue", "create", "a"]);
+    for (const name of ["-weekly's.log", "-w.png", "--x.png", "-V.log", "-h.png", "-.png"]) {
+      const r = await nod(["issue", "attach", "add", "API-1", "--file", "-", `--name=${name}`, "--json"], "claude-code", `content of ${name}\n`);
+      expect(r.exitCode).toBe(0);
+      expect(r.json).toMatchObject({ kind: "file", fileName: name, size: Buffer.byteLength(`content of ${name}\n`) });
+    }
+  });
+
   test("--name の欠落・併用・/ を含む名前・使えない拡張子・無い Issue は、標準入力を読まずにエラーになり、添付を作らない", async () => {
     const { repo, root, nod } = setupAttachments();
     await nod(["issue", "create", "a"]);
@@ -230,6 +240,7 @@ test("手引きと --help に、標準入力から添付する形と、標準入
   expect(guide).toContain("nod issue attach add <id> --file - --name <ファイル名> [--title <表示名>] < <ファイル>");
   expect(guide).toContain("標準入力では元ファイルの場所の制限がかからないので、認証情報");
   expect(guide).toContain("登録済み Workspace か OS の一時ディレクトリの下");
+  expect(guide).toContain("名前が - で始まるときは `--name=<ファイル名>` の形で渡す");
   const help = (await nod(["issue", "attach", "add", "--help"])).stdout;
   expect(help).toContain("--name <fileName>");
   expect(help).toContain("- なら標準入力から読み");

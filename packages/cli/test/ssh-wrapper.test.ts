@@ -84,6 +84,15 @@ async function runWrapper(
   args: string[],
   opts: { cwd: string; stdin?: WrapperStdin; env?: Record<string, string> },
 ): Promise<WrapperResult> {
+  return runInSandbox(sb, ["/bin/bash", WRAPPER, ...args], opts);
+}
+
+// 偽の ssh・Air の nod を置いた環境で argv を起動し、SSH と Air の nod の呼び出しを記録する
+async function runInSandbox(
+  sb: Sandbox,
+  argv: string[],
+  opts: { cwd: string; stdin?: WrapperStdin; env?: Record<string, string> },
+): Promise<WrapperResult> {
   const out = join(sb.home, "nod-call");
   for (const record of ["ssh-calls", "ssh-argv", "rsync-calls", "nod-call"]) rmSync(join(sb.home, record), { recursive: true, force: true });
   // 呼び出し元の nod・git の設定を持ち込まない。HOME は偽の nod と Documents を置いた一時ディレクトリにする
@@ -92,7 +101,6 @@ async function runWrapper(
     if (v !== undefined && !k.startsWith("NOD_") && !k.startsWith("GIT_") && !["CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"].includes(k)) env[k] = v;
   }
   Object.assign(env, { HOME: sb.home, PATH: `${sb.bin}:${process.env.PATH}` }, opts.env);
-  const argv = ["/bin/bash", WRAPPER, ...args];
   const tty = opts.stdin === "tty";
   const proc = Bun.spawn(tty ? inTerminal(argv) : argv, {
     cwd: opts.cwd,
@@ -149,6 +157,13 @@ function expectRejected(r: WrapperResult): void {
   expect(r.rsyncCalls).toBe(0);
   expect(r.nod).toBeNull();
   expect(r.stderr).toContain("エラー（LOCAL_PATH_REJECTED）");
+}
+
+// attach add を止めたときに案内する、標準入力で添付するコマンド
+function alternativeCommand(message: string): string {
+  const command = /代わりに: (nod issue attach add .*) で内容を標準入力から渡して添付してください/.exec(message)?.[1];
+  expect(command).toBeDefined();
+  return command as string;
 }
 
 describe("実行元の受け渡し", () => {
@@ -276,8 +291,8 @@ describe("手元のファイル入力の拒否", () => {
       { args: ["template", "add", "bug", "--from", join(repo, "notes.md")], hint: "--body -" },
       { args: ["workspace", "rules", "set", "--from=notes.md"], hint: "--text" },
       { args: ["issue", "attach", "add", "NOD-1", "--file", "shot.png"], hint: "--url" },
-      { args: ["issue", "attach", "add", "NOD-1", "--file", "shot.png"], hint: "--file - --name 'shot.png' < 'shot.png'" },
-      { args: ["issue", "attach", "add", "NOD-1", `--file=${join(repo, "logs", "run.log")}`], hint: `--file - --name 'run.log' < '${join(repo, "logs", "run.log")}'` },
+      { args: ["issue", "attach", "add", "NOD-1", "--file", "shot.png"], hint: "--file - --name='shot.png' < 'shot.png'" },
+      { args: ["issue", "attach", "add", "NOD-1", `--file=${join(repo, "logs", "run.log")}`], hint: `--file - --name='run.log' < '${join(repo, "logs", "run.log")}'` },
       { args: ["issue", "publish", "NOD-1", "--body-file", "notes.md"], hint: "--body -" },
       { args: ["sprint", "create", "--input", "sprint.json"], hint: "--input -" },
       { args: ["ui", "--web-dir", "dist"], hint: "--web-dir を省いて" },
@@ -355,16 +370,61 @@ describe("手元のファイル入力の拒否", () => {
         expect(r.exitCode).toBe(1);
         expect(r.sshCalls).toBe(0);
         const message: string = json ? JSON.parse(r.stdout).error.message : r.stderr;
-        const command = /代わりに: (nod issue attach add .*) で内容を標準入力から渡して添付してください/.exec(message)?.[1];
-        expect(command).toBeDefined();
+        const command = alternativeCommand(message);
         // 案内のコマンドを貼ったときと同じく bash に解釈させ、nod に渡る引数と標準入力を記録する
-        const script = `nod() { printf '%s\\0' "$@" > "$OUT/argv"; cat > "$OUT/stdin"; }\n${(command as string).replace("<Issue の ID>", "NOD-1")}\n`;
+        const script = `nod() { printf '%s\\0' "$@" > "$OUT/argv"; cat > "$OUT/stdin"; }\n${command.replace("<Issue の ID>", "NOD-1")}\n`;
         const out = tempDir("nod-alt-");
         const p = Bun.spawnSync(["/bin/bash", "-c", script], { cwd: repo, env: { ...process.env, OUT: out }, stdout: "pipe", stderr: "pipe" });
         expect({ exitCode: p.exitCode, stderr: p.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
-        expect(readFileSync(join(out, "argv"), "utf8").split("\0").slice(0, -1)).toEqual(["issue", "attach", "add", "NOD-1", "--file", "-", "--name", name]);
+        expect(readFileSync(join(out, "argv"), "utf8").split("\0").slice(0, -1)).toEqual(["issue", "attach", "add", "NOD-1", "--file", "-", `--name=${name}`]);
         expect(readFileSync(join(out, "stdin"), "utf8")).toBe(content);
         expect(existsSync(join(repo, "INJECTED"))).toBe(false);
+      }
+    }
+  });
+
+  test("attach add の代わりの方法は、- で始まる名前でも、ラッパーでそのまま実行すれば止められずにその名前と内容が Air の nod へ渡る", async () => {
+    const sb = sandbox();
+    const repo = makeRepo();
+    for (const name of ["-weekly's.log", "-w.png", "--x.png", "-V.log", "-h.png", "-.png"]) {
+      const content = `content of ${name}\n`;
+      writeFileSync(join(repo, name), content);
+      const r = await runWrapper(sb, ["issue", "attach", "add", "NOD-42", `--file=./${name}`], { cwd: repo });
+      expectRejected(r);
+      // 案内のコマンドを貼ったときと同じく bash に解釈させ、nod をこのラッパーにして実行する
+      const command = alternativeCommand(r.stderr).replace("<Issue の ID>", "NOD-42");
+      const script = `nod() { /bin/bash "$WRAPPER" "$@"; }\n${command}\n`;
+      const run = await runInSandbox(sb, ["/bin/bash", "-c", script], { cwd: repo, env: { WRAPPER } });
+      expectPassedThrough(run, ["issue", "attach", "add", "NOD-42", "--file", "-", `--name=${name}`]);
+      expect(run.nod?.stdin?.toString()).toBe(content);
+    }
+  });
+
+  test("attach add の代わりの方法は、パスに制御文字があっても、--json の message を decode したものでも端末に出したものでも、そのファイルを開くコマンドになる", async () => {
+    const sb = sandbox();
+    const repo = makeRepo();
+    const dirs = ["Sam's\fnotes", "line\nfeed\ttab\rcr\x7fdel\x1b[31mesc", "back\\slash'\x01x"];
+    for (const dir of dirs) {
+      mkdirSync(join(repo, dir));
+      const path = `${dir}/receipt.txt`;
+      const content = `content of ${JSON.stringify(path)}\n`;
+      writeFileSync(join(repo, path), content);
+      for (const json of [false, true]) {
+        const r = await runWrapper(sb, ["issue", "attach", "add", "NOD-42", `--file=${path}`, ...(json ? ["--json"] : [])], { cwd: repo });
+        expect(r.exitCode).toBe(1);
+        expect(r.sshCalls).toBe(0);
+        const message: string = json ? JSON.parse(r.stdout).error.message : r.stderr;
+        // JSON の message は指定されたパスを失わずに返す
+        if (json) expect(message).toContain(`'${path}'`);
+        const command = alternativeCommand(message);
+        // 端末に出しても表示を崩さないよう、案内のコマンドには制御文字をそのまま入れない
+        expect(command).not.toMatch(/\p{Cc}/u);
+        const script = `nod() { printf '%s\\0' "$@" > "$OUT/argv"; cat > "$OUT/stdin"; }\n${command.replace("<Issue の ID>", "NOD-42")}\n`;
+        const out = tempDir("nod-alt-");
+        const p = Bun.spawnSync(["/bin/bash", "-c", script], { cwd: repo, env: { ...process.env, OUT: out }, stdout: "pipe", stderr: "pipe" });
+        expect({ exitCode: p.exitCode, stderr: p.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
+        expect(readFileSync(join(out, "argv"), "utf8").split("\0").slice(0, -1)).toEqual(["issue", "attach", "add", "NOD-42", "--file", "-", "--name=receipt.txt"]);
+        expect(readFileSync(join(out, "stdin"), "utf8")).toBe(content);
       }
     }
   });

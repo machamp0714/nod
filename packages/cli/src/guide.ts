@@ -33,6 +33,7 @@ CLI の書き手は、\`NOD_ACTOR\` → \`OMPCODE=1\`（omp）→ \`CLAUDECODE=1
    添付できるのは登録済み Workspace か OS の一時ディレクトリの下のファイルだけで、途中に symlink や . で始まるディレクトリ（.ssh・.git など）を経由するものは添付できない。URL に user:password@ は含められない。
    手元のパスを指定できないとき（ファイルが nod と別のマシンにあり、SSH のラッパー経由で使うときなど）は、\`nod issue attach add <id> --file - --name <ファイル名> [--title <表示名>] < <ファイル>\` で標準入力から添付する。
    \`--name\` は必須で、拡張子・文字の制限と上限はファイルの添付と同じく \`--name\` の拡張子で決まる。/ を含む名前は使えない。標準入力が端末のときはエラーになる。
+   名前が - で始まるときは \`--name=<ファイル名>\` の形で渡す（\`--name -w.png\` のように分けると、別のオプションとして読まれる）。
    標準入力では元ファイルの場所の制限がかからないので、認証情報（~/.ssh・~/.aws・.env など）や秘密値を含むファイルを渡さない。
    本文を nod で読む Markdown や複数の Issue で共有する Markdown は Document、その Issue だけの読まない資料（ログ・画像・PDF など）は添付と使い分ける。
    \`nod issue attach list <id>\` で一覧し、\`nod issue attach remove <id> <添付 id>\` で削除する。アーカイブ中の Issue には追加も削除もできない。

@@ -6,7 +6,7 @@
 # - ファイルは転送しない。ファイル入力に手元のパスが指定されたら、Air の同じパスの別ファイルを読ませないよう実行せずに止める。
 #   通すのは、Air の nod doc create が返す Documents ディレクトリの絶対パスと、標準入力を受ける入力の - だけ。
 #   標準入力は SSH でそのまま Air の nod に渡るので、手元のファイルは標準入力で渡す
-#   （添付なら nod issue attach add <Issue の ID> --file - --name <ファイル名> < <手元のファイル>）
+#   （添付なら nod issue attach add <Issue の ID> --file - --name=<ファイル名> < <手元のファイル>）
 # - issue attach add の --file - は、標準入力が端末なら（リダイレクトの付け忘れ）入力を待たせないよう実行せずに止める
 # - タイトルや本文などファイル入力でない値は、手元のファイル名と一致しても書き換えも拒否もしない
 # 稼働中のラッパーとして使うときは ~/.local/bin/nod に置く（Air の nod は ~/.local/bin/nod）
@@ -23,15 +23,32 @@ for a in "$@"; do
   if [[ $a == --json ]]; then JSON=1; fi
 done
 
+# 値の \ と $2 の文字の前に \ を付け、制御文字（0x01〜0x1f と 0x7f）は文字コードを printf の書式 $3 で書いたものにして ESC に入れる。
+# 制御文字があれば ESC_CTL を 1 にする。置換（${s//…}）は bash の版で \ の扱いが違うので、1文字ずつ見る
+escape_chars() {
+  local s=$1 c code i=0
+  ESC=""
+  ESC_CTL=0
+  while ((i < ${#s})); do
+    c=${s:i:1}
+    printf -v code %d "'$c"
+    if [[ $c == \\ || $c == "$2" ]]; then
+      ESC+="\\$c"
+    elif ((code > 0 && code < 32 || code == 127)); then
+      printf -v c "$3" "$code"
+      ESC+=$c
+      ESC_CTL=1
+    else
+      ESC+=$c
+    fi
+    i=$((i + 1))
+  done
+}
+
+# JSON の文字列の中身にする。制御文字も落とさずに \uXXXX で書く
 json_escape() {
-  local s
-  s=$(printf '%s' "$1" | LC_ALL=C tr -d '\001-\010\013\014\016-\037')
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  s=${s//$'\n'/\\n}
-  s=${s//$'\r'/\\r}
-  s=${s//$'\t'/\\t}
-  printf '%s' "$s"
+  escape_chars "$1" '"' '\\u%04x'
+  printf '%s' "$ESC"
 }
 
 # fail <コード> <文言>
@@ -57,11 +74,17 @@ is_workspace_ref() {
   return 1
 }
 
-# 値を単引用符で囲んだ bash の語にして SQ に入れる（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
-# 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため
+# 値を bash の1語にして SQ に入れる。制御文字を含まなければ単引用符で囲む（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
+# 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため。
+# 制御文字を含むときは、端末に出しても表示を崩さず、貼れば同じ値になるよう、$'…' で囲んで制御文字を \xHH で書く
 sq_word() {
   local q="'" e="'\\''"
-  SQ="'${1//$q/$e}'"
+  escape_chars "$1" "'" '\\x%02x'
+  if ((ESC_CTL)); then
+    SQ="\$'$ESC'"
+  else
+    SQ="'${1//$q/$e}'"
+  fi
 }
 
 # 拒否するファイル入力ごとの代わりの方法
@@ -79,7 +102,7 @@ alternative() {
       sq_word "${2##*/}"
       local name=$SQ
       sq_word "$2"
-      ALT="nod issue attach add <Issue の ID> --file - --name $name < $SQ で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
+      ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
       ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
