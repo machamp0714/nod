@@ -54,8 +54,10 @@ export function DocumentEditor({
     handleRef.current = {
       view,
       replace(content) {
-        const head = Math.min(view.state.selection.main.head, content.length);
-        view.setState(EditorState.create({ doc: content, extensions: all, selection: EditorSelection.cursor(head) }));
+        // エディタは改行を \n にそろえて持つので、カーソルは原文（CRLF を含みうる）ではなくそろえた後の長さに収める
+        const doc = view.state.toText(content);
+        const head = Math.min(view.state.selection.main.head, doc.length);
+        view.setState(EditorState.create({ doc, extensions: all, selection: EditorSelection.cursor(head) }));
       },
     };
     return () => {

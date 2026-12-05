@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
@@ -600,6 +600,107 @@ test.describe("本文への画像のアップロードの失敗", () => {
     await expect(editor).not.toContainText("uploading-");
     await expect(editor).toContainText(`${LINE}（残る）`);
     await expect.poll(() => readSpec(nod)).toBe(original.replace(LINE, `${LINE}（残る）`));
+  });
+});
+
+// NOD-225：改行が CRLF のファイルは CRLF のまま保存する（エディタは改行を \n にそろえて持つ）。
+// LF のファイルが LF のままであることは、ファイル全体を比べるほかのテストで確かめている
+function writeCrlf(nod: { repo(name: string): string }): string {
+  const content = readSpec(nod).replace(/\n/g, "\r\n");
+  writeFileSync(specPath(nod), content);
+  return content;
+}
+
+test.describe("CRLF のファイルの保存", () => {
+  test("1語を直すと直した行だけが変わり、足した行も含めてすべての行が CRLF のまま保存される", async ({ page, nod }) => {
+    const original = writeCrlf(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    // 「200ms」の「200」を「150」に直す
+    await clickBeforeChar(page, bodyEditor(page).getByText(LINE, { exact: true }), LINE.indexOf("200ms"));
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.type("150");
+    const fixed = LINE.replace("200ms", "150ms");
+    await bodyEditor(page).blur();
+    // ファイル全体のバイトを比べる。直した行のほかは変わらず、どの行の改行も CRLF のまま
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(LINE, fixed));
+
+    await clickLineEnd(page, fixed);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("足した行");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(LINE, `${fixed}\r\n足した行`));
+  });
+
+  test("タイトルを直しても、すべての行が CRLF のまま保存される", async ({ page, nod }) => {
+    const original = writeCrlf(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    const title = titleInput(page);
+    await clickBeforeChar(page, title, TITLE.indexOf("設計"));
+    await page.keyboard.type("新");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(`# ${TITLE}`, "# 検索 API の高速化 新設計"));
+  });
+
+  test("画像を貼って本文の末尾に入る行も CRLF で保存される", async ({ page, nod }) => {
+    const original = writeCrlf(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    await pasteImage(page.locator("main"));
+    await expect.poll(() => readSpec(nod)).toMatch(new RegExp(`^${literal(original)}${IMAGE.source}\r\n$`));
+  });
+
+  test("開いて本文とタイトルに入って離れただけでは、保存しない", async ({ page, nod }) => {
+    const original = writeCrlf(nod);
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(specPath(nod), past, past);
+    const mtime = statSync(specPath(nod)).mtimeMs;
+    let puts = 0;
+    page.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith(`/api/documents/${DOC.spec}/content`)) puts++;
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await titleInput(page).click();
+    await titleInput(page).blur();
+    await page.waitForTimeout(1_500);
+    expect(puts).toBe(0);
+    expect(readSpec(nod)).toBe(original);
+    expect(statSync(specPath(nod)).mtimeMs).toBe(mtime);
+  });
+});
+
+test.describe("CRLF のファイルの読み直し", () => {
+  test.use({ allowedConsoleErrors: [/status of 409/] });
+
+  test("読み直した後も、離れただけでは保存せず、直すと CRLF のまま保存される", async ({ page, nod }) => {
+    writeCrlf(nod);
+    let puts = 0;
+    page.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith(`/api/documents/${DOC.spec}/content`)) puts++;
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("私の入力");
+    const external = "# 外で直した題\r\n\r\nほかの変更\r\n続きの行\r\n";
+    writeFileSync(specPath(nod), external);
+    utimesSync(specPath(nod), new Date(), new Date(Date.now() + 5_000));
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
+    await page.getByRole("button", { name: "読み直す" }).click();
+    const editor = bodyEditor(page);
+    await expect(editor).toContainText("ほかの変更");
+    const failed = puts;
+    // 読み直した本文とタイトルに入って離れても、改行コードの違いだけで保存しない
+    await clickLineEnd(page, "ほかの変更");
+    await titleInput(page).click();
+    await titleInput(page).blur();
+    await page.waitForTimeout(1_500);
+    expect(puts).toBe(failed);
+    expect(readSpec(nod)).toBe(external);
+
+    await clickLineEnd(page, "ほかの変更");
+    await page.keyboard.type("と直した");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\r\n\r\nほかの変更と直した\r\n続きの行\r\n");
   });
 });
 

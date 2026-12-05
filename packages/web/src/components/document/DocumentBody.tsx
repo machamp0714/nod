@@ -7,7 +7,7 @@ import { errorMessage } from "../../api/errors";
 import { uploadDocumentAsset, useUpdateDocumentContent } from "../../api/hooks/document";
 import { queryKeys } from "../../api/query-keys";
 import type { DocumentDetail } from "../../api/types";
-import { joinLeadingTitle, retitle, splitLeadingTitle } from "../../lib/document";
+import { joinLeadingTitle, lineEnding, restoreLineEndings, retitle, splitLeadingTitle } from "../../lib/document";
 import { imageMarkdown, uploadPlaceholder } from "../../lib/document-paste";
 import s from "../../pages/document.module.css";
 import { Button, Icon } from "../ui";
@@ -55,10 +55,11 @@ function EditableBody({
   const editor = useRef<DocumentEditorHandle | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [file] = useState(() => splitLeadingTitle(content));
-  // ファイルの先頭のタイトルの行（と前後の空行）。最後に保存が確定した形で、空のタイトルの間はこの見出しのまま保存する
-  const savedHead = useRef(file.head);
-  const readHead = useRef(file.head); // 送信中の中身の頭。保存が確定したら savedHead にする
+  const [file] = useState(() => ({ ...splitLeadingTitle(content), eol: lineEnding(content) }));
+  // 最後に保存が確定したファイルの頭（先頭のタイトルの行と前後の空行）と本文の原文と、ファイルの改行コード。
+  // 空のタイトルの間はこの見出しのまま保存し、エディタの原文（改行を \n にそろえたもの）の改行コードはこの本文に合わせて戻す
+  const saved = useRef({ head: file.head, body: file.body, eol: file.eol });
+  const reading = useRef(saved.current); // 送信中の中身の頭と本文。保存が確定したら saved にする
   const titleField = useRef<HTMLSpanElement | null>(null);
   const titleComposing = useRef(false);
   // ファイルの見出しの文字（null は見出しが無く、タイトルを表示だけにする）。version は読み直しでタイトルの入力を作り直すため
@@ -70,15 +71,20 @@ function EditableBody({
         read: () => {
           const view = editor.current?.view;
           if (!view) return null;
-          readHead.current = retitle(savedHead.current, titleField.current?.textContent ?? "");
-          return joinLeadingTitle(readHead.current, view.state.doc.toString());
+          const { head, body, eol } = saved.current;
+          reading.current = {
+            head: retitle(head, titleField.current?.textContent ?? ""),
+            body: restoreLineEndings(body, view.state.doc.toString(), eol),
+            eol,
+          };
+          return joinLeadingTitle(reading.current.head, reading.current.body, eol);
         },
         composing: () => (editor.current?.view.composing ?? false) || titleComposing.current,
         send: async (body) => {
-          const head = readHead.current;
-          const saved = await update.mutateAsync(body);
-          savedHead.current = head;
-          return saved;
+          const sent = reading.current;
+          const result = await update.mutateAsync(body);
+          saved.current = sent;
+          return result;
         },
         report: setFailure,
       }),
@@ -189,7 +195,7 @@ function EditableBody({
     if (d.content === null || d.mtime === null || !editor.current) return;
     const next = splitLeadingTitle(d.content);
     editor.current.replace(next.body);
-    savedHead.current = next.head;
+    saved.current = { head: next.head, body: next.body, eol: lineEnding(d.content) };
     setHeading((h) => ({ title: next.title, version: h.version + 1 }));
     saver.replaced({ content: d.content, mtime: d.mtime });
     editor.current.view.focus();
@@ -206,7 +212,7 @@ function EditableBody({
         field={titleField}
         composing={titleComposing}
         saver={saver}
-        savedTitle={() => splitLeadingTitle(savedHead.current).title ?? ""}
+        savedTitle={() => splitLeadingTitle(saved.current.head).title ?? ""}
       />
     );
 

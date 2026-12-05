@@ -56,11 +56,58 @@ export function retitle(head: string, title: string): string {
   return `${head.slice(0, line.start)}# ${next}${head.slice(line.start + line.text.length)}`;
 }
 
-// head と本文をつなぐ。見出しだけで改行で終わるファイル（例: `# 題`）に本文を書いたときだけ、空行を1つ挟む
-export function joinLeadingTitle(head: string, body: string): string {
+// head と本文をつなぐ。見出しだけで改行で終わるファイル（例: `# 題`）に本文を書いたときだけ、ファイルの改行コード eol で空行を1つ挟む
+export function joinLeadingTitle(head: string, body: string, eol: string): string {
   if (head === "" || body === "" || head.endsWith("\n")) return head + body;
-  const eol = head.includes("\r\n") || body.includes("\r\n") ? "\r\n" : "\n";
   return `${head}${eol}${eol}${body}`;
+}
+
+// 改行コード。エディタ（CodeMirror）と同じく \r\n・単独の \r・\n を行の区切りとして読む
+const LINE_BREAK = /\r\n?|\n/;
+
+// ファイルの改行コード（新しく足す行に使う）。\r\n・\n・単独の \r のうち最も多いもの。
+// 同じ数なら \r\n・\n・\r の順に選び、改行の無いファイルは \n
+export function lineEnding(content: string): string {
+  const counts = new Map([
+    ["\r\n", 0],
+    ["\n", 0],
+    ["\r", 0],
+  ]);
+  for (const [sep] of content.matchAll(new RegExp(LINE_BREAK, "g"))) counts.set(sep, (counts.get(sep) ?? 0) + 1);
+  let eol = "\n";
+  let most = 0;
+  for (const [sep, n] of counts) {
+    if (n > most) {
+      eol = sep;
+      most = n;
+    }
+  }
+  return eol;
+}
+
+// エディタの原文 next（改行を \n にそろえたもの）の改行コードを、保存の前の原文 previous に合わせて戻す（NOD-225）。
+// 行の数が変わらなければ、各行の後の改行コードを位置どおりに残す。変わったら、previous と同じ前の行と後ろの行の改行コードを残し、
+// その間（足した行・直した行）と、previous で最後の行だった行の後はファイルの改行コード eol にする。
+// 編集していなければ previous にバイトどおり戻る。純粋な CRLF・LF のファイルでは、すべての改行がそのファイルの改行コードになる
+export function restoreLineEndings(previous: string, next: string, eol: string): string {
+  const before = previous.split(new RegExp(`(${LINE_BREAK.source})`)); // 行と、その後の改行コードを交互に並べる
+  const lines = next.split(LINE_BREAK);
+  const oldCount = (before.length + 1) / 2;
+  const shift = oldCount - lines.length;
+  let prefix = 0;
+  let suffix = 0;
+  if (shift !== 0) {
+    const shorter = Math.min(oldCount, lines.length);
+    while (prefix < shorter && lines[prefix] === before[2 * prefix]) prefix++;
+    while (prefix + suffix < shorter && lines[lines.length - 1 - suffix] === before[2 * (oldCount - 1 - suffix)]) suffix++;
+  }
+  const parts = [lines[0]];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    // i 行目の後の改行コード。previous の対応する行の後に改行が無ければ（最後の行だったら）eol
+    const kept = shift === 0 || i < prefix ? before[2 * i + 1] : i >= lines.length - suffix ? before[2 * (i + shift) + 1] : undefined;
+    parts.push(kept ?? eol, lines[i + 1]);
+  }
+  return parts.join("");
 }
 
 // core の leadingTitle と同じ規則（# の後の空白は何文字でも・タブでもよく、前後の空白は無視する）

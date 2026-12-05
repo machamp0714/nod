@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { displayPath, documentAssetSrc, joinLeadingTitle, normalizeIssueRef, parseDocumentId, retitle, splitLeadingTitle } from "./document";
+import {
+  displayPath,
+  documentAssetSrc,
+  joinLeadingTitle,
+  lineEnding,
+  normalizeIssueRef,
+  parseDocumentId,
+  restoreLineEndings,
+  retitle,
+  splitLeadingTitle,
+} from "./document";
 
 describe("parseDocumentId", () => {
   test("正の整数だけを ID とする", () => {
@@ -51,9 +61,10 @@ describe("splitLeadingTitle", () => {
       "#見出し\n本文",
     ]) {
       const { head, title, body } = splitLeadingTitle(content);
-      expect(joinLeadingTitle(head, body)).toBe(content);
+      const eol = lineEnding(content);
+      expect(joinLeadingTitle(head, body, eol)).toBe(content);
       // タイトルを変えずに書き戻しても、見出しの行の書き方は変わらない
-      expect(joinLeadingTitle(retitle(head, title ?? ""), body)).toBe(content);
+      expect(joinLeadingTitle(retitle(head, title ?? ""), body, eol)).toBe(content);
     }
   });
 });
@@ -81,15 +92,67 @@ describe("retitle", () => {
 });
 
 describe("joinLeadingTitle", () => {
-  test("頭が改行で終わっていなければ、本文との間に空行を1つ挟む", () => {
-    expect(joinLeadingTitle("# 題", "本文\n")).toBe("# 題\n\n本文\n");
-    expect(joinLeadingTitle("\r\n# 題", "本文\r\n")).toBe("\r\n# 題\r\n\r\n本文\r\n");
-    expect(joinLeadingTitle("# 題", "")).toBe("# 題");
+  test("頭が改行で終わっていなければ、本文との間にファイルの改行コードで空行を1つ挟む", () => {
+    expect(joinLeadingTitle("# 題", "本文\n", "\n")).toBe("# 題\n\n本文\n");
+    expect(joinLeadingTitle("\r\n# 題", "本文\r\n", "\r\n")).toBe("\r\n# 題\r\n\r\n本文\r\n");
+    expect(joinLeadingTitle("# 題", "", "\n")).toBe("# 題");
   });
 
   test("頭が改行で終わっていれば、そのままつなぐ", () => {
-    expect(joinLeadingTitle("# 題\n\n", "本文")).toBe("# 題\n\n本文");
-    expect(joinLeadingTitle("", "本文")).toBe("本文");
+    expect(joinLeadingTitle("# 題\n\n", "本文", "\r\n")).toBe("# 題\n\n本文");
+    expect(joinLeadingTitle("", "本文", "\r\n")).toBe("本文");
+  });
+});
+
+describe("lineEnding", () => {
+  test("ファイルで最も多い改行コード（\\r\\n・\\n・単独の \\r）を返す", () => {
+    expect(lineEnding("a\nb\n")).toBe("\n");
+    expect(lineEnding("a\r\nb\r\n")).toBe("\r\n");
+    expect(lineEnding("a\rb\r")).toBe("\r");
+    expect(lineEnding("a\r\nb\r\nc\n")).toBe("\r\n");
+    expect(lineEnding("a\nb\nc\r\n")).toBe("\n");
+  });
+
+  test("同じ数なら \\r\\n・\\n・\\r の順に選び、改行の無いファイルは \\n", () => {
+    expect(lineEnding("a\nb\r\n")).toBe("\r\n");
+    expect(lineEnding("a\rb\n")).toBe("\n");
+    expect(lineEnding("")).toBe("\n");
+    expect(lineEnding("一行")).toBe("\n");
+  });
+});
+
+describe("restoreLineEndings", () => {
+  test("編集していなければ、元のファイルにバイトどおり戻る", () => {
+    for (const content of ["", "\n", "\r\n", "一行", "a\nb\n", "a\r\nb\r\n", "a\r\nb", "\r\n\r\na\r\n\r\n", "a\r\nb\nc\rd\r\n", "a\rb\r"]) {
+      // エディタは改行を \n にそろえて持つ（\r\n・単独の \r も行の区切りとして読む）
+      const edited = content.split(/\r\n?|\n/).join("\n");
+      expect(restoreLineEndings(content, edited, lineEnding(content))).toBe(content);
+    }
+  });
+
+  test("CRLF のファイルは、直した行も足した行も消した行の前後も CRLF のまま", () => {
+    expect(restoreLineEndings("a\r\nb\r\nc\r\n", "a\nB2\nc\n", "\r\n")).toBe("a\r\nB2\r\nc\r\n");
+    expect(restoreLineEndings("a\r\nb\r\n", "a\nx\ny\nb\nz\n", "\r\n")).toBe("a\r\nx\r\ny\r\nb\r\nz\r\n");
+    expect(restoreLineEndings("a\r\nb\r\nc", "a\nc", "\r\n")).toBe("a\r\nc");
+  });
+
+  test("末尾の改行を足しても消しても、ファイルの改行コードを使う", () => {
+    expect(restoreLineEndings("a\r\nb", "a\nb\n", "\r\n")).toBe("a\r\nb\r\n");
+    expect(restoreLineEndings("a\r\nb\r\n", "a\nb", "\r\n")).toBe("a\r\nb");
+    expect(restoreLineEndings("", "a\nb", "\r\n")).toBe("a\r\nb");
+  });
+
+  test("LF のファイルは LF のまま", () => {
+    expect(restoreLineEndings("a\nb\n", "a\nx\nB\n", "\n")).toBe("a\nx\nB\n");
+  });
+
+  test("改行コードの混ざったファイルでは、行の数が変わらなければ各行の改行コードを残す", () => {
+    expect(restoreLineEndings("a\r\nb\nc\rd\r\n", "A\nb\nC\nd\n", "\r\n")).toBe("A\r\nb\nC\rd\r\n");
+  });
+
+  test("改行コードの混ざったファイルで行を足し引きしたら、変わらない前と後ろの行の改行コードを残し、間の行はファイルの改行コードにする", () => {
+    expect(restoreLineEndings("a\r\nb\nc\r\nd\n", "a\nb\nnew\nc\nd\n", "\r\n")).toBe("a\r\nb\nnew\r\nc\r\nd\n");
+    expect(restoreLineEndings("a\r\nb\nc\rd\n", "a\nd\n", "\r\n")).toBe("a\r\nd\n");
   });
 });
 
