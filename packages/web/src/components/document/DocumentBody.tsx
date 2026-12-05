@@ -1,4 +1,5 @@
-import { Prec, Transaction } from "@codemirror/state";
+import { isolateHistory, undoDepth } from "@codemirror/commands";
+import { type ChangeSpec, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -19,6 +20,16 @@ import { livePreview } from "./live-preview";
 const imagesOf = (data: DataTransfer | null) => Array.from(data?.files ?? []).filter((f) => f.type.startsWith("image/"));
 // dragover の時点では files が空なので、ファイルを運んでいるかを types で見る
 const carriesFiles = (data: DataTransfer | null) => data?.types.includes("Files") ?? false;
+// Cmd+S（Ctrl+S）
+const isSaveKey = (e: { metaKey: boolean; ctrlKey: boolean; key: string }) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s";
+
+// 進行中の画像のアップロード。仮の文字列（placeholder）と、仮の文字列とそのために足した区切りの改行（unit。失敗したら
+// まとめて消す）と、入れたときの Undo の履歴の深さ（depth。その後に履歴に入る編集が無い間は、Cmd+Z で画像を入れたことを取り消す）
+interface PendingUpload {
+  placeholder: string;
+  unit: string;
+  depth: number;
+}
 
 // ページ上部のタイトルと本文をページの並び（layout）に渡す。ファイルの先頭の `# 見出し` の行はタイトルが受け持ち、
 // 本文のエディタには出さない。ファイルが見つからなければタイトルは表示だけにし、エディタを出さない（無いファイルを作り直さない）
@@ -96,6 +107,10 @@ function EditableBody({
           saved.current = sent;
           return result;
         },
+        confirmed: () => {
+          titled.current = saved.current.head === "" && splitLeadingTitle(saver.saved.content).title !== null;
+          moveTitleFromBody();
+        },
         report: setFailure,
       }),
   );
@@ -105,51 +120,116 @@ function EditableBody({
   // 打ち直している途中（保存する中身では最後に保存したタイトルのまま）も含める
   const unsaved = () => saver.pending() || (titleField.current !== null && (titleField.current.textContent ?? "").trim() === "");
 
-  // 仮の文字列を位置ではなく文字列で探して置き換える（アップロードの間に入力が続いて位置がずれても壊れない）。
-  // 置き換えは Undo の履歴に入れない（Cmd+Z で仮の文字列が戻り、ファイルに書かれることのないように）
-  function replacePlaceholder(placeholder: string, replacement: string) {
+  // 見出しの無かったファイルに、本文の先頭を # 見出しにして保存したことで見出しができた（上部のタイトルに移すのを待っている）
+  const titled = useRef(false);
+
+  // 本文の先頭に書いて保存した # 見出しの行を、上部のタイトルに移す（本文に重ねて出さず、タイトルで編集できるようにする）。
+  // 未保存の変更があるとき（保存した中身と違う）と、カーソルがその見出しの行にあるとき（入力の途中で行を動かさない）は待つ
+  function moveTitleFromBody() {
     const view = editor.current?.view;
-    if (!view) return; // アップロードの間にページを離れていた
-    const from = view.state.sliceDoc().indexOf(placeholder);
-    if (from < 0) return; // アップロードの間に消された
-    view.dispatch({ changes: { from, to: from + placeholder.length, insert: replacement }, annotations: Transaction.addToHistory.of(false) });
+    if (!titled.current || !view || unsaved()) return;
+    const { head } = splitLeadingTitle(saver.saved.content);
+    if (view.hasFocus && view.state.selection.main.head < view.state.toText(head).length) return;
+    titled.current = false;
+    load(saver.saved, false);
   }
 
-  // 画像を順に1つずつ送り、仮の文字列を ![](images/x.png) に置き換える。失敗したらその仮の文字列だけを消す
-  async function uploadImages(files: File[], pasted: boolean, placeholders: string[]) {
+  const uploads = useRef<PendingUpload[]>([]);
+  // アップロードが終わったか取り消した仮の文字列と、その置き換え先（画像の参照。失敗と取り消しは空）。
+  // 仮の文字列が Undo などで本文に戻っても、置き換え先にする（仮の文字列をファイルに書かない）
+  const settledUploads = useRef(new Map<string, string>());
+
+  // 仮の文字列を消す。そのために足した区切りの改行がまだ隣にあれば一緒に消す。位置ではなく文字列で探す（アップロードの間に
+  // 入力が続いて位置がずれても壊れない）。仮の文字列は Undo の履歴に入れない
+  function removePlaceholder(view: EditorView, upload: PendingUpload) {
+    const doc = view.state.sliceDoc();
+    const unit = doc.indexOf(upload.unit);
+    const from = unit >= 0 ? unit : doc.indexOf(upload.placeholder);
+    if (from < 0) return; // アップロードの間に消された
+    const to = from + (unit >= 0 ? upload.unit : upload.placeholder).length;
+    view.dispatch({ changes: { from, to }, annotations: Transaction.addToHistory.of(false) });
+  }
+
+  // 仮の文字列を画像の参照にする。仮の文字列を消し（履歴に入れない）、同じ位置に画像の参照を入れる（1回の編集として履歴に入れ、
+  // Cmd+Z で画像を入れたことだけを戻せるようにする）。仮の文字列の後ろにあったカーソルは画像の参照の後ろに置く
+  function placeImage(view: EditorView, placeholder: string, image: string) {
+    const from = view.state.sliceDoc().indexOf(placeholder);
+    if (from < 0) return; // アップロードの間に消された
+    const to = from + placeholder.length;
+    const map = (pos: number) => (pos <= from ? pos : pos >= to ? pos - placeholder.length + image.length : from + image.length);
+    const { ranges, mainIndex } = view.state.selection;
+    const selection = EditorSelection.create(
+      ranges.map((r) => EditorSelection.range(map(r.anchor), map(r.head))),
+      mainIndex,
+    );
+    view.dispatch({ changes: { from, to }, annotations: Transaction.addToHistory.of(false) });
+    view.dispatch({ changes: { from, insert: image }, selection, annotations: isolateHistory.of("full") });
+  }
+
+  // 画像を順に1つずつ送り、仮の文字列を ![](images/x.png) にする。失敗したらその画像のために足したものだけを消す。
+  // Cmd+Z で取り消した画像は、送り終わっても入れない
+  async function uploadImages(files: File[], pasted: boolean, added: PendingUpload[]) {
     saver.beginUpload();
     try {
       for (const [i, file] of files.entries()) {
-        const p = placeholders[i] as string;
+        const upload = added[i] as PendingUpload;
+        let image = "";
         try {
-          const { path } = await uploadDocumentAsset(id, file, pasted);
-          replacePlaceholder(p, imageMarkdown(path));
+          image = imageMarkdown((await uploadDocumentAsset(id, file, pasted)).path);
         } catch (e) {
-          replacePlaceholder(p, "");
           setUploadError(`画像を保存できませんでした：${errorMessage(e)}`);
         }
+        uploads.current = uploads.current.filter((u) => u !== upload);
+        const view = editor.current?.view;
+        if (!view || settledUploads.current.has(upload.placeholder)) continue; // ページを離れていたか、取り消した
+        settledUploads.current.set(upload.placeholder, image);
+        if (image) placeImage(view, upload.placeholder, image);
+        else removePlaceholder(view, upload);
       }
     } finally {
       saver.endUpload();
     }
   }
 
-  // 本文にフォーカスがあればカーソル位置に、無ければ本文の末尾に（改行を1つ挟んで）仮の文字列を入れる
+  // 本文にフォーカスがあればカーソル位置に、無ければ本文の末尾に1行ずつ仮の文字列を入れる。末尾では、改行で終わる本文なら
+  // 各行の後ろに、終わらない本文なら各行の前に改行を足す。仮の文字列は Undo の履歴に入れない（アップロードが終わったときに、
+  // 画像の参照を入れたことを履歴に入れる）
   function addImages(files: File[], pasted: boolean) {
     const view = editor.current?.view;
     if (!view) return;
     const placeholders = files.map(() => uploadPlaceholder());
-    const text = placeholders.join("\n");
-    if (view.hasFocus) {
-      const at = view.state.selection.main.from;
-      view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
-    } else {
-      const end = view.state.doc.length;
-      const sep = view.state.sliceDoc(end - 1, end) === "\n" ? "" : "\n";
-      view.dispatch({ changes: { from: end, insert: `${sep}${text}\n` } });
-    }
+    const end = view.state.doc.length;
+    const ended = end === 0 || view.state.sliceDoc(end - 1, end) === "\n";
+    const units = view.hasFocus
+      ? placeholders.map((p, i) => (i === 0 ? p : `\n${p}`))
+      : placeholders.map((p) => (ended ? `${p}\n` : `\n${p}`));
+    const text = units.join("");
+    const at = view.hasFocus ? view.state.selection.main.from : end;
+    view.dispatch({
+      changes: { from: at, insert: text },
+      selection: view.hasFocus ? { anchor: at + text.length } : undefined,
+      annotations: [Transaction.addToHistory.of(false), isolateHistory.of("full")],
+    });
+    const depth = undoDepth(view.state);
+    const added = placeholders.map((placeholder, i) => ({ placeholder, unit: units[i] as string, depth }));
+    uploads.current.push(...added);
     setUploadError(null);
-    void uploadImages(files, pasted, placeholders);
+    void uploadImages(files, pasted, added);
+  }
+
+  // Cmd+Z（Undo）。アップロード中の画像を入れたあとに履歴に入る編集が無ければ、最後に入れた画像の仮の文字列を消して、
+  // 画像を入れたことを取り消す（アップロードが終わっても入れない）。取り消すものが無ければ false（いつもの Undo）
+  function undoUpload(view: EditorView): boolean {
+    const depth = undoDepth(view.state);
+    const doc = view.state.sliceDoc();
+    for (let i = uploads.current.length - 1; i >= 0; i--) {
+      const upload = uploads.current[i] as PendingUpload;
+      if (upload.depth !== depth || !doc.includes(upload.placeholder)) continue;
+      settledUploads.current.set(upload.placeholder, "");
+      removePlaceholder(view, upload);
+      return true;
+    }
+    return false;
   }
 
   const [extensions] = useState(() => [
@@ -161,21 +241,51 @@ function EditableBody({
         // 画像の貼り付け・ドロップは document と本文の枠で受ける。ここでは CodeMirror の既定の扱い（文字として入れる）を止める
         paste: (e) => imagesOf(e.clipboardData).length > 0,
         drop: (e) => carriesFiles(e.dataTransfer),
-      }),
-    ),
-    keymap.of([
-      {
-        key: "Mod-s",
-        preventDefault: true, // ブラウザの保存の画面を出さない
-        run: () => {
-          void saver.flush("explicit");
+        // 編集のメニューなどからの Undo も、アップロード中の画像を入れたことを先に取り消す
+        beforeinput: (e, view) => {
+          if (e.inputType !== "historyUndo" || !undoUpload(view)) return false;
+          e.preventDefault();
           return true;
         },
-      },
-    ]),
+      }),
+    ),
+    Prec.high(
+      keymap.of([
+        { key: "Mod-z", preventDefault: true, run: undoUpload },
+        {
+          key: "Mod-s",
+          preventDefault: true, // ブラウザの保存の画面を出さない
+          run: () => {
+            void saver.flush("explicit");
+            return true;
+          },
+        },
+      ]),
+    ),
+    // アップロードが終わったか取り消した仮の文字列が本文に戻ったら（その文字列を消した編集の Undo など）、置き換え先にする
+    EditorState.transactionFilter.of((tr) => {
+      const settled = settledUploads.current;
+      if (!tr.docChanged || settled.size === 0) return tr;
+      const inserted: string[] = [];
+      tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
+        if (text.length > 0) inserted.push(text.toString());
+      });
+      const returned = [...settled].filter(([placeholder]) => inserted.some((text) => text.includes(placeholder)));
+      if (returned.length === 0) return tr;
+      const doc = tr.newDoc.toString();
+      const changes: ChangeSpec[] = [];
+      for (const [placeholder, replacement] of returned) {
+        for (let at = doc.indexOf(placeholder); at >= 0; at = doc.indexOf(placeholder, at + placeholder.length)) {
+          changes.push({ from: at, to: at + placeholder.length, insert: replacement });
+        }
+      }
+      return [tr, { changes, sequential: true }];
+    }),
     EditorView.updateListener.of((u) => {
       if (u.docChanged) saver.changed();
-      if (u.focusChanged && !u.view.hasFocus) void saver.flush("blur");
+      if (u.focusChanged && !u.view.hasFocus) void saver.flush("blur").then(moveTitleFromBody);
+      // カーソルが本文の先頭の見出しの行から出たら、その見出しを上部のタイトルに移す（更新の途中では本文を変えられない）
+      else if (u.selectionSet && titled.current) queueMicrotask(moveTitleFromBody);
     }),
   ]);
 
@@ -203,15 +313,25 @@ function EditableBody({
       onMissing();
       return;
     }
+    load({ content: d.content, mtime: d.mtime }, force);
+  }
+
+  function load(base: SavedContent, force: boolean) {
     const handle = editor.current;
     if (!handle) return;
-    if (!force && d.content === saver.saved.content && d.mtime === saver.saved.mtime) return;
-    const next = splitLeadingTitle(d.content);
-    if (force || !handle.view.state.toText(next.body).eq(handle.view.state.doc)) handle.replace(next.body);
+    const next = splitLeadingTitle(base.content);
+    if (!force && base.content === saver.saved.content && base.mtime === saver.saved.mtime && next.head === saved.current.head) return;
+    const { view } = handle;
+    if (!force && saved.current.head === "" && next.head !== "" && view.state.toText(base.content).eq(view.state.doc)) {
+      // 本文の先頭に書いた # 見出しの行（と後ろの空行）だけをエディタから除く。残りの入力・カーソル・Undo の履歴はそのまま
+      view.dispatch({ changes: { from: 0, to: view.state.toText(next.head).length }, annotations: Transaction.addToHistory.of(false) });
+    } else if (force || !view.state.toText(next.body).eq(view.state.doc)) {
+      handle.replace(next.body);
+    }
     const title = splitLeadingTitle(saved.current.head).title;
-    saved.current = { head: next.head, body: next.body, eol: lineEnding(d.content) };
+    saved.current = { head: next.head, body: next.body, eol: lineEnding(base.content) };
     if (force || next.title !== title) setHeading((h) => ({ title: next.title, version: h.version + 1 }));
-    saver.replaced({ content: d.content, mtime: d.mtime });
+    saver.replaced(base);
   }
 
   // 外の変更を取り込む。未保存の変更があれば取り込まず、比較元の mtime も変えない（その後の保存は 409 になる）
@@ -294,6 +414,10 @@ function EditableBody({
     titleNode,
     <div
       className={s.body}
+      // 日本語の変換中のキーは CodeMirror が扱わない（保存もしない）。変換中の Cmd/Ctrl+S でも、ブラウザの保存の画面は出さない
+      onKeyDown={(e) => {
+        if (isSaveKey(e) && (e.nativeEvent.isComposing || editor.current?.view.composing)) e.preventDefault();
+      }}
       onDragOver={(e) => {
         if (carriesFiles(e.dataTransfer)) e.preventDefault();
       }}
@@ -368,12 +492,16 @@ function EditableTitle({
           composing.current = false;
         }}
         onKeyDown={(e) => {
-          // 日本語の変換中の Enter・Esc などは変換の操作。編集の終わりや保存に使わない
-          if (e.nativeEvent.isComposing || composing.current) return;
+          // 日本語の変換中の Enter・Esc などは変換の操作。編集の終わりや保存に使わない。
+          // Cmd/Ctrl+S は変換中の文字を保存しないが、ブラウザの保存の画面も出さない
+          if (e.nativeEvent.isComposing || composing.current) {
+            if (isSaveKey(e)) e.preventDefault();
+            return;
+          }
           if (e.key === "Enter") {
             e.preventDefault();
             e.currentTarget.blur();
-          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+          } else if (isSaveKey(e)) {
             e.preventDefault(); // ブラウザの保存の画面を出さない
             void saver.flush("explicit");
           }

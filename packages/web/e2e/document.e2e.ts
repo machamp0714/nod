@@ -174,6 +174,35 @@ test.describe("本文の編集", () => {
     await expect(page.locator("body")).toHaveAttribute("data-save-prevented", "true");
   });
 
+  test("日本語の変換中の Cmd+S（Ctrl+S）は、変換中の文字を保存せずに、ブラウザの保存も止める", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    await page.evaluate(() => {
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "s") document.body.dataset.savePrevented = String(e.defaultPrevented);
+      });
+    });
+    await clickLineEnd(page, LINE);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "へんかん", selectionStart: 4, selectionEnd: 4 });
+    await expect(bodyEditor(page)).toContainText(`${LINE}へんかん`);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.locator("body")).toHaveAttribute("data-save-prevented", "true");
+    await page.waitForTimeout(300);
+    expect(readSpec(nod)).toBe(original);
+  });
+
+  test("番号付きリストの項目の末尾で Enter を押すと次の番号の項目が続き、後ろの項目の番号は書き換えない", async ({ page, nod }) => {
+    const original = "# 題\n\n1. 一\n2. 二\n3. 三\n";
+    writeFileSync(specPath(nod), original);
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, "1. 一");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("追加");
+    await bodyEditor(page).blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 題\n\n1. 一\n2. 追加\n2. 二\n3. 三\n");
+  });
+
   test("Cmd+Z（Ctrl+Z）で入力を戻せ、保存済みのファイルからも消える", async ({ page, nod }) => {
     const original = readSpec(nod);
     await page.goto(`/documents/${DOC.spec}`);
@@ -407,6 +436,54 @@ test.describe("タイトルの編集", () => {
     await bodyEditor(page).blur();
     await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("前書き（追記）\n\n# 設計\n");
     await expect(page.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+  });
+
+  test("日本語の変換中の Cmd+S（Ctrl+S）は、変換中の文字を保存せずに、ブラウザの保存も止める", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    await page.evaluate(() => {
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "s") document.body.dataset.savePrevented = String(e.defaultPrevented);
+      });
+    });
+    const title = titleInput(page);
+    await title.click();
+    await page.keyboard.press("End");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "へんかん", selectionStart: 4, selectionEnd: 4 });
+    await expect(title).toHaveText(`${TITLE}へんかん`);
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(page.locator("body")).toHaveAttribute("data-save-prevented", "true");
+    await page.waitForTimeout(300);
+    expect(readSpec(nod)).toBe(original);
+  });
+
+  test("見出しの無いファイルの本文の先頭を # 見出しにして保存すると、その見出しを上部のタイトルで編集でき、本文には重ねて出さない", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "新しい題\n\n本文の行。\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    await expect(titleInput(page)).toHaveCount(0);
+    await clickLineEnd(page, "新しい題");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("# ");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 新しい題\n\n本文の行。\n");
+    // 本文から離れると、先頭の見出しは上部のタイトルが受け持つ
+    await bodyEditor(page).blur();
+    const title = titleInput(page);
+    await expect(title).toHaveText("新しい題");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    await expect(bodyEditor(page)).not.toContainText("新しい題");
+    await expect(bodyEditor(page)).toContainText("本文の行。");
+    // タイトルを直すと見出しの行が、本文を直すと本文の行が書き換わる
+    await title.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("改");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 新しい題改\n\n本文の行。\n");
+    await clickLineEnd(page, "本文の行。");
+    await page.keyboard.type("（追記）");
+    await bodyEditor(page).blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 新しい題改\n\n本文の行。（追記）\n");
   });
 });
 
@@ -694,6 +771,49 @@ test.describe("本文への画像の貼り付け・ドロップ", () => {
     await expect(editor).not.toBeFocused();
   });
 
+  test("画像を貼ったあとの Cmd+Z（Ctrl+Z）は画像の挿入だけを戻して前の入力を残し、やり直すと画像が戻る", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("（前）");
+    const typed = original.replace(LINE, `${LINE}（前）`);
+    await expect.poll(() => readSpec(nod)).toBe(typed);
+    const editor = bodyEditor(page);
+    await pasteImage(editor);
+    const pasted = new RegExp(`${literal(LINE)}（前）${IMAGE.source}\n${literal(NEXT_LINE)}`);
+    await expect.poll(() => readSpec(nod)).toMatch(pasted);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(editor).not.toContainText("images/");
+    await expect(editor).toContainText(`${LINE}（前）`);
+    await expect.poll(() => readSpec(nod)).toBe(typed);
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await expect.poll(() => readSpec(nod)).toMatch(pasted);
+  });
+
+  test("アップロード中に Cmd+Z（Ctrl+Z）で戻した画像は、アップロードが終わってからやり直しても、仮の文字列をファイルに書かない", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**/api/documents/${DOC.spec}/assets`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/documents/${DOC.spec}`);
+    await clickLineEnd(page, LINE);
+    const editor = bodyEditor(page);
+    await pasteImage(editor);
+    await expect(editor).toContainText("アップロード中…");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(editor).not.toContainText("アップロード中…");
+    const uploaded = page.waitForResponse((res) => res.url().endsWith(`/api/documents/${DOC.spec}/assets`));
+    release();
+    await uploaded;
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await page.keyboard.press("ControlOrMeta+s");
+    await page.waitForTimeout(1_500);
+    expect(readSpec(nod)).not.toContain("uploading-");
+    expect(readSpec(nod).replace(IMAGE, "")).toBe(original);
+  });
+
   test("関連 Issue の入力欄への貼り付けは本文に取らない", async ({ page, nod }) => {
     const original = readSpec(nod);
     await page.goto(`/documents/${DOC.spec}`);
@@ -722,6 +842,22 @@ test.describe("本文への画像のアップロードの失敗", () => {
     await expect(editor).not.toContainText("uploading-");
     await expect(editor).toContainText(`${LINE}（残る）`);
     await expect.poll(() => readSpec(nod)).toBe(original.replace(LINE, `${LINE}（残る）`));
+  });
+
+  test("本文にフォーカスが無いときに貼った画像のアップロードに失敗したら、そのために足した改行も消し、ファイルを変えない", async ({ page, nod }) => {
+    await page.route(`**/api/documents/${DOC.spec}/assets`, (route) =>
+      route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "INVALID", message: "画像ではありません" } }) }),
+    );
+    // 改行で終わるファイルと、改行で終わらないファイル
+    for (const content of [readSpec(nod), "# 検索 API の高速化 設計\n\n改行で終わらない行"]) {
+      writeFileSync(specPath(nod), content);
+      await page.goto(`/documents/${DOC.spec}`);
+      await expect(bodyEditor(page)).toBeVisible();
+      await pasteImage(page.locator("main"));
+      await expect(page.getByRole("alert")).toHaveText("画像を保存できませんでした：画像ではありません");
+      await page.waitForTimeout(1_500);
+      expect(readSpec(nod)).toBe(content);
+    }
   });
 });
 
@@ -1164,6 +1300,38 @@ test.describe("本文の描画", () => {
     await expect(editor).not.toContainText("## 描画の確認");
     expect(await boxes()).toEqual(before);
   });
+
+  test("ラベルの空のリンクがあっても、ほかの行を描画した見た目で出す", async ({ page, nod }) => {
+    writeFileSync(specPath(nod), "# 検索 API の高速化 設計\n\n## 描画の確認\n\n[](/issues)を含む行。\n\n- [ ] 報告\n");
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await expect(editor.getByRole("checkbox", { name: "報告" })).toHaveCount(1);
+    await expect(editor).not.toContainText("## 描画の確認");
+    await expect(editor).not.toContainText("[](/issues)");
+    await expect(editor).toContainText("を含む行。");
+  });
+
+  test("引用の中の表と、リストの項目の中のコードブロックも描画し、引用の中の表のセルを押すとその原文の位置に入力される", async ({ page, nod }) => {
+    const content = "# 検索 API の高速化 設計\n\n前の段落。\n\n> | 引用の表 | 値 |\n> | --- | --- |\n> | 中の項目 | はい |\n\n- ```js\n  const nested = 1;\n  ```\n\n後の段落。\n";
+    writeFileSync(specPath(nod), content);
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    const table = editor.getByRole("table");
+    await expect(table).toHaveCount(1);
+    await expect(table.getByRole("columnheader")).toHaveText(["引用の表", "値"]);
+    await expect(table.getByRole("cell")).toHaveText(["中の項目", "はい"]);
+    await expect(editor).not.toContainText("| 引用の表");
+    await expect(editor).not.toContainText("```");
+    const code = editor.getByText("const nested = 1;", { exact: true });
+    await expect(code).toBeVisible();
+    expect(await css(code, "font-family")).toContain("IBM Plex Mono");
+
+    await clickBeforeChar(page, table.getByRole("cell", { name: "中の項目", exact: true }), 1);
+    await expect(editor).toContainText("> | 中の項目 | はい |");
+    await page.keyboard.type("X");
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(content.replace("中の項目", "中Xの項目"));
+  });
 });
 
 // NOD-225：表とコードブロックは、カーソルが無いときは描画し、カーソルが入ったらブロックごと原文で見せる
@@ -1362,6 +1530,29 @@ test.describe("本文の表とコードブロック", () => {
     await page.keyboard.press("ArrowUp");
     await expect(editor.getByText("```ts", { exact: true })).toBeVisible();
   });
+
+  test("原文にセルの足りない行の空のセルを押して入力すると、隣のセルの文字に混ぜず、そのセルに入る", async ({ page, nod }) => {
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    // 「件数なし | 3」の行（端の | が無く、3つめのセルが原文に無い）の3つめのセル。日本語の変換で入れる
+    await editor.getByRole("row").nth(3).getByRole("cell").nth(2).click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "した", selectionStart: 2, selectionEnd: 2 });
+    await cdp.send("Input.insertText", { text: "下" });
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(BLOCKS.replace("件数なし | 3\n", "件数なし | 3 | 下\n"));
+    await expect(editor.getByRole("row").nth(3).getByRole("cell")).toHaveText(["件数なし", "3", "下"]);
+
+    // 端の | のある行で、2つ足りないセルの後ろのほう
+    const short = "| 一 | 二 | 三 |\n| --- | --- | --- |\n| あ |\n";
+    writeFileSync(specPath(nod), short);
+    await page.goto(`/documents/${DOC.spec}`);
+    await editor.getByRole("row").nth(1).getByRole("cell").nth(2).click();
+    await page.keyboard.type("Y");
+    await editor.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("| 一 | 二 | 三 |\n| --- | --- | --- |\n| あ | | Y\n");
+    await expect(editor.getByRole("row").nth(1).getByRole("cell")).toHaveText(["あ", "", "Y"]);
+  });
 });
 
 // NOD-225：リンクのただのクリックはカーソルを置き、Cmd+クリック（Ctrl+クリック）で新しいタブに開く。
@@ -1457,6 +1648,78 @@ test.describe("本文のリンク", () => {
     await editor.blur();
     const quote = `> [引用のリンク](${TARGET})を含む行。`;
     await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(linked(origin).replace(quote, `${quote}末`));
+  });
+
+  test("表を押して原文にしたあとも、表の中のリンクを Cmd+クリック（Ctrl+クリック）で開ける", async ({ page, nod, context, baseURL }) => {
+    const origin = baseURL as string;
+    writeFileSync(specPath(nod), linked(origin));
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await editor.getByText("表のリンク", { exact: true }).click();
+    await expect(editor.getByRole("table")).toHaveCount(0);
+    const [popup] = await Promise.all([context.waitForEvent("page"), editor.getByText("表のリンク", { exact: true }).click({ modifiers: ["ControlOrMeta"] })]);
+    await expect(popup).toHaveURL(`${origin}${TARGET}`);
+    await popup.close();
+  });
+
+  test("定義のある参照形式のリンクと画像を描画し、Cmd+クリック（Ctrl+クリック）で定義の先を開く。定義の無いものは文字のまま", async ({ page, nod, context, baseURL }) => {
+    const origin = baseURL as string;
+    const content = [
+      "# 検索 API の高速化 設計",
+      "",
+      "[参照のリンク][ref]を含む行。",
+      "[ref]の短い形の行。",
+      "[大文字の参照][REF]と[空のラベル][]の行。",
+      "[未定義の参照][none]は文字のまま。",
+      "",
+      "![参照の図][fig]",
+      "",
+      "| 名前 | 先 |",
+      "| --- | --- |",
+      "| 課題 | [表の参照][ref] |",
+      "",
+      `[ref]: ${TARGET}`,
+      "[fig]: images/fig.png",
+      `[空のラベル]: <${TARGET}>`,
+      "",
+    ].join("\n");
+    writeFileSync(specPath(nod), content);
+    const images = join(dirname(specPath(nod)), "images");
+    mkdirSync(images, { recursive: true });
+    writeFileSync(join(images, "fig.png"), Buffer.from(PNG_BASE64, "base64"));
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    await expect(editor).toContainText("参照のリンクを含む行。");
+    await expect(editor).toContainText("refの短い形の行。");
+    await expect(editor).toContainText("大文字の参照と空のラベルの行。");
+    await expect(editor).toContainText("[未定義の参照][none]は文字のまま。");
+    await expect(editor.getByRole("table").getByRole("cell", { name: "表の参照", exact: true })).toBeVisible();
+    const image = editor.getByRole("img", { name: "参照の図", exact: true });
+    await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    for (const text of ["参照のリンク", "ref", "大文字の参照", "空のラベル", "表の参照"]) {
+      const [popup] = await Promise.all([context.waitForEvent("page"), editor.getByText(text, { exact: true }).click({ modifiers: ["ControlOrMeta"] })]);
+      await expect(popup).toHaveURL(`${origin}${TARGET}`);
+      await popup.close();
+    }
+  });
+
+  test("リンク先の文字参照とエスケープを戻して開く", async ({ page, nod, context, baseURL }) => {
+    const origin = baseURL as string;
+    await context.route("**/entity-check**", (route) => route.fulfill({ contentType: "text/plain", body: "ok" }));
+    writeFileSync(
+      specPath(nod),
+      "# 検索 API の高速化 設計\n\n[文字参照のリンク](/entity-check?q=a&amp;layout=board&#38;x=&#x31;)の行。\n[エスケープのリンク](/entity-check?q=a\\_b\\&amp;)の行。\n",
+    );
+    await page.goto(`/documents/${DOC.spec}`);
+    const editor = bodyEditor(page);
+    for (const [text, target] of [
+      ["文字参照のリンク", "/entity-check?q=a&layout=board&x=1"],
+      ["エスケープのリンク", "/entity-check?q=a_b&amp;"],
+    ] as const) {
+      const [popup] = await Promise.all([context.waitForEvent("page"), editor.getByText(text, { exact: true }).click({ modifiers: ["ControlOrMeta"] })]);
+      await expect(popup).toHaveURL(`${origin}${target}`);
+      await popup.close();
+    }
   });
 });
 

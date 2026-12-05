@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, Prec, type Range, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, WidgetType } from "@codemirror/view";
-import { autolinkHref, destination, linkAttributes, openLinkOnModifiedClick } from "./link";
+import { autolinkHref, linkAttributes, linkTarget, openLinkOnModifiedClick } from "./link";
 
 // 表とコードブロックの描画（NOD-225）。カーソルが無いときは描画した見た目で出し、カーソル（選択範囲）がブロックに
 // 入ったら、ブロック全体（表は | の区切りと区切りの行、コードは開始・終了の記号）を原文で見せる。
@@ -12,6 +12,22 @@ type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
 
 // 本文のフォーカスの有無。EditorState からは読めないため、フォーカスが変わるたびに効果として流す
 const setFocus = StateEffect.define<boolean>();
+
+// 原文に無いセル（行の | が足りない）を押したときの、そのセルの位置（行の末尾）と、そこでの入力の前に足す区切り。
+// 文書が変わるか（入力が始まったら）、カーソルがその位置から動いたら忘れる
+interface PendingCell {
+  at: number;
+  prefix: string;
+}
+const setPendingCell = StateEffect.define<PendingCell | null>();
+const pendingCell = StateField.define<PendingCell | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setPendingCell)) return effect.value;
+    const moved = tr.selection && !(tr.selection.ranges.length === 1 && tr.selection.main.empty && tr.selection.main.head === value?.at);
+    return tr.docChanged || moved ? null : value;
+  },
+});
 
 // 描画するブロック。from・to は、ブロックの最初の行の頭から最後の行の末尾まで
 interface Block {
@@ -73,6 +89,8 @@ interface Cell {
   from: number;
   to: number;
   content: Inline[];
+  // 原文に無いセル（行の | が足りない）だけ。このセルを押して入力したときに、入力の前に足す区切り
+  prefix?: string;
 }
 type Align = "left" | "center" | "right" | null;
 interface TableModel {
@@ -125,20 +143,15 @@ function inline(cx: Context, node: SyntaxNode): Inline | null {
     case "InlineCode":
       return { tag: "code", className: "cm-md-code", children: inlines(cx, node, node.from, node.to) };
     case "Link": {
-      // インラインのリンク（[文字](参照先)）だけ。参照の定義に頼る [文字] は原文のまま。開く先は本文の行のリンクと同じ
-      const [open, close, paren] = node.getChildren("LinkMark");
-      if (open && close && paren && slice(paren) === "(") {
-        const url = node.getChild("URL");
-        const attributes = linkAttributes(url ? destination(slice(url)) : "");
-        return { tag: "span", className: "cm-md-link", attributes, children: inlines(cx, node, open.to, close.from) };
-      }
+      // インラインのリンクと、定義のある参照の形のリンク。定義の無い参照の形は原文のまま。開く先は本文の行のリンクと同じ
+      const target = linkTarget(cx.state, node);
+      if (target) return { tag: "span", className: "cm-md-link", attributes: linkAttributes(target.href), children: inlines(cx, node, target.from, target.to) };
       break;
     }
     case "Image": {
-      const [open, close] = node.getChildren("LinkMark");
-      const url = node.getChild("URL");
-      const src = url && cx.resolveImage(slice(url));
-      if (open && close && src) return { image: src, alt: cx.state.sliceDoc(open.to, close.from) };
+      const target = linkTarget(cx.state, node);
+      const src = target && cx.resolveImage(target.href);
+      if (target && src) return { image: src, alt: cx.state.sliceDoc(target.from, target.to) };
       break;
     }
     case "Autolink": {
@@ -196,7 +209,8 @@ function aligns(delimiter: string): Align[] {
     });
 }
 
-// 列の数は見出しの行で決まる。足りないセルは空のセル（位置はその行の末尾）、多いセルは出さない（GFM と同じ）
+// 列の数は見出しの行で決まる。多いセルは出さない（GFM と同じ）。足りないセルは空のセルとして出し、位置はその行の末尾にする。
+// 押して入力したら、入力の前にそのセルまでの区切りを足す（直前のセルの文字に混ぜない）
 function tableModel(cx: Context, table: SyntaxNode): TableModel | null {
   const header = table.getChild("TableHeader");
   const delimiter = table.getChild("TableDelimiter");
@@ -204,7 +218,11 @@ function tableModel(cx: Context, table: SyntaxNode): TableModel | null {
   const head = rowCells(cx, header);
   const rows = table.getChildren("TableRow").map((row) => {
     const cells = rowCells(cx, row).slice(0, head.length);
-    while (cells.length < head.length) cells.push({ from: row.to - cx.base, to: row.to - cx.base, content: [] });
+    // 行の末尾が | なら、最初の足りないセルはその | の後ろから始まる
+    const open = /\|\s*$/.test(cx.state.sliceDoc(row.from, row.to)) ? 0 : 1;
+    for (let missing = 0; cells.length < head.length; missing++) {
+      cells.push({ from: row.to - cx.base, to: row.to - cx.base, content: [], prefix: `${" |".repeat(missing + open)} ` });
+    }
     return cells;
   });
   return { aligns: aligns(cx.state.sliceDoc(delimiter.from, delimiter.to)), header: head, rows };
@@ -265,10 +283,11 @@ class TableWidget extends WidgetType {
   constructor(
     readonly source: string,
     readonly model: TableModel,
+    readonly quotes: number, // 表を囲む引用の深さ
   ) {
     super();
   }
-  // 原文が同じなら、表の先頭からの位置も描画も同じ
+  // 原文が同じなら、表の先頭からの位置も描画も同じ（引用の記号も原文に含まれる）
   override eq(other: TableWidget) {
     return other.source === this.source;
   }
@@ -298,17 +317,28 @@ class TableWidget extends WidgetType {
     section("thead", [this.model.header], "th");
     if (this.model.rows.length > 0) section("tbody", this.model.rows, "td");
     wrap.append(table);
+    // 引用の中の表は、引用の行と同じ見た目の枠に入れる
+    let root = wrap;
+    for (let i = 0; i < this.quotes; i++) {
+      const quote = document.createElement("div");
+      quote.className = "cm-md-quote-block";
+      quote.append(root);
+      root = quote;
+    }
     // セルを押したら、そのセルの文字に対応する原文の位置にカーソルを置く（表は原文になる）。
     // 表の先頭は押した時点の位置で求める（表より前の編集で位置がずれても、同じ原文の表は描画を使い回すため）。
+    // 原文に無いセルを押したら、続く入力の前にそのセルまでの区切りを足す。
     // セルの中のリンクの Cmd+クリック（Ctrl+クリック）は、本文の行のリンクと同じく新しいタブに開き、カーソルを置かない
-    wrap.addEventListener("mousedown", (event) => {
+    root.addEventListener("mousedown", (event) => {
       if (event.button !== 0 || openLinkOnModifiedClick(event)) return;
       event.preventDefault();
-      const anchor = view.posAtDOM(wrap) + offsetAt(event);
+      const anchor = view.posAtDOM(root) + offsetAt(event);
+      const cellElement = event.target instanceof Element ? event.target.closest("th, td") : null;
+      const prefix = cellElement ? cellSources.get(cellElement)?.prefix : undefined;
       view.focus();
-      view.dispatch({ selection: { anchor }, userEvent: "select.pointer" });
+      view.dispatch({ selection: { anchor }, effects: setPendingCell.of(prefix ? { at: anchor, prefix } : null), userEvent: "select.pointer" });
     });
-    return wrap;
+    return root;
   }
 }
 
@@ -319,8 +349,9 @@ const codeLast = Decoration.line({ class: "cm-md-code-block cm-md-code-last" });
 const codeOnly = Decoration.line({ class: "cm-md-code-block cm-md-code-first cm-md-code-last" });
 
 // コードブロック。描画するときは、開始の記号の行を中身の1行目に、終了の記号の行を中身の最後の行に寄せて隠す
-// （中身は原文の文字のまま出すので、クリックした位置にそのままカーソルが置かれる）。引用・リストの記号の
-// 後ろでない開始の記号（- ``` など）は隠さない。字下げのコードは、最も外側のものだけ各行の字下げ（4桁）を隠す
+// （中身は原文の文字のまま出すので、クリックした位置にそのままカーソルが置かれる）。リストの記号の後ろの開始の記号
+// （- ```js など）は、リストの記号を残して開始の記号と言語名を隠す（記号の行の下にコードブロックを出す）。
+// 字下げのコードは、最も外側のものだけ各行の字下げ（4桁）を隠す
 function decorateCode(state: EditorState, block: Block, raw: boolean, out: Range<Decoration>[], snaps: Snap[]) {
   const { doc } = state;
   const first = doc.lineAt(block.from);
@@ -330,9 +361,10 @@ function decorateCode(state: EditorState, block: Block, raw: boolean, out: Range
   const marks = block.node.name === "FencedCode" ? block.node.getChildren("CodeMark") : [];
   const open = marks[0];
   const close = marks.length > 1 ? marks[marks.length - 1] : undefined;
-  if (!raw && open && /^[\s>]*$/.test(doc.sliceString(first.from, open.from))) {
-    const closeLine = close && doc.lineAt(close.from);
-    const contentEnd = closeLine ? closeLine.number - 1 : last.number;
+  const before = open ? doc.sliceString(first.from, open.from) : "";
+  const closeLine = close && doc.lineAt(close.from);
+  const contentEnd = closeLine ? closeLine.number - 1 : last.number;
+  if (!raw && open && /^[\s>]*$/.test(before)) {
     if (contentEnd > first.number) {
       const contentFirst = doc.line(first.number + 1);
       const contentLast = doc.line(contentEnd);
@@ -347,6 +379,20 @@ function decorateCode(state: EditorState, block: Block, raw: boolean, out: Range
       // 中身の無いコードブロックは、空の1行のブロックにする
       out.push(hidden.range(first.from, closeLine ? closeLine.to : first.to));
       starts = [first.from];
+    }
+  } else if (!raw && open && /^[\s>]*(?:[-+*]|\d{1,9}[.)])[ \t]+$/.test(before)) {
+    out.push(hidden.range(open.from, first.to));
+    if (contentEnd > first.number) {
+      const contentLast = doc.line(contentEnd);
+      if (closeLine) {
+        out.push(hidden.range(contentLast.to, closeLine.to));
+        snaps.push({ from: contentLast.to, to: closeLine.to, at: contentLast.to });
+      }
+      starts = starts.slice(1, contentEnd - first.number + 1);
+    } else {
+      // 中身の無いコードブロックは、リストの記号だけの行にする
+      if (closeLine) out.push(hidden.range(first.to, closeLine.to));
+      starts = [];
     }
   }
   if (!raw && block.node.name === "CodeBlock" && block.node.parent?.name === "Document") {
@@ -368,10 +414,9 @@ function decorateCode(state: EditorState, block: Block, raw: boolean, out: Range
   });
 }
 
-// 表は、引用の中と、最初の行の表の前に字下げ以外がある（- | a | など）ものは原文のままにする
+// 表は、最初の行の表の前に字下げと引用の記号のほかがある（- | a | など）ものは原文のままにする
 function tableRenderable(state: EditorState, block: Block): boolean {
-  for (let p = block.node.parent; p; p = p.parent) if (p.name === "Blockquote") return false;
-  return /^\s*$/.test(state.sliceDoc(block.from, block.node.from));
+  return /^[\s>]*$/.test(state.sliceDoc(block.from, block.node.from));
 }
 
 function decorate(state: EditorState, blocks: Block[], raw: boolean[], resolveImage: Context["resolveImage"]) {
@@ -386,7 +431,10 @@ function decorate(state: EditorState, blocks: Block[], raw: boolean[], resolveIm
     if (raw[i] || !tableRenderable(state, block)) return;
     const model = tableModel({ state, base: block.from, resolveImage }, block.node);
     if (!model) return;
-    out.push(Decoration.replace({ widget: new TableWidget(state.sliceDoc(block.from, block.to), model), block: true }).range(block.from, block.to));
+    let quotes = 0;
+    for (let p = block.node.parent; p; p = p.parent) if (p.name === "Blockquote") quotes++;
+    const widget = new TableWidget(state.sliceDoc(block.from, block.to), model, quotes);
+    out.push(Decoration.replace({ widget, block: true }).range(block.from, block.to));
     tables.push(block);
   });
   return { decorations: Decoration.set(out, true), snaps, tables };
@@ -434,7 +482,30 @@ export function blockPreview(resolveImage: Context["resolveImage"]) {
   });
   return [
     field,
+    pendingCell,
     EditorView.focusChangeEffect.of((_, focusing) => setFocus.of(focusing)),
+    // 原文に無いセルを押したあと、その位置で入力が始まったら、入力の前にそのセルまでの区切りを足す。改行は区切りを足さずに
+    // そのまま入れる。日本語の変換は、変換の途中の文字の前に足すと変換の範囲がずれるので、変換を始める前に足す
+    EditorState.transactionFilter.of((tr) => {
+      const pending = tr.startState.field(pendingCell);
+      if (!pending || !tr.docChanged || !tr.isUserEvent("input") || tr.isUserEvent("input.type.compose")) return tr;
+      let typed = true;
+      tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+        typed &&= fromA === pending.at && toA === pending.at && inserted.length > 0 && inserted.sliceString(0, 1) !== "\n";
+      });
+      return typed ? [tr, { changes: { from: pending.at, insert: pending.prefix }, sequential: true }] : tr;
+    }),
+    EditorView.domEventHandlers({
+      compositionstart: (_event, view) => {
+        const pending = view.state.field(pendingCell);
+        const { main } = view.state.selection;
+        if (pending && main.empty && main.head === pending.at) {
+          const anchor = pending.at + pending.prefix.length;
+          view.dispatch({ changes: { from: pending.at, insert: pending.prefix }, selection: { anchor }, effects: setPendingCell.of(null) });
+        }
+        return false;
+      },
+    }),
     // 描画したコードブロックの、隠した記号の端をクリックしたら、カーソルを中身の側に置く
     // （行の右の余白をクリックして、隠した終了の記号の後ろにカーソルが置かれないように）
     EditorState.transactionFilter.of((tr) => {
@@ -472,6 +543,7 @@ const theme = EditorView.theme({
     borderBottomRightRadius: "var(--radius-md)",
   },
   ".cm-md-table-wrap": { overflowX: "auto" },
+  ".cm-md-quote-block": { paddingLeft: "12px", borderLeft: "3px solid var(--line)", color: "var(--ink2)" },
   ".cm-md-table": { borderCollapse: "collapse", whiteSpace: "normal", cursor: "text" },
   ".cm-md-table th, .cm-md-table td": { padding: "4px 8px", border: "1px solid var(--line)", fontSize: "13px" },
 });

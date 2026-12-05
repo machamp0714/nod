@@ -21,6 +21,7 @@ export interface DocumentSaverDeps {
   composing: () => boolean; // 日本語の変換中か
   // PUT /api/documents/:id/content。keepalive はページが消えても送信を続ける
   send: (body: SavedContent, keepalive: boolean) => Promise<{ mtime: number | null }>;
+  confirmed: () => void; // 保存が確定したとき（比較元を進めたあと）
   report: (failure: string | null) => void; // 失敗の文言。null は失敗を消す
 }
 
@@ -137,6 +138,7 @@ export class DocumentSaver {
     } finally {
       this.sending = false;
     }
+    this.deps.confirmed();
     const next = this.queued;
     this.queued = null;
     if (next) await this.flush(next);

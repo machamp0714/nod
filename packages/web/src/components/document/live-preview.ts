@@ -6,7 +6,7 @@ import { defaultUrlTransform } from "react-markdown";
 import { documentAssetSrc } from "../../lib/document";
 import { isUploadPlaceholder } from "../../lib/document-paste";
 import { blockPreview } from "./block-preview";
-import { autolinkHref, destination, linkAttributes, openLinkOnModifiedClick } from "./link";
+import { autolinkHref, linkAttributes, linkDefinitions, linkTarget, openLinkOnModifiedClick } from "./link";
 
 // ライブプレビュー（NOD-225）。カーソルの無い行は Markdown の記号を隠して描画した見た目で出し、
 // カーソル（選択範囲を含む）のある行だけ記号を見せる。本文にフォーカスが無いときはすべての行を描画した見た目にする。
@@ -143,6 +143,10 @@ function build(view: EditorView, documentId: number): DecorationSet {
   const replace = (from: number, to: number, deco: Decoration = hidden) => {
     if (from < to && !state.sliceDoc(from, to).includes("\n")) out.push(deco.range(from, to));
   };
+  // リンクの文字に開く先を持たせる。文字の無いリンク（[](参照先)）には付けない（空の範囲の装飾は作れない）
+  const linkMark = (href: string, from: number, to: number) => {
+    if (from < to) out.push(link(href).range(from, to));
+  };
   const { from: top, to: bottom } = view.viewport;
   // from〜to の各行（画面に出ている範囲だけ）に行の装飾を付ける
   const eachLine = (from: number, to: number, deco: Decoration) => {
@@ -200,15 +204,14 @@ function build(view: EditorView, documentId: number): DecorationSet {
           if (parent && !shown(parent.from, parent.to)) replace(n.from, n.to);
           break;
         case "Link": {
-          // インラインのリンク（[文字](参照先)）だけ。参照の定義に頼る [文字] は原文のまま（定義が無ければ文字のまま描画されるため）
-          const marks = n.node.getChildren("LinkMark");
-          const [open, close, paren] = marks;
-          if (!open || !close || !paren || state.sliceDoc(paren.from, paren.to) !== "(") break;
-          const url = n.node.getChild("URL");
-          out.push(link(url ? destination(state.sliceDoc(url.from, url.to)) : "").range(open.to, close.from));
+          // インラインのリンク（[文字](参照先)）と、定義のある参照の形（[文字][ラベル] など）。定義の無い参照の形は原文のまま
+          // （Markdown の表示でも文字のまま出るため）
+          const target = linkTarget(state, n.node);
+          if (!target) break;
+          linkMark(target.href, target.from, target.to);
           if (!shown(n.from, n.to)) {
-            replace(open.from, open.to);
-            replace(close.from, n.to);
+            replace(n.from, target.from);
+            replace(target.to, n.to);
           }
           break;
         }
@@ -218,17 +221,15 @@ function build(view: EditorView, documentId: number): DecorationSet {
         case "URL":
           // 文中の URL（GFM の自動リンク）と <URL> はリンクの見た目にする。リンク・画像・参照の定義の参照先は除く
           if (parent?.name !== "Link" && parent?.name !== "Image" && parent?.name !== "LinkReference") {
-            out.push(link(autolinkHref(state.sliceDoc(n.from, n.to))).range(n.from, n.to));
+            linkMark(autolinkHref(state.sliceDoc(n.from, n.to)), n.from, n.to);
           }
           break;
         case "Image": {
-          const [open, close] = n.node.getChildren("LinkMark");
-          const url = n.node.getChild("URL");
-          if (open && close && url && !shown(n.from, n.to)) {
-            const src = destination(state.sliceDoc(url.from, url.to));
-            const alt = state.sliceDoc(open.to, close.from);
-            const resolved = defaultUrlTransform(documentAssetSrc(documentId, src));
-            if (isUploadPlaceholder(src)) replace(n.from, n.to, Decoration.replace({ widget: new UploadingWidget(alt) }));
+          const target = linkTarget(state, n.node);
+          if (target && !shown(n.from, n.to)) {
+            const alt = state.sliceDoc(target.from, target.to);
+            const resolved = defaultUrlTransform(documentAssetSrc(documentId, target.href));
+            if (isUploadPlaceholder(target.href)) replace(n.from, n.to, Decoration.replace({ widget: new UploadingWidget(alt) }));
             else if (resolved) replace(n.from, n.to, Decoration.replace({ widget: new ImageWidget(resolved, alt) }));
           }
           return false;
@@ -257,10 +258,24 @@ function build(view: EditorView, documentId: number): DecorationSet {
         case "Escape":
           if (!shown(n.from, n.to)) replace(n.from, n.from + 1);
           break;
-        // 表とコードブロックは block-preview.ts が描画する
+        // 表とコードブロックは block-preview.ts が描画する。カーソルが入って原文で見せる表でも、リンクは Cmd+クリック
+        // （Ctrl+クリック）で開けるように開く先を持たせる（描画した表では、表の描画がこの範囲を置き換える）
+        case "Table":
+          syntaxTree(state).iterate({
+            from: n.from,
+            to: n.to,
+            enter: (m) => {
+              if (m.name === "Link") {
+                const target = linkTarget(state, m.node);
+                if (target) linkMark(target.href, target.from, target.to);
+              } else if (m.name === "URL" && m.node.parent?.name !== "Link" && m.node.parent?.name !== "Image") {
+                linkMark(autolinkHref(state.sliceDoc(m.from, m.to)), m.from, m.to);
+              }
+            },
+          });
+          return false;
         case "FencedCode":
         case "CodeBlock":
-        case "Table":
           return false;
         // HTML コメントは記号も含めて隠さず、本文と見分けられる色で出す
         case "Comment":
@@ -327,9 +342,7 @@ export function livePreview(documentId: number) {
     // リンクの Cmd+クリック（Ctrl+クリック）は新しいタブに開き、カーソルの移動や選択の追加をしない
     EditorView.domEventHandlers({ mousedown: openLinkOnModifiedClick }),
     // 表のセルの画像は、本文の行の画像と同じ規則で src を解決する。アップロード中の仮の文字列は描画しない
-    blockPreview((raw) => {
-      const src = destination(raw);
-      return isUploadPlaceholder(src) ? null : defaultUrlTransform(documentAssetSrc(documentId, src)) || null;
-    }),
+    blockPreview((src) => (isUploadPlaceholder(src) ? null : defaultUrlTransform(documentAssetSrc(documentId, src)) || null)),
+    linkDefinitions,
   ];
 }

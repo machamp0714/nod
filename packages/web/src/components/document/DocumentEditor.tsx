@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { EditorSelection, EditorState, type Extension } from "@codemirror/state";
+import { deleteMarkupBackward, insertNewlineContinueMarkup, markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { type ChangeSpec, EditorSelection, EditorState, type Extension, Prec, type Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 
@@ -21,12 +21,44 @@ const theme = EditorView.theme({
   ".cm-line": { padding: "0" },
 });
 
+// Enter でリスト・引用の記号を続ける（lang-markdown の Enter と同じ）。ただし、後ろの番号付きの項目の番号を振り直す変更は除き、
+// カーソルの行とその前の行だけを変える（編集していない行を書き換えない）
+function continueMarkup(view: EditorView): boolean {
+  const { state } = view;
+  const continued: Transaction[] = [];
+  if (!insertNewlineContinueMarkup({ state, dispatch: (tr) => continued.push(tr) })) return false;
+  const [tr] = continued;
+  if (!tr) return false;
+  const near = state.selection.ranges.map((r) => ({ from: state.doc.lineAt(Math.max(0, state.doc.lineAt(r.from).from - 1)).from, to: state.doc.lineAt(r.to).to }));
+  const kept: ChangeSpec[] = [];
+  const dropped: ChangeSpec[] = [];
+  tr.changes.iterChanges((from, to, _fromB, _toB, insert) => {
+    (near.some((l) => l.from <= from && to <= l.to) ? kept : dropped).push({ from, to, insert });
+  });
+  if (dropped.length === 0) {
+    view.dispatch(tr);
+    return true;
+  }
+  const changes = state.changes(kept);
+  // 除いた変更の分だけ、カーソルを戻す
+  const rest = state.changes(dropped).map(changes);
+  const selection = tr.newSelection.map(rest.invert(changes.apply(state.doc)));
+  view.dispatch({ changes, selection, scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
 // 原文の行のまま改行して見せ、画面の幅に収まらない行だけ折り返す。Tab は字下げに使わず、フォーカスの移動に残す
 function baseExtensions(): Extension {
   return [
     history(),
+    Prec.high(
+      keymap.of([
+        { key: "Enter", run: continueMarkup },
+        { key: "Backspace", run: deleteMarkupBackward },
+      ]),
+    ),
     keymap.of([...defaultKeymap, ...historyKeymap]),
-    markdown({ base: markdownLanguage }),
+    markdown({ base: markdownLanguage, addKeymap: false }),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ "aria-label": "本文" }),
     theme,
