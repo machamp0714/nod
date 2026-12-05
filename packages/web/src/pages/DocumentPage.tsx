@@ -152,15 +152,22 @@ export function DocumentPage() {
         </span>
       </PageHeader>
       <div className={s.content}>
-        <header className={s.header}>
-          <h1 className={s.title}>{doc.title}</h1>
-          <div className={s.meta}>
-            <Pill tone={KIND_TONES[doc.kind]}>{KIND_LABELS[doc.kind]}</Pill>
-            <span title={doc.createdAt}>作成日: {documentDate(doc.createdAt)}</span>
-          </div>
-        </header>
-        <LinkedIssues doc={doc} />
-        <DocumentBody doc={doc} />
+        <DocumentBody
+          doc={doc}
+          layout={(title, body) => (
+            <>
+              <header className={s.header}>
+                {title}
+                <div className={s.meta}>
+                  <Pill tone={KIND_TONES[doc.kind]}>{KIND_LABELS[doc.kind]}</Pill>
+                  <span title={doc.createdAt}>作成日: {documentDate(doc.createdAt)}</span>
+                </div>
+              </header>
+              <LinkedIssues doc={doc} />
+              {body}
+            </>
+          )}
+        />
       </div>
     </div>
   );

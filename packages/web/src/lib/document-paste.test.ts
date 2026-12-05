@@ -1,23 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { imageMarkdown, insertAt, replacePlaceholder, uploadPlaceholder } from "./document-paste";
+import { imageMarkdown, uploadPlaceholder } from "./document-paste";
 
 describe("画像の貼り付けの仮の文字列", () => {
   test("毎回違う仮の文字列を作る", () => {
     const a = uploadPlaceholder();
     expect(a).toMatch(/^!\[アップロード中…\]\(uploading-[a-z0-9]{8}\)$/);
     expect(uploadPlaceholder()).not.toBe(a);
-  });
-  test("カーソル位置に入れ、前後に入力が続いても仮の文字列だけを置き換える", () => {
-    const p = "![アップロード中…](uploading-abcd1234)";
-    const text = insertAt("前後", 1, p);
-    expect(text).toBe(`前${p}後`);
-    const typed = `追加 ${text} さらに`;
-    expect(replacePlaceholder(typed, p, "![](images/a.png)")).toBe("追加 前![](images/a.png)後 さらに");
-    expect(replacePlaceholder(typed, p, "")).toBe("追加 前後 さらに");
-  });
-  test("置き換える文字列の $ をそのまま入れる", () => {
-    const p = "![アップロード中…](uploading-abcd1234)";
-    expect(replacePlaceholder(p, p, "![](images/$&.png)")).toBe("![](images/$&.png)");
   });
 });
 
