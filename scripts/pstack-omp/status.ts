@@ -1,6 +1,7 @@
-// 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても、生成物や設定が無くても・読めなくても、
+// 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても・確かめられなくても、生成物や設定が無くても・読めなくても、
 // 例外で終わらずに表示する（OMP の設定の置き場を決められないとき（context.ts の userAgentDir）だけは、理由を出して止まる）。出すのは次のとおり。
-// - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が固定の記録と一致するかと、OMP の版。
+// - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が固定の記録と一致するかと、OMP の版（手元の版と、
+//   固定の記録の ompVersion の確かめた版。違えば、読み込みの判定が確かめた版の規則によるものだと添える。手元の版を確かめられなければ理由だけを出す）。
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
 //   cursor-team-kit/skills、skills.manualSkills に読み込む全スキルの名前（生成物の manifest の、生成したスキルの名前だけ）。
@@ -52,13 +53,17 @@ export function status(ctx: Context, cwd: string): string[] {
     lines.push(`  生成物 ${generated}: 元にした pin は固定の記録と一致しています（${ctx.pin.commit}）`);
   }
 
-  let version: string;
+  // 手元の OMP の版と、固定の記録の ompVersion（読み込みの判定と変換の規則を確かめた版）。読み込みの判定は手元の OMP に問い合わせず、
+  // 確かめた版の規則をまねたものなので、版が違えばそのことを添える。確かめられなければ理由だけを出し、違うとは言わない
+  const checked = ctx.pin.ompVersion;
   try {
-    version = readOmpVersion(ctx);
+    const version = readOmpVersion(ctx);
+    lines.push(
+      `  OMP の版: ${version}（確かめた版 ${checked}）${version === checked ? "" : `。確かめた版と違います。読み込みの判定は確かめた版 ${checked} の規則によるものです`}`,
+    );
   } catch (e) {
-    version = `確かめられません（${(e as Error).message}）`;
+    lines.push(`  OMP の版: 確かめられません（${(e as Error).message}）`);
   }
-  lines.push(`  OMP の版: ${version}（固定の記録 ${ctx.pin.ompVersion}）${version === ctx.pin.ompVersion ? "" : "。版が違います（sync は止まります）"}`);
 
   // 読み込む全スキルの名前は、生成したスキル（生成物の manifest）の名前だけ
   const generatedNames = manifest?.names ?? [];

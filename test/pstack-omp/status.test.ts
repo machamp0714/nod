@@ -91,14 +91,26 @@ const AGENT_CLASH = "エージェント poteto-agent。プロジェクトの定�
 const NO_TDD = "通常の omp のセッション: tdd は読み込まれません（通常の omp が読む置き場に tdd はありません）";
 
 describe("生成物・OMP の版・読み込みの設定", () => {
-  test("導入済みの OMP 19.4.1 がリポジトリの固定の記録と一致することを表示する", async () => {
+  test("導入済みの OMP 19.4.1 がリポジトリの固定の記録の確かめた版と同じなら、注記を付けずに表示する", async () => {
     const sb = sandbox();
     sb.omp("19.4.1");
 
     const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
 
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("  OMP の版: 19.4.1（固定の記録 19.4.1）\n");
+    expect(run.stdout).toContain("  OMP の版: 19.4.1（確かめた版 19.4.1）\n");
+    expect(run.stdout).not.toContain("確かめた版と違います");
+    expect(run.stdout).not.toContain("sync は止まります");
+  });
+
+  test("NOD_PSTACK_OMP_OMP_BIN が無ければ、PATH の omp で版を確かめる", async () => {
+    const sb = await synced();
+    sb.omp("19.3.7");
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_OMP_BIN: undefined, PATH: [join(sb.ompBin, ".."), process.env.PATH].join(":") } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("  OMP の版: 19.3.7（確かめた版 19.1.0）。");
   });
 
   test("global の設定ファイルから interrogate の専用ロールの値と問題を表示する", async () => {
@@ -180,7 +192,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin は固定の記録と一致しています（${sb.cloneHead()}）\n`);
-    expect(run.stdout).toContain("  OMP の版: 19.1.0（固定の記録 19.1.0）\n");
+    expect(run.stdout).toContain("  OMP の版: 19.1.0（確かめた版 19.1.0）\n");
     expect(run.stdout).toContain(
       `  OMP の設定 ${config}: 読み込みの設定が欠けています（extensions に ${sb.packageDir} がありません、` +
         `skills.customDirectories に ${sb.generated}/pstack/skills がありません、skills.customDirectories に ${sb.generated}/cursor-team-kit/skills がありません、` +
@@ -373,14 +385,74 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin（${old}）が固定の記録（${next}）と違います。bun scripts/pstack-omp/cli.ts sync をやり直してください\n`);
   });
 
-  test("OMP の版が固定の記録と違えば、そのことと sync が止まることを表示する", async () => {
-    const sb = await synced();
+  // OMP の版が確かめた版と違っても、版を確かめられなくても、読み込みの判定（3つの読み込みの設定、どの tdd が使われるか、
+  // interrogate と task の設定、プロジェクトの置き場の名前のぶつかり）を今のとおり出す。登録した上で、プロジェクトに poteto-agent を置いて確かめる
+  async function judged(): Promise<{ sb: Sandbox; project: string }> {
+    const sb = await withAgent();
+    register(sb);
+    const project = join(sb.root, "project");
+    mkdirSync(join(project, ".git"), { recursive: true });
+    put(join(project, ".omp", "agents", "poteto-agent.md"), "---\nname: poteto-agent\ndescription: test\n---\n\nproject\n");
+    return { sb, project };
+  }
+
+  function expectJudgments(sb: Sandbox, stdout: string, project: string): void {
+    expect(stdout).toContain(`OMP の設定 ${realpathSync(sb.configPath)}: 3つの読み込みの設定が揃っています`);
+    expect(stdout).toContain(`  ${REGISTERED}\n`);
+    expect(stdout).toContain(`どの tdd が使われるか:\n  ${NO_TDD}\n${pstackTddUsable(pstackTdd(sb))}`);
+    expect(stdout).toContain("  task.maxRecursionDepth: 1（未設定。OMP 19.4.1 の既定）。親から子までは起動できますが、子から孫は起動できません\n");
+    const real = realpathSync(project);
+    expect(projectSection(stdout, real)).toEqual([`  ${real}/.omp/agents/poteto-agent.md: ${AGENT_CLASH}`]);
+  }
+
+  test("OMP の版が確かめた版と違えば、読み込みの判定は確かめた版の規則によるものだと添え、sync が止まるとは表示せず、読み込みの判定を出す", async () => {
+    const { sb, project } = await judged();
     sb.omp("19.2.0");
 
-    const run = await sb.run("status");
+    const run = await sb.run("status", { cwd: project });
 
+    expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("  OMP の版: 19.2.0（固定の記録 19.1.0）。版が違います（sync は止まります）\n");
+    expect(run.stdout).toContain("  OMP の版: 19.2.0（確かめた版 19.1.0）。確かめた版と違います。読み込みの判定は確かめた版 19.1.0 の規則によるものです\n");
+    expect(run.stdout).not.toContain("sync は止まります");
+    expectJudgments(sb, run.stdout, project);
+  });
+
+  test.each([
+    {
+      label: "omp が壊れている",
+      prepare: (sb: Sandbox): Record<string, string> => {
+        sb.omp(null);
+        return {};
+      },
+      reason: (sb: Sandbox) => `  OMP の版: 確かめられません（OMP の版を確かめられません（${sb.ompBin} --version が 3 で終了）: omp: 壊れている）\n`,
+    },
+    {
+      label: "omp が無い",
+      prepare: (sb: Sandbox): Record<string, string> => ({ NOD_PSTACK_OMP_OMP_BIN: join(sb.root, "missing", "omp") }),
+      reason: (sb: Sandbox) => `  OMP の版: 確かめられません（OMP の版を確かめられません（${join(sb.root, "missing", "omp")} --version を起動できない）: `,
+    },
+    {
+      label: "omp --version の出力の形を読めない",
+      prepare: (sb: Sandbox): Record<string, string> => {
+        put(sb.ompBin, "#!/bin/sh\necho 'oh-my-pi 19.1.0'\n");
+        return {};
+      },
+      reason: (sb: Sandbox) => `  OMP の版: 確かめられません（OMP の版を読めません（${sb.ompBin} --version の出力: oh-my-pi 19.1.0））\n`,
+    },
+  ])("$label: OMP の版を確かめられない理由だけを表示し、版が違うとも sync が止まるとも表示せず、読み込みの判定を出す", async ({ prepare, reason }) => {
+    const { sb, project } = await judged();
+    const env = prepare(sb);
+
+    const run = await sb.run("status", { cwd: project, env });
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(reason(sb));
+    expect(run.stdout).not.toContain("版が違います");
+    expect(run.stdout).not.toContain("確かめた版と違います");
+    expect(run.stdout).not.toContain("sync は止まります");
+    expectJudgments(sb, run.stdout, project);
   });
 
   test.each([
