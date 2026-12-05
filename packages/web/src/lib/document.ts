@@ -28,17 +28,58 @@ export function parseDocumentId(raw: string): number | null {
   return /^[1-9]\d{0,14}$/.test(raw) ? Number(raw) : null;
 }
 
-// Document のタイトルは、省くとファイルの最初の「# 」見出しになる（spec）。
-// ページの <h1> と同じ見出しを本文の先頭に重ねて出さないよう、同じなら省く。
-export function stripLeadingTitle(content: string, title: string): string {
-  const lines = content.split(/\r?\n/);
-  const first = lines.findIndex((line) => line.trim() !== "");
-  // core の leadingTitle と同じ規則（# の後の空白は何文字でも・タブでもよく、前後の空白は無視する）
-  const heading = first < 0 ? undefined : /^#\s+(.+?)\s*$/.exec(lines[first] ?? "")?.[1]?.trim();
-  if (heading === undefined || heading !== title) return content;
-  const rest = lines.slice(first + 1);
-  while (rest.length > 0 && rest[0]?.trim() === "") rest.shift();
-  return rest.join("\n");
+// ファイルの先頭のタイトルの行と本文の分け方（NOD-225）。ページ上部のタイトルが先頭の `# 見出し` の行を受け持ち、
+// 本文のエディタにはその行を出さない。head は先頭の空行・見出しの行・その後の空行（本文の先頭に空行が並ばないように）で、
+// 見出しが無ければ空。head と body をつなぐと元のファイルにバイトどおり戻る。改行コード（LF・CRLF）はそのまま残す
+export interface LeadingTitle {
+  head: string;
+  title: string | null; // 見出しの文字。見出しが無ければ null（タイトルは表示だけにする）
+  body: string;
+}
+
+export function splitLeadingTitle(content: string): LeadingTitle {
+  const line = firstFilledLine(content);
+  const title = headingText(line.text);
+  if (title === null) return { head: "", title: null, body: content };
+  let end = line.end;
+  for (let next = lineAt(content, end); next.end > end && next.text.trim() === ""; next = lineAt(content, end)) end = next.end;
+  return { head: content.slice(0, end), title, body: content.slice(end) };
+}
+
+// head の見出しの行だけを `# <title>` に書き換える。title が空（空白だけ）か、今の見出しと同じなら head をそのまま返す
+// （書き方の揺れのある見出しの行もバイトどおり残す）。見出しの無い head（空）には行を足さない
+export function retitle(head: string, title: string): string {
+  const next = title.replace(/[\r\n]+/g, " ").trim();
+  const line = firstFilledLine(head);
+  const current = headingText(line.text);
+  if (current === null || next === "" || next === current) return head;
+  return `${head.slice(0, line.start)}# ${next}${head.slice(line.start + line.text.length)}`;
+}
+
+// head と本文をつなぐ。見出しだけで改行で終わるファイル（例: `# 題`）に本文を書いたときだけ、空行を1つ挟む
+export function joinLeadingTitle(head: string, body: string): string {
+  if (head === "" || body === "" || head.endsWith("\n")) return head + body;
+  const eol = head.includes("\r\n") || body.includes("\r\n") ? "\r\n" : "\n";
+  return `${head}${eol}${eol}${body}`;
+}
+
+// core の leadingTitle と同じ規則（# の後の空白は何文字でも・タブでもよく、前後の空白は無視する）
+function headingText(line: string): string | null {
+  return /^#\s+(.+?)\s*$/.exec(line)?.[1]?.trim() || null;
+}
+
+// 最初の空でない行。すべて空行ならファイルの末尾の空の行
+function firstFilledLine(content: string): { start: number; text: string; end: number } {
+  let line = lineAt(content, 0);
+  while (line.end > line.start && line.text.trim() === "") line = lineAt(content, line.end);
+  return line;
+}
+
+// start から始まる1行。text は改行コード（\n・\r\n）を含まず、end は改行コードの次（最後の行はファイルの末尾）
+function lineAt(content: string, start: number): { start: number; text: string; end: number } {
+  const nl = content.indexOf("\n", start);
+  if (nl < 0) return { start, text: content.slice(start), end: content.length };
+  return { start, text: content.slice(start, content[nl - 1] === "\r" ? nl - 1 : nl), end: nl + 1 };
 }
 
 // Document の本文の画像の src。.md からの相対パス（images/x.png・./images/x.png）だけを server の配信 URL にする。

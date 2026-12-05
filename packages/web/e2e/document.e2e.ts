@@ -9,16 +9,22 @@ test.use({ dataset: "issue-detail" });
 
 // 本文のエディタ（Markdown の原文を常に編集できる contenteditable）
 const bodyEditor = (page: Page) => page.getByRole("textbox", { name: "本文" });
+// ページ上部のタイトルの入力（h1 の中の contenteditable）
+const titleInput = (page: Page) => page.getByRole("textbox", { name: "タイトル" });
+// spec の Document のタイトル（ファイルの先頭の # 見出し）
+const TITLE = "検索 API の高速化 設計";
 // SPEC_BODY の「## 目的」の段落の1行目と2行目
 const LINE = "/search の p95 を 200ms 以下にする。";
 const NEXT_LINE = "計測は本番相当のデータで行う。";
 
 test("Document はタイトル、パス、本文を描画した見た目で出す", async ({ page }) => {
   await page.goto(`/documents/${DOC.spec}`);
-  await expect(page.getByRole("heading", { level: 1, name: "検索 API の高速化 設計" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "検索 API の高速化 設計" })).toHaveCount(1);
+  await expect(page.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+  await expect(page.getByRole("heading", { name: TITLE })).toHaveCount(1);
   await expect(page.getByText(SPEC_FILE, { exact: false })).toBeVisible();
   const editor = bodyEditor(page);
+  // ファイルの先頭のタイトルの行は、ページ上部のタイトルが受け持ち、本文には重ねて出さない（NOD-225）
+  await expect(editor).not.toContainText(TITLE);
   // フォーカスが無いときは、見出しや箇条書きの記号を隠して描画した見た目で出す
   await expect(editor.getByText("方針", { exact: true })).toBeVisible();
   await expect(editor).not.toContainText("## 方針");
@@ -36,6 +42,8 @@ test("ファイルが見つからない Document はタイトルと「ファイ�
   await expect(page.getByRole("heading", { level: 1, name: "nod 設計" })).toBeVisible();
   await expect(page.getByText(MISSING_FILE, { exact: false })).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("ファイルが見つかりません");
+  // タイトルは表示だけで、編集できない
+  await expect(titleInput(page)).toHaveCount(0);
 });
 
 test("Issue 詳細から Document に移り、再読み込みしても同じ画面が出る", async ({ page }) => {
@@ -166,17 +174,6 @@ test.describe("本文の編集", () => {
     await expect(page.locator("body")).toHaveAttribute("data-save-prevented", "true");
   });
 
-  test("本文の先頭の見出しを直して保存すると、タイトルが追従する", async ({ page, nod }) => {
-    const original = readSpec(nod);
-    await page.goto(`/documents/${DOC.spec}`);
-    // カーソルの無い見出しは # を隠して描画しているので、見出しの文字の右端をクリックする
-    await clickLineEnd(page, "検索 API の高速化 設計");
-    await page.keyboard.type(" 改");
-    await bodyEditor(page).blur();
-    await expect(page.getByRole("heading", { level: 1, name: "検索 API の高速化 設計 改" })).toBeVisible();
-    expect(readSpec(nod)).toBe(original.replace("# 検索 API の高速化 設計", "# 検索 API の高速化 設計 改"));
-  });
-
   test("Cmd+Z（Ctrl+Z）で入力を戻せ、保存済みのファイルからも消える", async ({ page, nod }) => {
     const original = readSpec(nod);
     await page.goto(`/documents/${DOC.spec}`);
@@ -257,11 +254,167 @@ test.describe("本文の編集", () => {
   });
 });
 
+// NOD-225：ページ上部のタイトルはその場で編集し、ファイルの最初の空でない行の # 見出しに書き戻す
+test.describe("タイトルの編集", () => {
+  test("タイトルをクリックした位置にそのまま入力でき、ファイルの見出しの行だけが書き換わり、ページと一覧のタイトルも変わる", async ({ page, nod }) => {
+    // 見出しの書き方の揺れ（先頭の空行、# の後のタブ、行末の空白、見出しの後の2つの空行）
+    const varied = `\n#\t${TITLE}  \n\n${readSpec(nod).slice(`# ${TITLE}\n`.length)}`;
+    writeFileSync(specPath(nod), varied);
+    await page.goto(`/documents/${DOC.spec}`);
+    const title = titleInput(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toHaveAccessibleName(TITLE);
+    await expect(title).toHaveText(TITLE);
+    // 本文のエディタには先頭のタイトルの行を出さない
+    await expect(bodyEditor(page)).not.toContainText(TITLE);
+    // タイトルから main までの各要素の見た目と位置
+    const look = () =>
+      title.evaluate((el) => {
+        const rows: string[] = [];
+        for (let e: Element | null = el; e && e.tagName !== "MAIN"; e = e.parentElement) {
+          const c = getComputedStyle(e);
+          const r = e.getBoundingClientRect();
+          rows.push([c.outlineStyle, c.borderTopWidth, c.borderBottomWidth, c.boxShadow, c.backgroundColor, c.fontSize, c.fontWeight, c.padding, r.x, r.y, r.width, r.height].join("|"));
+        }
+        return rows;
+      });
+    const before = await look();
+    expect(before[0]).toContain("|26px|600|");
+
+    // 「高速化」の直前をクリックして入力する。フォームに切り替えず、見た目も変えない
+    await clickBeforeChar(page, title, TITLE.indexOf("高速化"));
+    await expect(title).toBeFocused();
+    expect(await look()).toEqual(before);
+    await expect(page.locator("input, textarea")).toHaveCount(0);
+    await page.keyboard.type("超");
+    const renamed = "検索 API の超高速化 設計";
+    // 入力が止まると自動で保存し、ファイルの最初の空でない行だけを # <新しいタイトル> にする
+    await expect.poll(() => readSpec(nod)).toBe(varied.replace(`#\t${TITLE}  `, `# ${renamed}`));
+    await expect(heading).toHaveAccessibleName(renamed);
+    // 保存の応答で Document のタイトルが変わっても、入力中の値を置き換えない
+    await expect(title).toBeFocused();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" 改");
+    await expect(title).toHaveText(`${renamed} 改`);
+    // Enter は改行せずに編集を終え、すぐ保存する
+    await page.keyboard.press("Enter");
+    await expect(title).not.toBeFocused();
+    await expect(title).toHaveText(`${renamed} 改`);
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(varied.replace(`#\t${TITLE}  `, `# ${renamed} 改`));
+    await expect(heading).toHaveAccessibleName(`${renamed} 改`);
+
+    await page.reload();
+    await expect(titleInput(page)).toHaveText(`${renamed} 改`);
+    await expect(bodyEditor(page)).not.toContainText(renamed);
+    await page.getByRole("link", { name: "Documents", exact: true }).first().click();
+    await expect(page.getByRole("row").filter({ hasText: `${renamed} 改` })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: TITLE })).toHaveCount(0);
+  });
+
+  test("タイトルと本文を続けて直すと、Cmd+S（Ctrl+S）で両方が1つのファイルに保存される", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    await page.evaluate(() => {
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "s") document.body.dataset.savePrevented = String(e.defaultPrevented);
+      });
+    });
+    const title = titleInput(page);
+    await clickBeforeChar(page, title, TITLE.indexOf("設計"));
+    await page.keyboard.type("新");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(`# ${TITLE}`, "# 検索 API の高速化 新設計"));
+    await expect(page.locator("body")).toHaveAttribute("data-save-prevented", "true");
+    await page.keyboard.type("しい");
+    await clickLineEnd(page, LINE);
+    await page.keyboard.type("（追記）");
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect
+      .poll(() => readSpec(nod), IMMEDIATE)
+      .toBe(original.replace(`# ${TITLE}`, "# 検索 API の高速化 新しい設計").replace(LINE, `${LINE}（追記）`));
+  });
+
+  test("日本語の変換中の Enter・Esc では編集を終えず、改行もしない", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    const title = titleInput(page);
+    await title.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("変換");
+    for (const key of ["Escape", "Enter"]) {
+      await title.evaluate((el, k) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, isComposing: true, bubbles: true, cancelable: true })), key);
+    }
+    await expect(title).toBeFocused();
+    await expect(title).toHaveText(`${TITLE}変換`);
+    await title.blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(original.replace(`# ${TITLE}`, `# ${TITLE}変換`));
+  });
+
+  test("タイトルを空にしても待つだけでは戻さず保存もせず、空のまま離れると最後に保存したタイトルに戻り、本文の変更は保存される", async ({ page, nod }) => {
+    const original = readSpec(nod);
+    await page.goto(`/documents/${DOC.spec}`);
+    const title = titleInput(page);
+    // まずタイトルを「新しい題」にして保存する
+    await title.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("新しい題");
+    await page.keyboard.press("Enter");
+    const saved = original.replace(`# ${TITLE}`, "# 新しい題");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(saved);
+
+    // 空にして自動保存の待ち時間を過ぎても、入力を戻さず、空のタイトルを保存しない
+    await title.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.waitForTimeout(1_500);
+    await expect(title).toHaveText("");
+    await expect(title).toBeFocused();
+    expect(readSpec(nod)).toBe(saved);
+    // 空のまま本文へ移ると、最後に保存したタイトルに戻り、見出しの行は変わらない。本文の変更は保存する
+    await clickLineEnd(page, LINE);
+    await expect(title).toHaveText("新しい題");
+    await page.keyboard.type("（本文）");
+    await bodyEditor(page).blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe(saved.replace(LINE, `${LINE}（本文）`));
+
+    // 空のまま Enter で終えても同じ
+    await title.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await expect(title).not.toBeFocused();
+    await expect(title).toHaveText("新しい題");
+    await page.waitForTimeout(1_500);
+    expect(readSpec(nod)).toBe(saved.replace(LINE, `${LINE}（本文）`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("新しい題");
+  });
+
+  test("先頭に # 見出しの無いファイルでは、タイトルは表示だけで、ファイルに行を足さない", async ({ page, nod }) => {
+    for (const content of ["", "\n\n", "## 目的\n\n本文\n", "#見出し\n\n本文\n", "前書き\n\n# 設計\n"]) {
+      writeFileSync(specPath(nod), content);
+      await page.goto(`/documents/${DOC.spec}`);
+      // タイトルは Document のタイトル（ファイルの見出しが無いので登録したときのもの）を出す
+      await expect(page.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+      await expect(bodyEditor(page)).toBeVisible();
+      await expect(titleInput(page)).toHaveCount(0);
+    }
+    // 見出しの無いファイルの先頭の行も本文に出し、本文の編集はその位置に入る
+    await expect(bodyEditor(page)).toContainText("前書き");
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.keyboard.type("足さない");
+    await clickLineEnd(page, "前書き");
+    await page.keyboard.type("（追記）");
+    await bodyEditor(page).blur();
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("前書き（追記）\n\n# 設計\n");
+    await expect(page.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+  });
+});
+
 test.describe("本文の編集の競合", () => {
   test.use({ allowedConsoleErrors: [/status of 409/] });
 
   test("ほかで書き換えられていたら入力を残して「読み直す」を出し、読み直すと最新の mtime で保存できる", async ({ page, nod }) => {
-    const external = "# 検索 API の高速化 設計\n\nほかの変更\n";
+    const external = "# 外で直した題\n\nほかの変更\n";
     let puts = 0;
     page.on("request", (req) => {
       if (req.method() === "PUT" && req.url().endsWith(`/api/documents/${DOC.spec}/content`)) puts++;
@@ -293,10 +446,18 @@ test.describe("本文の編集の競合", () => {
     await expect(page.getByRole("alert")).toHaveText("ファイルがほかで変更されています。読み直してください");
     expect(readSpec(nod)).toBe(external);
 
+    // タイトルの入力も、失敗の後は送り直さない
+    await titleInput(page).click();
+    await page.keyboard.type("私の題");
     await page.getByRole("button", { name: "読み直す" }).click();
+    expect(puts).toBe(failed + 1);
     await expect(editor).toContainText("ほかの変更");
     await expect(editor).not.toContainText("私の入力");
     await expect(page.getByRole("alert")).toHaveCount(0);
+    // 読み直すとタイトルの入力も破棄し、ファイルの見出しをタイトルに出して、本文には重ねない
+    await expect(titleInput(page)).toHaveText("外で直した題");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("外で直した題");
+    await expect(editor).not.toContainText("外で直した題");
     // 読み直す前の入力には Cmd+Z で戻らない
     await page.keyboard.press("ControlOrMeta+z");
     await expect(editor).not.toContainText("私の入力");
@@ -304,7 +465,7 @@ test.describe("本文の編集の競合", () => {
     await clickLineEnd(page, "ほかの変更");
     await page.keyboard.type("と読み直した後の変更");
     await page.keyboard.press("ControlOrMeta+s");
-    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 検索 API の高速化 設計\n\nほかの変更と読み直した後の変更\n");
+    await expect.poll(() => readSpec(nod), IMMEDIATE).toBe("# 外で直した題\n\nほかの変更と読み直した後の変更\n");
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 });

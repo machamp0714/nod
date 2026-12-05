@@ -1,12 +1,13 @@
 import { Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { apiFetch } from "../../api/client";
 import { errorMessage } from "../../api/errors";
 import { uploadDocumentAsset, useUpdateDocumentContent } from "../../api/hooks/document";
 import { queryKeys } from "../../api/query-keys";
 import type { DocumentDetail } from "../../api/types";
+import { joinLeadingTitle, retitle, splitLeadingTitle } from "../../lib/document";
 import { imageMarkdown, uploadPlaceholder } from "../../lib/document-paste";
 import s from "../../pages/document.module.css";
 import { Button, Icon } from "../ui";
@@ -19,34 +20,66 @@ const imagesOf = (data: DataTransfer | null) => Array.from(data?.files ?? []).fi
 // dragover の時点では files が空なので、ファイルを運んでいるかを types で見る
 const carriesFiles = (data: DataTransfer | null) => data?.types.includes("Files") ?? false;
 
-// 本文。ファイルが見つからなければエディタを出さない（無いファイルを作り直さない）
-export function DocumentBody({ doc }: { doc: DocumentDetail }) {
+// ページ上部のタイトルと本文をページの並び（layout）に渡す。ファイルの先頭の `# 見出し` の行はタイトルが受け持ち、
+// 本文のエディタには出さない。ファイルが見つからなければタイトルは表示だけにし、エディタを出さない（無いファイルを作り直さない）
+export function DocumentBody({ doc, layout }: { doc: DocumentDetail; layout: (title: ReactNode, body: ReactNode) => ReactNode }) {
   if (doc.content === null || doc.mtime === null) {
-    return (
+    return layout(
+      <h1 className={s.title}>{doc.title}</h1>,
       <div className={s.missing} role="status">
         <Icon name="circle-alert" />
         ファイルが見つかりません
-      </div>
+      </div>,
     );
   }
-  return <EditableBody key={doc.id} id={doc.id} content={doc.content} mtime={doc.mtime} />;
+  return <EditableBody key={doc.id} id={doc.id} title={doc.title} content={doc.content} mtime={doc.mtime} layout={layout} />;
 }
 
-// 本文を Markdown の原文のまま常に編集でき、自動・blur・Cmd/Ctrl+S で保存する（NOD-225）。
+// タイトルと本文を常に編集でき、自動・blur・Cmd/Ctrl+S で1つのファイルの中身として保存する（NOD-225）。
 // 原文は開いたときと「読み直す」でだけ入れ、保存の応答などで Document の詳細が変わっても入れ直さない
-function EditableBody({ id, content, mtime }: { id: number; content: string; mtime: number }) {
+function EditableBody({
+  id,
+  title,
+  content,
+  mtime,
+  layout,
+}: {
+  id: number;
+  title: string;
+  content: string;
+  mtime: number;
+  layout: (title: ReactNode, body: ReactNode) => ReactNode;
+}) {
   const queryClient = useQueryClient();
   const update = useUpdateDocumentContent(id);
   const editor = useRef<DocumentEditorHandle | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [file] = useState(() => splitLeadingTitle(content));
+  // ファイルの先頭のタイトルの行（と前後の空行）。最後に保存が確定した形で、空のタイトルの間はこの見出しのまま保存する
+  const savedHead = useRef(file.head);
+  const readHead = useRef(file.head); // 送信中の中身の頭。保存が確定したら savedHead にする
+  const titleField = useRef<HTMLSpanElement | null>(null);
+  const titleComposing = useRef(false);
+  // ファイルの見出しの文字（null は見出しが無く、タイトルを表示だけにする）。version は読み直しでタイトルの入力を作り直すため
+  const [heading, setHeading] = useState({ title: file.title, version: 0 });
   const [saver] = useState(
     () =>
       new DocumentSaver({
         base: { content, mtime },
-        read: () => editor.current?.view.state.doc.toString() ?? null,
-        composing: () => editor.current?.view.composing ?? false,
-        send: (body) => update.mutateAsync(body),
+        read: () => {
+          const view = editor.current?.view;
+          if (!view) return null;
+          readHead.current = retitle(savedHead.current, titleField.current?.textContent ?? "");
+          return joinLeadingTitle(readHead.current, view.state.doc.toString());
+        },
+        composing: () => (editor.current?.view.composing ?? false) || titleComposing.current,
+        send: async (body) => {
+          const head = readHead.current;
+          const saved = await update.mutateAsync(body);
+          savedHead.current = head;
+          return saved;
+        },
         report: setFailure,
       }),
   );
@@ -154,12 +187,31 @@ function EditableBody({ id, content, mtime }: { id: number; content: string; mti
     queryClient.setQueryData(queryKeys.document(id), d);
     // ファイルが無くなっていれば、DocumentBody が「ファイルが見つかりません」に切り替える
     if (d.content === null || d.mtime === null || !editor.current) return;
-    editor.current.replace(d.content);
+    const next = splitLeadingTitle(d.content);
+    editor.current.replace(next.body);
+    savedHead.current = next.head;
+    setHeading((h) => ({ title: next.title, version: h.version + 1 }));
     saver.replaced({ content: d.content, mtime: d.mtime });
     editor.current.view.focus();
   }
 
-  return (
+  // 見出しの無いファイルではタイトルは表示だけ（行を足さない）。見出しがあれば、ファイルの見出しの文字を編集できるように出す
+  const titleNode =
+    heading.title === null ? (
+      <h1 className={s.title}>{title}</h1>
+    ) : (
+      <EditableTitle
+        key={heading.version}
+        initial={heading.title}
+        field={titleField}
+        composing={titleComposing}
+        saver={saver}
+        savedTitle={() => splitLeadingTitle(savedHead.current).title ?? ""}
+      />
+    );
+
+  return layout(
+    titleNode,
     <div
       className={s.body}
       onDragOver={(e) => {
@@ -173,7 +225,7 @@ function EditableBody({ id, content, mtime }: { id: number; content: string; mti
         if (files.length > 0) addImages(files, false);
       }}
     >
-      <DocumentEditor initialContent={content} extensions={extensions} handleRef={editor} />
+      <DocumentEditor initialContent={file.body} extensions={extensions} handleRef={editor} />
       {uploadError && (
         <div className={s.editError}>
           <p role="alert" className={s.error}>
@@ -194,6 +246,70 @@ function EditableBody({ id, content, mtime }: { id: number; content: string; mti
           </Button>
         </div>
       )}
-    </div>
+    </div>,
+  );
+}
+
+// ページ上部のタイトル。h1 の文字をその場で編集し（フォームに切り替えない）、本文と同じ saver で保存する。
+// 改行は入れさせず、Enter で編集を終える。文字は作ったときにだけ入れ、保存の応答で Document のタイトルが変わっても
+// 入力中の値を置き換えない。空（空白だけ）のまま編集を終えたら、最後に保存したタイトルに戻す
+function EditableTitle({
+  initial,
+  field,
+  composing,
+  saver,
+  savedTitle,
+}: {
+  initial: string;
+  field: React.RefObject<HTMLSpanElement | null>;
+  composing: React.RefObject<boolean>;
+  saver: DocumentSaver;
+  savedTitle: () => string;
+}) {
+  useLayoutEffect(() => {
+    if (field.current) field.current.textContent = initial;
+  }, [field, initial]);
+
+  return (
+    <h1 className={s.title}>
+      <span
+        ref={field}
+        className={s.titleField}
+        role="textbox"
+        aria-label="タイトル"
+        contentEditable="plaintext-only"
+        suppressContentEditableWarning
+        spellCheck={false}
+        onInput={() => saver.changed()}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={() => {
+          composing.current = false;
+        }}
+        onKeyDown={(e) => {
+          // 日本語の変換中の Enter・Esc などは変換の操作。編集の終わりや保存に使わない
+          if (e.nativeEvent.isComposing || composing.current) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+            e.preventDefault(); // ブラウザの保存の画面を出さない
+            void saver.flush("explicit");
+          }
+        }}
+        onPaste={(e) => {
+          // 改行を含む文字は1行にして入れる（タイトルの行を分けない）
+          const text = e.clipboardData.getData("text/plain");
+          if (!/[\r\n]/.test(text)) return;
+          e.preventDefault();
+          document.execCommand("insertText", false, text.replace(/[\r\n]+/g, " "));
+        }}
+        onBlur={(e) => {
+          if ((e.currentTarget.textContent ?? "").trim() === "") e.currentTarget.textContent = savedTitle();
+          void saver.flush("blur");
+        }}
+      />
+    </h1>
   );
 }
