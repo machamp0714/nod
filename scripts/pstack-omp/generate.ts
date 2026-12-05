@@ -89,10 +89,6 @@ export function readManifest(dir: string): Manifest | undefined {
   }
 }
 
-export function samePin(a: Pin, b: Pin): boolean {
-  return a.repository === b.repository && a.commit === b.commit && a.pstackVersion === b.pstackVersion && a.ompVersion === b.ompVersion;
-}
-
 export function generate(ctx: Context, upstreamDir: string): Generated {
   const upstreamSkills = findSkills(upstreamDir);
   const transform = readTransform(ctx.transformDir);

@@ -373,7 +373,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).not.toContain(REGISTERED);
   });
 
-  test("生成物の元にした pin が固定の記録と違えば、sync のやり直しを案内する", async () => {
+  test("生成物の元にした pin が固定の記録と commit で違えば、違う項目の名前と両方の値を出し、sync のやり直しを案内する", async () => {
     const sb = await synced();
     const old = sb.cloneHead();
     const next = sb.commit("0.15.47");
@@ -382,7 +382,40 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     const run = await sb.run("status");
 
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin（${old}）が固定の記録（${next}）と違います。bun scripts/pstack-omp/cli.ts sync をやり直してください\n`);
+    expect(run.stdout).toContain(
+      `  生成物 ${sb.generated}: 元にした pin が固定の記録と違います（commit: 生成物 ${old}、固定の記録 ${next}。pstackVersion: 生成物 0.15.46、固定の記録 0.15.47）。` +
+        "bun scripts/pstack-omp/cli.ts sync をやり直してください\n",
+    );
+    expect(run.stdout).not.toContain("repository:");
+    expect(run.stdout).not.toContain("一致しています");
+  });
+
+  test("生成物の元にした pin が固定の記録と pstackVersion だけで違えば、その項目の名前と両方の値だけを出し、sync のやり直しを案内する", async () => {
+    const sb = await synced();
+    sb.pin({ pstackVersion: "0.15.45" });
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `  生成物 ${sb.generated}: 元にした pin が固定の記録と違います（pstackVersion: 生成物 0.15.46、固定の記録 0.15.45）。bun scripts/pstack-omp/cli.ts sync をやり直してください\n`,
+    );
+    expect(run.stdout).not.toContain("commit:");
+    expect(run.stdout).not.toContain("repository:");
+  });
+
+  test("生成物の元にした pin が固定の記録と ompVersion だけで違えば、一致と出し、その違いもやり直しの案内も出さない", async () => {
+    const sb = await synced();
+    sb.pin({ ompVersion: "19.2.1" });
+    sb.omp("19.2.1");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin は固定の記録と一致しています（${sb.cloneHead()}）\n`);
+    expect(run.stdout).not.toContain("ompVersion");
+    expect(run.stdout).not.toContain("19.1.0");
+    expect(run.stdout).not.toContain("やり直してください");
   });
 
   // OMP の版が確かめた版と違っても、版を確かめられなくても、読み込みの判定（3つの読み込みの設定、どの tdd が使われるか、

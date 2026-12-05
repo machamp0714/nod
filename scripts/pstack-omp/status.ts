@@ -1,6 +1,7 @@
 // 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても・確かめられなくても、生成物や設定が無くても・読めなくても、
 // 例外で終わらずに表示する（OMP の設定の置き場を決められないとき（context.ts の userAgentDir）だけは、理由を出して止まる）。出すのは次のとおり。
-// - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が固定の記録と一致するかと、OMP の版（手元の版と、
+// - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が、上流の3項目（repository・commit・pstackVersion）で
+//   固定の記録と一致するか（違えば、違う項目ごとに項目の名前と両方の値。ompVersion は生成物の中身に関わらないので比べない）と、OMP の版（手元の版と、
 //   固定の記録の ompVersion の確かめた版。違えば、読み込みの判定が確かめた版の規則によるものだと添える。手元の版を確かめられなければ理由だけを出す）。
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
@@ -23,14 +24,16 @@
 import { basename, resolve } from "node:path";
 import { INTERROGATE_ROUTES, parseInterrogateRoleValue } from "../../omp/content/interrogate/roles";
 import { globalConfigPath, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
-import { type Context, readOmpVersion, userAgentDir } from "./context";
-import { generatedDir, readManifest, samePin, skillDirs } from "./generate";
+import { type Context, type Pin, readOmpVersion, userAgentDir } from "./context";
+import { generatedDir, readManifest, skillDirs } from "./generate";
 import { bareSkill, findRepoRoot, normalOmpSkills, type OmpSkills } from "./omp-skills";
 import { type Definition, expand, packageAgents, projectAgents, real, within } from "./places";
 
 const SYNC = "bun scripts/pstack-omp/cli.ts sync";
 // 上流の pstack の tdd のディレクトリ（manifest の改名の元）
 const PSTACK_TDD = "pstack/skills/tdd";
+// 生成物の pin と固定の記録を比べる項目（sync が取得して生成する上流）。ompVersion は生成物の中身に関わらないので比べない
+const UPSTREAM_PIN: (keyof Pin)[] = ["repository", "commit", "pstackVersion"];
 
 // 利用者が一度だけ登録する3つの読み込みの設定の値
 interface Loading {
@@ -47,10 +50,15 @@ export function status(ctx: Context, cwd: string): string[] {
   const manifest = readManifest(generated);
   if (manifest === undefined) {
     lines.push(`  生成物 ${generated}: ありません（${SYNC} で作ります）`);
-  } else if (!samePin(manifest.pin, ctx.pin)) {
-    lines.push(`  生成物 ${generated}: 元にした pin（${manifest.pin.commit}）が固定の記録（${ctx.pin.commit}）と違います。${SYNC} をやり直してください`);
   } else {
-    lines.push(`  生成物 ${generated}: 元にした pin は固定の記録と一致しています（${ctx.pin.commit}）`);
+    const differences = UPSTREAM_PIN.filter((key) => manifest.pin[key] !== ctx.pin[key]).map(
+      (key) => `${key}: 生成物 ${manifest.pin[key]}、固定の記録 ${ctx.pin[key]}`,
+    );
+    if (differences.length > 0) {
+      lines.push(`  生成物 ${generated}: 元にした pin が固定の記録と違います（${differences.join("。")}）。${SYNC} をやり直してください`);
+    } else {
+      lines.push(`  生成物 ${generated}: 元にした pin は固定の記録と一致しています（${ctx.pin.commit}）`);
+    }
   }
 
   // 手元の OMP の版と、固定の記録の ompVersion（読み込みの判定と変換の規則を確かめた版）。読み込みの判定は手元の OMP に問い合わせず、
