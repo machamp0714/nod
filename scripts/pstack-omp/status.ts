@@ -1,6 +1,12 @@
-// 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても、生成物や設定が無くても・読めなくても、
+// 状態の表示。読むだけで、OMP の設定の置き場にもデータ置き場にも何も書かない。OMP の版が違っても・確かめられなくても、生成物や設定が無くても・読めなくても、
 // 例外で終わらずに表示する（OMP の設定の置き場を決められないとき（context.ts の userAgentDir）だけは、理由を出して止まる）。出すのは次のとおり。
-// - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が固定の記録と一致するかと、OMP の版。
+// - 生成物（固定の生成先 <データ置き場>/pstack-omp/generated の manifest.json）の元にした pin が、上流の3項目（repository・commit・pstackVersion）で
+//   固定の記録と一致するか（違えば、違う項目ごとに項目の名前と両方の値。ompVersion は生成物の中身に関わらないので比べない）と、元にした変換の入力
+//   （rules.yml・denylist.yml・forks.yml と全文差し替えの各項目の本文）の manifest に記録した指紋が、今の変換の入力と一致するか（ファイルごとに比べ、違えば、
+//   違うファイルの名前。記録が無い・形が正しくない・今の入力を読めないファイルと、今の forks.yml が宣言する差し替えのうち manifest に項目の記録が無いものは、
+//   一致とも違うとも言わずに理由を出す。分かるのは記録した入力との差だけで、変換のプログラムの
+//   変更や生成物を手で書き換えたことは分からない）と、OMP の版（手元の版と、固定の記録の ompVersion の確かめた版。違えば、読み込みの判定が
+//   確かめた版の規則によるものだと添える。手元の版を確かめられなければ理由だけを出す）。
 // - OMP が global の設定として読むファイル（config.yml、無ければ config.yaml）に、利用者が一度だけ手で登録する3つの読み込みの設定が揃っているか:
 //   extensions に OMP 向けのディレクトリ（既定は nod のリポジトリの omp/content）、skills.customDirectories に生成先の pstack/skills と
 //   cursor-team-kit/skills、skills.manualSkills に読み込む全スキルの名前（生成物の manifest の、生成したスキルの名前だけ）。
@@ -19,17 +25,21 @@
 //   手前までの祖先も読む）、エージェント定義は OMP と同じく実行したディレクトリから遡って最も近い .omp/agents（places.ts の projectAgents））
 //   にある、OMP 向けのディレクトリのエージェント定義（poteto-agent）や生成したスキルと同じ名前のもの。置き場の定義やスキルのファイルが在るのに
 //   読めなければ、名前を確かめられないことをそのファイルごとに出す。
-import { basename, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { INTERROGATE_ROUTES, parseInterrogateRoleValue } from "../../omp/content/interrogate/roles";
 import { globalConfigPath, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
-import { type Context, readOmpVersion, userAgentDir } from "./context";
-import { generatedDir, readManifest, samePin, skillDirs } from "./generate";
+import { type Context, type Pin, readOmpVersion, userAgentDir } from "./context";
+import { generatedDir, readManifest, skillDirs } from "./generate";
 import { bareSkill, findRepoRoot, normalOmpSkills, type OmpSkills } from "./omp-skills";
 import { type Definition, expand, packageAgents, projectAgents, real, within } from "./places";
+import { readTransform, sha256 } from "./transform";
 
 const SYNC = "bun scripts/pstack-omp/cli.ts sync";
 // 上流の pstack の tdd のディレクトリ（manifest の改名の元）
 const PSTACK_TDD = "pstack/skills/tdd";
+// 生成物の pin と固定の記録を比べる項目（sync が取得して生成する上流）。ompVersion は生成物の中身に関わらないので比べない
+const UPSTREAM_PIN: (keyof Pin)[] = ["repository", "commit", "pstackVersion"];
 
 // 利用者が一度だけ登録する3つの読み込みの設定の値
 interface Loading {
@@ -46,19 +56,56 @@ export function status(ctx: Context, cwd: string): string[] {
   const manifest = readManifest(generated);
   if (manifest === undefined) {
     lines.push(`  生成物 ${generated}: ありません（${SYNC} で作ります）`);
-  } else if (!samePin(manifest.pin, ctx.pin)) {
-    lines.push(`  生成物 ${generated}: 元にした pin（${manifest.pin.commit}）が固定の記録（${ctx.pin.commit}）と違います。${SYNC} をやり直してください`);
   } else {
-    lines.push(`  生成物 ${generated}: 元にした pin は固定の記録と一致しています（${ctx.pin.commit}）`);
+    const differences = UPSTREAM_PIN.filter((key) => manifest.pin[key] !== ctx.pin[key]).map(
+      (key) => `${key}: 生成物 ${manifest.pin[key]}、固定の記録 ${ctx.pin[key]}`,
+    );
+    if (differences.length > 0) {
+      lines.push(`  生成物 ${generated}: 元にした pin が固定の記録と違います（${differences.join("。")}）。${SYNC} をやり直してください`);
+    } else {
+      lines.push(`  生成物 ${generated}: 元にした pin は固定の記録と一致しています（${ctx.pin.commit}）`);
+    }
+    // 元にした変換の入力の指紋と、今の変換の入力。同じファイルの記録が複数あれば（同じ本文を使う差し替え）、それぞれを比べ、名前は一度だけ出す
+    const changed = new Set<string>();
+    const uncompared = [...manifest.unrecorded];
+    const current = new Map<string, string | undefined>();
+    for (const { path, sha256: recorded } of manifest.inputs) {
+      if (!current.has(path)) {
+        try {
+          current.set(path, sha256(readFileSync(join(ctx.transformDir, path))));
+        } catch (e) {
+          current.set(path, undefined);
+          uncompared.push(`${path} を読めません: ${(e as Error).message}`);
+        }
+      }
+      const now = current.get(path);
+      if (now !== undefined && now !== recorded) changed.add(path);
+    }
+    // 今の forks.yml が宣言する差し替えのうち、manifest に項目の記録が無いもの（forks の記録そのものが無ければ、その理由は既にある）
+    if (manifest.forked !== undefined) {
+      for (const fork of readTransform(ctx.transformDir).forks ?? []) {
+        if (!manifest.forked.has(fork.path)) {
+          uncompared.push(`manifest.json に全文差し替え ${fork.path} の本文${fork.body === undefined ? "" : `（${fork.body.path}）`}の指紋がありません`);
+        }
+      }
+    }
+    const input = `  変換の入力 ${ctx.transformDir}: 生成物の元にした入力と`;
+    if (changed.size > 0) lines.push(`${input}違います（${[...changed].join("、")}）。${SYNC} をやり直してください`);
+    if (uncompared.length > 0) lines.push(`${input}比べられません（${uncompared.join("。")}）`);
+    if (changed.size === 0 && uncompared.length === 0) lines.push(`${input}一致しています`);
   }
 
-  let version: string;
+  // 手元の OMP の版と、固定の記録の ompVersion（読み込みの判定と変換の規則を確かめた版）。読み込みの判定は手元の OMP に問い合わせず、
+  // 確かめた版の規則をまねたものなので、版が違えばそのことを添える。確かめられなければ理由だけを出し、違うとは言わない
+  const checked = ctx.pin.ompVersion;
   try {
-    version = readOmpVersion(ctx);
+    const version = readOmpVersion(ctx);
+    lines.push(
+      `  OMP の版: ${version}（確かめた版 ${checked}）${version === checked ? "" : `。確かめた版と違います。読み込みの判定は確かめた版 ${checked} の規則によるものです`}`,
+    );
   } catch (e) {
-    version = `確かめられません（${(e as Error).message}）`;
+    lines.push(`  OMP の版: 確かめられません（${(e as Error).message}）`);
   }
-  lines.push(`  OMP の版: ${version}（固定の記録 ${ctx.pin.ompVersion}）${version === ctx.pin.ompVersion ? "" : "。版が違います（sync は止まります）"}`);
 
   // 読み込む全スキルの名前は、生成したスキル（生成物の manifest）の名前だけ
   const generatedNames = manifest?.names ?? [];

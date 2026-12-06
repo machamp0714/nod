@@ -1,15 +1,16 @@
 // pstack を OMP 向けに使う道具の入口。
 // 使い方: bun scripts/pstack-omp/cli.ts <サブコマンド>
 //   sync    固定の記録（pin.json）どおりに上流を nod のデータ置き場へ取得し、続けて OMP 向けに変換したコピーを固定の生成先
-//           （<データ置き場>/pstack-omp/generated）に生成する（generate.ts）。OMP の版が固定の記録と違えば止める。
+//           （<データ置き場>/pstack-omp/generated）に生成する（generate.ts）。OMP の版は確かめず、omp を起動しない（生成物の中身は OMP の版で
+//           変わらない）。固定の記録の ompVersion は、status の読み込みの判定と変換の規則を確かめた OMP の版の記録で、何も止めない。
 //           成功したら改名したスキルのディレクトリと規則ごとの一致数と全文差し替えの一覧を出す。変換に失敗したら理由をまとめて出し、生成先を変えない
-//   status  生成物の pin と OMP の版、OMP が読む設定ファイルの3つの読み込みの設定（欠けていれば一度だけ登録する値）、通常の omp でどの tdd が
+//   status  生成物の pin と変換の入力、OMP の版、OMP が読む設定ファイルの3つの読み込みの設定（欠けていれば一度だけ登録する値）、通常の omp でどの tdd が
 //           使われるかと pstack の tdd を呼ぶ名前、global の専用ロールと task.maxRecursionDepth、実行したディレクトリのプロジェクトの
 //           置き場の名前のぶつかりを表示する（status.ts）。読むだけで何も書かない
 // 読み込みの設定は、利用者が README のとおり一度だけ手で登録し、手で外す。
 // 止まったときは理由を標準エラーに出して 1 で終わる。サブコマンドの誤りは 2。
 // 置き場と実行ファイルを差し替える環境変数は context.ts を参照。
-import { checkOmpVersion, loadContext, PstackOmpError } from "./context";
+import { loadContext, PstackOmpError } from "./context";
 import { generate } from "./generate";
 import { status } from "./status";
 import { fetchUpstream } from "./upstream";
@@ -18,8 +19,6 @@ const USAGE = "使い方: bun scripts/pstack-omp/cli.ts <sync|status>";
 
 function sync(): void {
   const ctx = loadContext();
-  // OMP の版が違えば、置き場に何も作らずに止める
-  checkOmpVersion(ctx);
   const upstream = fetchUpstream(ctx);
   const how = upstream.cloned ? "新しく clone" : "既存の clone を再利用";
   console.log(`上流を取得しました（${how}）: ${ctx.pin.repository} ${ctx.pin.commit}（pstack ${ctx.pin.pstackVersion}）→ ${upstream.dir}`);

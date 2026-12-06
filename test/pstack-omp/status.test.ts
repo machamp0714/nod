@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { put, type Sandbox, sandbox, skillMd, snapshot, synced, tddRename } from "./helpers";
+import { put, type Sandbox, sandbox, sha256, skillMd, snapshot, synced, tddRename } from "./helpers";
 
 // 同期した上に、今回置くエージェント定義 poteto-agent を OMP 向けのディレクトリに置く
 async function withAgent(): Promise<Sandbox> {
@@ -91,14 +91,26 @@ const AGENT_CLASH = "エージェント poteto-agent。プロジェクトの定�
 const NO_TDD = "通常の omp のセッション: tdd は読み込まれません（通常の omp が読む置き場に tdd はありません）";
 
 describe("生成物・OMP の版・読み込みの設定", () => {
-  test("導入済みの OMP 19.4.1 がリポジトリの固定の記録と一致することを表示する", async () => {
+  test("導入済みの OMP 19.4.1 がリポジトリの固定の記録の確かめた版と同じなら、注記を付けずに表示する", async () => {
     const sb = sandbox();
     sb.omp("19.4.1");
 
     const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
 
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("  OMP の版: 19.4.1（固定の記録 19.4.1）\n");
+    expect(run.stdout).toContain("  OMP の版: 19.4.1（確かめた版 19.4.1）\n");
+    expect(run.stdout).not.toContain("確かめた版と違います");
+    expect(run.stdout).not.toContain("sync は止まります");
+  });
+
+  test("NOD_PSTACK_OMP_OMP_BIN が無ければ、PATH の omp で版を確かめる", async () => {
+    const sb = await synced();
+    sb.omp("19.3.7");
+
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_OMP_BIN: undefined, PATH: [join(sb.ompBin, ".."), process.env.PATH].join(":") } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("  OMP の版: 19.3.7（確かめた版 19.1.0）。");
   });
 
   test("global の設定ファイルから interrogate の専用ロールの値と問題を表示する", async () => {
@@ -180,7 +192,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin は固定の記録と一致しています（${sb.cloneHead()}）\n`);
-    expect(run.stdout).toContain("  OMP の版: 19.1.0（固定の記録 19.1.0）\n");
+    expect(run.stdout).toContain("  OMP の版: 19.1.0（確かめた版 19.1.0）\n");
     expect(run.stdout).toContain(
       `  OMP の設定 ${config}: 読み込みの設定が欠けています（extensions に ${sb.packageDir} がありません、` +
         `skills.customDirectories に ${sb.generated}/pstack/skills がありません、skills.customDirectories に ${sb.generated}/cursor-team-kit/skills がありません、` +
@@ -361,7 +373,7 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(run.stdout).not.toContain(REGISTERED);
   });
 
-  test("生成物の元にした pin が固定の記録と違えば、sync のやり直しを案内する", async () => {
+  test("生成物の元にした pin が固定の記録と commit で違えば、違う項目の名前と両方の値を出し、sync のやり直しを案内する", async () => {
     const sb = await synced();
     const old = sb.cloneHead();
     const next = sb.commit("0.15.47");
@@ -370,17 +382,330 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     const run = await sb.run("status");
 
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin（${old}）が固定の記録（${next}）と違います。bun scripts/pstack-omp/cli.ts sync をやり直してください\n`);
+    expect(run.stdout).toContain(
+      `  生成物 ${sb.generated}: 元にした pin が固定の記録と違います（commit: 生成物 ${old}、固定の記録 ${next}。pstackVersion: 生成物 0.15.46、固定の記録 0.15.47）。` +
+        "bun scripts/pstack-omp/cli.ts sync をやり直してください\n",
+    );
+    expect(run.stdout).not.toContain("repository:");
+    expect(run.stdout).not.toContain("元にした pin は固定の記録と一致しています");
   });
 
-  test("OMP の版が固定の記録と違えば、そのことと sync が止まることを表示する", async () => {
+  test("生成物の元にした pin が固定の記録と pstackVersion だけで違えば、その項目の名前と両方の値だけを出し、sync のやり直しを案内する", async () => {
     const sb = await synced();
-    sb.omp("19.2.0");
+    sb.pin({ pstackVersion: "0.15.45" });
 
     const run = await sb.run("status");
 
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("  OMP の版: 19.2.0（固定の記録 19.1.0）。版が違います（sync は止まります）\n");
+    expect(run.stdout).toContain(
+      `  生成物 ${sb.generated}: 元にした pin が固定の記録と違います（pstackVersion: 生成物 0.15.46、固定の記録 0.15.45）。bun scripts/pstack-omp/cli.ts sync をやり直してください\n`,
+    );
+    expect(run.stdout).not.toContain("commit:");
+    expect(run.stdout).not.toContain("repository:");
+  });
+
+  test("生成物の元にした pin が固定の記録と ompVersion だけで違えば、一致と出し、その違いもやり直しの案内も出さない", async () => {
+    const sb = await synced();
+    sb.pin({ ompVersion: "19.2.1" });
+    sb.omp("19.2.1");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin は固定の記録と一致しています（${sb.cloneHead()}）\n`);
+    expect(run.stdout).not.toContain("ompVersion");
+    expect(run.stdout).not.toContain("19.1.0");
+    expect(run.stdout).not.toContain("やり直してください");
+  });
+
+  // 生成物の manifest に記録した変換の入力（rules.yml・denylist.yml・forks.yml と全文差し替えの本文）の指紋と、今の変換の入力を比べた行（行末の改行を除く）
+  const inputLine = (sb: Sandbox, rest: string) => `  変換の入力 ${sb.transformDir}: ${rest}`;
+  const SAME_INPUT = "生成物の元にした入力と一致しています";
+  const SETUP = "pstack/skills/setup-pstack/SKILL.md";
+  const SETUP_UPSTREAM = skillMd("setup-pstack", "Pick a model.");
+
+  // 上流の setup-pstack を、変換の入力の forks/setup.md の本文に全文差し替えして同期した sandbox
+  async function forked(): Promise<Sandbox> {
+    const sb = sandbox();
+    sb.commit("0.15.46", { [SETUP]: SETUP_UPSTREAM });
+    sb.pin();
+    sb.transform("forks/setup.md", skillMd("setup-pstack", "Use the OMP setup."));
+    sb.transform("forks.yml", `forks:\n  - path: ${SETUP}\n    upstreamSha256: ${sha256(SETUP_UPSTREAM)}\n    body: forks/setup.md\n    reason: OMP では使わない\n`);
+    const run = await sb.sync();
+    if (run.exitCode !== 0) throw new Error(`同期に失敗（${run.exitCode}）: ${run.stderr}${run.stdout}`);
+    return sb;
+  }
+
+  // 上流の setup-pstack の SKILL.md を forks/setup.md に、同じスキルの models.md を body の本文に全文差し替えして同期した sandbox
+  // （body が forks/setup.md なら、2件の差し替えが同じ本文のファイルを使う）
+  const MODELS = "pstack/skills/setup-pstack/models.md";
+  const MODELS_UPSTREAM = "# Models\n\nPick one.\n";
+  async function forkedTwice(body: string): Promise<Sandbox> {
+    const sb = sandbox();
+    sb.commit("0.15.46", { [SETUP]: SETUP_UPSTREAM, [MODELS]: MODELS_UPSTREAM });
+    sb.pin();
+    sb.transform("forks/setup.md", skillMd("setup-pstack", "Use the OMP setup."));
+    if (body !== "forks/setup.md") sb.transform(body, "# Models\n\nUse the OMP models.\n");
+    sb.transform(
+      "forks.yml",
+      `forks:\n  - path: ${SETUP}\n    upstreamSha256: ${sha256(SETUP_UPSTREAM)}\n    body: forks/setup.md\n    reason: OMP では使わない\n` +
+        `  - path: ${MODELS}\n    upstreamSha256: ${sha256(MODELS_UPSTREAM)}\n    body: ${body}\n    reason: OMP では使わない\n`,
+    );
+    const run = await sb.sync();
+    if (run.exitCode !== 0) throw new Error(`同期に失敗（${run.exitCode}）: ${run.stderr}${run.stdout}`);
+    return sb;
+  }
+
+  // 変換の入力のファイルの末尾に text を足す
+  function append(sb: Sandbox, path: string, text: string): void {
+    sb.transform(path, readFileSync(join(sb.transformDir, path), "utf8") + text);
+  }
+
+  test("変換の入力が生成物を作ったときと同じなら、一致と出し、sync のやり直しを案内しない", async () => {
+    const sb = await forked();
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`${inputLine(sb, SAME_INPUT)}\n`);
+    expect(run.stdout).not.toContain("やり直してください");
+  });
+
+  test("同期した後に変換の規則のファイル rules.yml を書き換えれば、rules.yml の名前だけを出し、sync のやり直しを案内する", async () => {
+    const sb = await forked();
+    append(sb, "rules.yml", "# 足した行\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`  生成物 ${sb.generated}: 元にした pin は固定の記録と一致しています（${sb.cloneHead()}）\n`);
+    expect(run.stdout).toContain(`${inputLine(sb, "生成物の元にした入力と違います（rules.yml）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n`);
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  test("差し替えの本文だけを書き換えれば、その本文のファイルの名前だけを出してやり直しを案内し、本文を変えたまま sync し直せば案内を出さない", async () => {
+    const sb = await forked();
+    append(sb, "forks/setup.md", "Added line.\n");
+
+    const stale = await sb.run("status");
+
+    expect(stale.exitCode).toBe(0);
+    expect(stale.stdout).toContain(`${inputLine(sb, "生成物の元にした入力と違います（forks/setup.md）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n`);
+
+    expect((await sb.sync()).exitCode).toBe(0);
+    const fresh = await sb.run("status");
+
+    expect(fresh.exitCode).toBe(0);
+    expect(fresh.stdout).toContain(`${inputLine(sb, SAME_INPUT)}\n`);
+    expect(fresh.stdout).not.toContain("やり直してください");
+  });
+
+  // 比べられないときは、変換の入力について一致とも違うとも言わず、例外で終わらずにほかの節も出す
+  function expectUncompared(sb: Sandbox, run: { exitCode: number; stdout: string; stderr: string }): void {
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).not.toContain(SAME_INPUT);
+    expect(run.stdout).not.toContain("生成物の元にした入力と違います");
+    expect(run.stdout).not.toContain("やり直してください");
+    expect(run.stdout).toContain("\nどの tdd が使われるか:\n");
+    expect(run.stdout).toContain(`\nプロジェクト（${realpathSync(sb.root)}）`);
+  }
+
+  type ManifestRecord = { transform?: Record<string, string>; forks?: Record<string, string>[] };
+  test.each<{ label: string; edit(manifest: ManifestRecord): void; reason: string }>([
+    {
+      label: "変換の入力の指紋（transform）が無い",
+      edit: (manifest) => delete manifest.transform,
+      reason: "manifest.json に変換の入力の指紋（transform）がありません",
+    },
+    {
+      label: "変換の入力の指紋（transform）の形が正しくない",
+      edit: (manifest) => (manifest.transform!["rules.yml"] = "abc"),
+      reason: "manifest.json の変換の入力の指紋（transform）の rules.yml の形が正しくありません",
+    },
+    {
+      label: "全文差し替えの本文の指紋（forks）が無い",
+      edit: (manifest) => delete manifest.forks,
+      reason: "manifest.json に全文差し替えの本文の指紋（forks）がありません",
+    },
+    {
+      label: "全文差し替えの本文のパスの形が正しくない",
+      edit: (manifest) => (manifest.forks![0]!.body = "../setup.md"),
+      reason: "manifest.json の全文差し替えの本文の指紋（forks）の 1 番目（../setup.md）の形が正しくありません",
+    },
+  ])("生成物の manifest で $label とき、変換の入力を比べられない理由を出し、一致とも違うとも言わない", async ({ edit, reason }) => {
+    const sb = await forked();
+    const path = join(sb.generated, "manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as ManifestRecord;
+    edit(manifest);
+    put(path, JSON.stringify(manifest, null, 2));
+
+    const run = await sb.run("status");
+
+    expect(run.stdout).toContain(`${inputLine(sb, `生成物の元にした入力と比べられません（${reason}）`)}\n`);
+    expectUncompared(sb, run);
+  });
+
+  test("今の変換の入力の差し替えの本文を読めなければ、そのファイルを比べられない理由を出し、一致とも違うとも言わない", async () => {
+    const sb = await forked();
+    sb.transform("forks/setup.md", null);
+
+    const run = await sb.run("status");
+
+    expect(run.stdout).toContain(inputLine(sb, "生成物の元にした入力と比べられません（forks/setup.md を読めません: "));
+    expectUncompared(sb, run);
+  });
+
+  test("全文差し替えの本文の記録だけが無ければ、比べられる3つのファイルの違いは出してやり直しを案内し、本文については理由を出す", async () => {
+    const sb = await forked();
+    const path = join(sb.generated, "manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as ManifestRecord;
+    delete manifest.forks;
+    put(path, JSON.stringify(manifest, null, 2));
+    append(sb, "rules.yml", "# 足した行\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `${inputLine(sb, "生成物の元にした入力と違います（rules.yml）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n` +
+        `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json に全文差し替えの本文の指紋（forks）がありません）")}\n`,
+    );
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  // 生成物の manifest.json を読み、edit で書き換えて戻す
+  function editManifest(sb: Sandbox, edit: (manifest: ManifestRecord) => void): void {
+    const path = join(sb.generated, "manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as ManifestRecord;
+    edit(manifest);
+    put(path, JSON.stringify(manifest, null, 2));
+  }
+
+  test("今の forks.yml が宣言する差し替えの1件の記録が manifest に無ければ、その本文を書き換えても一致と言わず、記録が無い理由を出す", async () => {
+    const sb = await forkedTwice("forks/models.md");
+    editManifest(sb, (manifest) => manifest.forks!.splice(1, 1));
+    append(sb, "forks/models.md", "Added line.\n");
+
+    const run = await sb.run("status");
+
+    expect(run.stdout).toContain(
+      `${inputLine(sb, `生成物の元にした入力と比べられません（manifest.json に全文差し替え ${MODELS} の本文（forks/models.md）の指紋がありません）`)}\n`,
+    );
+    expectUncompared(sb, run);
+  });
+
+  test("変換の入力の指紋の記録から1つのファイルが欠けても、記録のあるファイルの違いは出してやり直しを案内し、欠けたファイルについては理由を出す", async () => {
+    const sb = await forked();
+    editManifest(sb, (manifest) => delete manifest.transform!["denylist.yml"]);
+    append(sb, "rules.yml", "# 足した行\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `${inputLine(sb, "生成物の元にした入力と違います（rules.yml）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n` +
+        `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json の変換の入力の指紋（transform）に denylist.yml がありません）")}\n`,
+    );
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  test("差し替えの1件の本文の指紋の記録が壊れても、記録の正しい本文の違いは出してやり直しを案内し、壊れた項目については理由を出す", async () => {
+    const sb = await forkedTwice("forks/models.md");
+    editManifest(sb, (manifest) => (manifest.forks![1]!.bodySha256 = "broken"));
+    append(sb, "forks/setup.md", "Added line.\n");
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(
+      `${inputLine(sb, "生成物の元にした入力と違います（forks/setup.md）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n` +
+        `${inputLine(sb, "生成物の元にした入力と比べられません（manifest.json の全文差し替えの本文の指紋（forks）の 2 番目（forks/models.md）の形が正しくありません）")}\n`,
+    );
+    expect(run.stdout).not.toContain(SAME_INPUT);
+  });
+
+  test("同じ本文のファイルを使う差し替えが2件あれば、それぞれの記録した指紋を今の本文と比べ、どれかが違えばその本文の名前を一度だけ出す", async () => {
+    const sb = await forkedTwice("forks/setup.md");
+    // 同期の途中で本文が入れ替わり、先の項目だけが古い本文の指紋を記録した状態
+    editManifest(sb, (manifest) => (manifest.forks![0]!.bodySha256 = sha256("older body\n")));
+
+    const run = await sb.run("status");
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(`${inputLine(sb, "生成物の元にした入力と違います（forks/setup.md）。bun scripts/pstack-omp/cli.ts sync をやり直してください")}\n`);
+    expect(run.stdout).not.toContain(SAME_INPUT);
+    expect(run.stdout).not.toContain("比べられません");
+  });
+
+  // OMP の版が確かめた版と違っても、版を確かめられなくても、読み込みの判定（3つの読み込みの設定、どの tdd が使われるか、
+  // interrogate と task の設定、プロジェクトの置き場の名前のぶつかり）を今のとおり出す。登録した上で、プロジェクトに poteto-agent を置いて確かめる
+  async function judged(): Promise<{ sb: Sandbox; project: string }> {
+    const sb = await withAgent();
+    register(sb);
+    const project = join(sb.root, "project");
+    mkdirSync(join(project, ".git"), { recursive: true });
+    put(join(project, ".omp", "agents", "poteto-agent.md"), "---\nname: poteto-agent\ndescription: test\n---\n\nproject\n");
+    return { sb, project };
+  }
+
+  function expectJudgments(sb: Sandbox, stdout: string, project: string): void {
+    expect(stdout).toContain(`OMP の設定 ${realpathSync(sb.configPath)}: 3つの読み込みの設定が揃っています`);
+    expect(stdout).toContain(`  ${REGISTERED}\n`);
+    expect(stdout).toContain(`どの tdd が使われるか:\n  ${NO_TDD}\n${pstackTddUsable(pstackTdd(sb))}`);
+    expect(stdout).toContain("  task.maxRecursionDepth: 1（未設定。OMP 19.4.1 の既定）。親から子までは起動できますが、子から孫は起動できません\n");
+    const real = realpathSync(project);
+    expect(projectSection(stdout, real)).toEqual([`  ${real}/.omp/agents/poteto-agent.md: ${AGENT_CLASH}`]);
+  }
+
+  test("OMP の版が確かめた版と違えば、読み込みの判定は確かめた版の規則によるものだと添え、sync が止まるとは表示せず、読み込みの判定を出す", async () => {
+    const { sb, project } = await judged();
+    sb.omp("19.2.0");
+
+    const run = await sb.run("status", { cwd: project });
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("  OMP の版: 19.2.0（確かめた版 19.1.0）。確かめた版と違います。読み込みの判定は確かめた版 19.1.0 の規則によるものです\n");
+    expect(run.stdout).not.toContain("sync は止まります");
+    expectJudgments(sb, run.stdout, project);
+  });
+
+  test.each([
+    {
+      label: "omp が壊れている",
+      prepare: (sb: Sandbox): Record<string, string> => {
+        sb.omp(null);
+        return {};
+      },
+      reason: (sb: Sandbox) => `  OMP の版: 確かめられません（OMP の版を確かめられません（${sb.ompBin} --version が 3 で終了）: omp: 壊れている）\n`,
+    },
+    {
+      label: "omp が無い",
+      prepare: (sb: Sandbox): Record<string, string> => ({ NOD_PSTACK_OMP_OMP_BIN: join(sb.root, "missing", "omp") }),
+      reason: (sb: Sandbox) => `  OMP の版: 確かめられません（OMP の版を確かめられません（${join(sb.root, "missing", "omp")} --version を起動できない）: `,
+    },
+    {
+      label: "omp --version の出力の形を読めない",
+      prepare: (sb: Sandbox): Record<string, string> => {
+        put(sb.ompBin, "#!/bin/sh\necho 'oh-my-pi 19.1.0'\n");
+        return {};
+      },
+      reason: (sb: Sandbox) => `  OMP の版: 確かめられません（OMP の版を読めません（${sb.ompBin} --version の出力: oh-my-pi 19.1.0））\n`,
+    },
+  ])("$label: OMP の版を確かめられない理由だけを表示し、版が違うとも sync が止まるとも表示せず、読み込みの判定を出す", async ({ prepare, reason }) => {
+    const { sb, project } = await judged();
+    const env = prepare(sb);
+
+    const run = await sb.run("status", { cwd: project, env });
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain(reason(sb));
+    expect(run.stdout).not.toContain("版が違います");
+    expect(run.stdout).not.toContain("確かめた版と違います");
+    expect(run.stdout).not.toContain("sync は止まります");
+    expectJudgments(sb, run.stdout, project);
   });
 
   test.each([
