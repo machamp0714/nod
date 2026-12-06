@@ -12,3 +12,7 @@ test("要求3: 名前を小文字にそろえ、末尾の句読点を除く", ()
 test("要求4: 同じ名前のタグは最初のものだけを返す", () => {
   expect(parseTags("#foo #FOO #foo.")).toEqual(["foo"]);
 });
+
+test("要求5: 名前が空になるタグは返さない", () => {
+  expect(parseTags("# #! #a")).toEqual(["a"]);
+});
