@@ -31,6 +31,10 @@ CLI の書き手は、\`NOD_ACTOR\` → \`OMPCODE=1\`（omp）→ \`CLAUDECODE=1
    Markdown 以外の資料やリンクは添付にする。\`nod issue attach add <id> --url <URL> [--title <表示名>]\` でリンク（http/https のみ）を、\`nod issue attach add <id> --file <パス> [--title <表示名>]\` でファイルを添付する。
    ファイルは添付ディレクトリ（\`NOD_ATTACHMENTS_DIR\`）にコピーされ、10MB まで（録画の mp4/webm は 100MB まで）、拡張子は png/jpg/jpeg/gif/webp/mp4/webm/pdf/txt/log/md/csv/json/yaml/yml/zip に限られる。画像と録画は Web の Issue 詳細で表示・再生できる。symlink は添付できない。
    添付できるのは登録済み Workspace か OS の一時ディレクトリの下のファイルだけで、途中に symlink や . で始まるディレクトリ（.ssh・.git など）を経由するものは添付できない。URL に user:password@ は含められない。
+   手元のパスを指定できないとき（ファイルが nod と別のマシンにあり、SSH のラッパー経由で使うときなど）は、\`nod issue attach add <id> --file - --name <ファイル名> [--title <表示名>] < <ファイル>\` で標準入力から添付する。
+   \`--name\` は必須で、拡張子・文字の制限と上限はファイルの添付と同じく \`--name\` の拡張子で決まる。/ を含む名前は使えない。標準入力が端末のときはエラーになる。
+   名前が - で始まるときは \`--name=<ファイル名>\` の形で渡す（\`--name -w.png\` のように分けると、別のオプションとして読まれる）。
+   標準入力では元ファイルの場所の制限がかからないので、認証情報（~/.ssh・~/.aws・.env など）や秘密値を含むファイルを渡さない。
    本文を nod で読む Markdown や複数の Issue で共有する Markdown は Document、その Issue だけの読まない資料（ログ・画像・PDF など）は添付と使い分ける。
    \`nod issue attach list <id>\` で一覧し、\`nod issue attach remove <id> <添付 id>\` で削除する。アーカイブ中の Issue には追加も削除もできない。
 5. 節目ごとに \`nod issue log <id> "<内容>" [--kind <種類>]\` で作業ログを1件残す。人は Issue 詳細で種類ごとに絞り込んで読む。

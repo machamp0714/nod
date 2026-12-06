@@ -4,7 +4,10 @@
 # - 実行元の worktree とブランチは NOD_WORKTREE・NOD_BRANCH で渡す（Air の checkout と混ぜない）
 # - Air の Orca を操作しないよう NOD_ORCA=0 にする
 # - ファイルは転送しない。ファイル入力に手元のパスが指定されたら、Air の同じパスの別ファイルを読ませないよう実行せずに止める。
-#   通すのは、Air の nod doc create が返す Documents ディレクトリの絶対パスと、標準入力を受ける入力の - だけ
+#   通すのは、Air の nod doc create が返す Documents ディレクトリの絶対パスと、標準入力を受ける入力の - だけ。
+#   標準入力は SSH でそのまま Air の nod に渡るので、手元のファイルは標準入力で渡す
+#   （添付なら nod issue attach add <Issue の ID> --file - --name=<ファイル名> < <手元のファイル>）
+# - issue attach add の --file - は、標準入力が端末なら（リダイレクトの付け忘れ）入力を待たせないよう実行せずに止める
 # - タイトルや本文などファイル入力でない値は、手元のファイル名と一致しても書き換えも拒否もしない
 # 稼働中のラッパーとして使うときは ~/.local/bin/nod に置く（Air の nod は ~/.local/bin/nod）
 set -euo pipefail
@@ -20,22 +23,40 @@ for a in "$@"; do
   if [[ $a == --json ]]; then JSON=1; fi
 done
 
-json_escape() {
-  local s
-  s=$(printf '%s' "$1" | LC_ALL=C tr -d '\001-\010\013\014\016-\037')
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  s=${s//$'\n'/\\n}
-  s=${s//$'\r'/\\r}
-  s=${s//$'\t'/\\t}
-  printf '%s' "$s"
+# 値の \ と $2 の文字の前に \ を付け、制御文字（0x01〜0x1f と 0x7f）は文字コードを printf の書式 $3 で書いたものにして ESC に入れる。
+# 制御文字があれば ESC_CTL を 1 にする。置換（${s//…}）は bash の版で \ の扱いが違うので、1文字ずつ見る
+escape_chars() {
+  local s=$1 c code i=0
+  ESC=""
+  ESC_CTL=0
+  while ((i < ${#s})); do
+    c=${s:i:1}
+    printf -v code %d "'$c"
+    if [[ $c == \\ || $c == "$2" ]]; then
+      ESC+="\\$c"
+    elif ((code > 0 && code < 32 || code == 127)); then
+      printf -v c "$3" "$code"
+      ESC+=$c
+      ESC_CTL=1
+    else
+      ESC+=$c
+    fi
+    i=$((i + 1))
+  done
 }
 
+# JSON の文字列の中身にする。制御文字も落とさずに \uXXXX で書く
+json_escape() {
+  escape_chars "$1" '"' '\\u%04x'
+  printf '%s' "$ESC"
+}
+
+# fail <コード> <文言>
 fail() {
   if ((JSON)); then
-    printf '{\n  "error": {\n    "code": "LOCAL_PATH_REJECTED",\n    "message": "%s"\n  }\n}\n' "$(json_escape "$1")"
+    printf '{\n  "error": {\n    "code": "%s",\n    "message": "%s"\n  }\n}\n' "$1" "$(json_escape "$2")"
   else
-    printf 'エラー（LOCAL_PATH_REJECTED）: %s\n' "$1" >&2
+    printf 'エラー（%s）: %s\n' "$1" "$2" >&2
   fi
   exit 1
 }
@@ -53,6 +74,19 @@ is_workspace_ref() {
   return 1
 }
 
+# 値を bash の1語にして SQ に入れる。制御文字を含まなければ単引用符で囲む（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
+# 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため。
+# 制御文字を含むときは、端末に出しても表示を崩さず、貼れば同じ値になるよう、$'…' で囲んで制御文字を \xHH で書く
+sq_word() {
+  local q="'" e="'\\''"
+  escape_chars "$1" "'" '\\x%02x'
+  if ((ESC_CTL)); then
+    SQ="\$'$ESC'"
+  else
+    SQ="'${1//$q/$e}'"
+  fi
+}
+
 # 拒否するファイル入力ごとの代わりの方法
 alternative() {
   case "$LEAF|$1" in
@@ -65,7 +99,10 @@ alternative() {
     "issue plan|--from")
       ALT="nod doc create plans/<名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
     "issue attach add|--file")
-      ALT="リンクなら --url で添付してください。ファイルは、そのファイルがあるマシンの nod で直接添付してください" ;;
+      sq_word "${2##*/}"
+      local name=$SQ
+      sq_word "$2"
+      ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
       ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
@@ -81,18 +118,31 @@ alternative() {
 
 reject_file() {
   alternative "$1" "$2"
-  fail "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
+  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
 }
 
 reject_workspace() {
-  fail "${LEAF:+nod $LEAF の }$1 に指定された '$2' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
+  fail LOCAL_PATH_REJECTED "${LEAF:+nod $LEAF の }$1 に指定された '$2' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
 }
 
-# 種類は f（ファイル）・i（ファイルか標準入力の -）・w（Workspace のキーかパス）。それ以外の値は見ない
+# ラッパーは SSH に端末を割り当てないので、Air の nod の標準入力は端末にならず、Air の nod では止まらない
+reject_terminal() {
+  fail INVALID_ARGS "標準入力が端末です。nod $LEAF の $1 - は添付する内容を標準入力から読むので、< <手元のファイル> のリダイレクトを付けて実行してください（例: nod issue attach add <Issue の ID> --file - --name <ファイル名> < <手元のファイル>）"
+}
+
+# 種類は f（ファイル）・i（ファイルか標準入力の -）・a（i と同じで、- なら標準入力が端末でないこと）・w（Workspace のキーかパス）。
+# それ以外の値は見ない
 check_value() {
   case $1 in
     f) if ! is_air_document "$3"; then reject_file "$2" "$3"; fi ;;
     i) if [[ $3 != - ]] && ! is_air_document "$3"; then reject_file "$2" "$3"; fi ;;
+    a)
+      if [[ $3 == - ]]; then
+        if [[ -t 0 ]]; then reject_terminal "$2"; fi
+      elif ! is_air_document "$3"; then
+        reject_file "$2" "$3"
+      fi
+      ;;
     w) if ! is_workspace_ref "$3"; then reject_workspace "$2" "$3"; fi ;;
   esac
   return 0
@@ -116,7 +166,7 @@ is_option_like() {
 }
 
 # nod の CLI（commander 12）の parseOptions と同じ規則で、1 階層ぶんの引数を分けて値を確かめる。
-# 種類は r（値あり）・o（値は省略可）・b（値なし）と、値を確かめる f・i・w。
+# 種類は r（値あり）・o（値は省略可）・b（値なし）と、値を確かめる f・i・a・w。
 # 結果は P_OPS（位置引数）と P_UNK（この階層が知らないオプションとその後ろ。下の階層で読み直す）に入れる
 parse_level() {
   local spec=$1 arg name dest=ops
@@ -187,7 +237,7 @@ describe_node() {
       ;;
     "issue doc remove" | "project doc remove") NODE_POS="r:<id> f:<path>" ;;
     "issue plan") NODE_OPTS="--from:f --step:r --cycle:o" ;;
-    "issue attach add") NODE_OPTS="--url:r --file:f --title:r --cycle:o" ;;
+    "issue attach add") NODE_OPTS="--url:r --file:a --name:r --title:r --cycle:o" ;;
     "issue publish") NODE_OPTS="--title:r --body-file:f --dry-run:b --clear-unknown:b --yes:b --cycle:o" ;;
     "scrum configure" | "sprint create" | "sprint update" | "sprint plan propose" | "sprint plan accept" | \
       "sprint activate" | "sprint cancel" | "sprint end" | "sprint record add")

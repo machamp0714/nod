@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { isatty } from "node:tty";
 import { now, type OpCtx } from "../ctx";
 import { tx } from "../db";
 import { NodError } from "../errors";
@@ -48,8 +49,9 @@ export function attachmentMaxBytes(mime: string): number {
   return mime.startsWith("video/") ? ATTACHMENT_VIDEO_MAX_BYTES : ATTACHMENT_MAX_BYTES;
 }
 
-function tooLarge(abs: string, max: number): NodError {
-  return invalid(`${abs} は大きすぎます（上限 ${max / 1024 / 1024}MB）`);
+// subject は「<パス> 」や「標準入力の内容」。どこから読んだものが上限を超えたかを示す
+function tooLarge(subject: string, max: number): NodError {
+  return invalid(`${subject}は大きすぎます（上限 ${max / 1024 / 1024}MB）`);
 }
 
 // 添付ファイルのコピーを置く場所。NOD_DB・NOD_DOCS_DIR と同じく環境変数で差し替えられる
@@ -151,6 +153,7 @@ function insertAttachment(
     size?: number;
     mime?: string;
     sourcePath?: string;
+    sourceStdin?: boolean;
   },
 ): IssueAttachment {
   const { lastInsertRowid } = ctx.db
@@ -167,6 +170,8 @@ function insertAttachment(
     name: attachmentName(attachment),
     // 監査用に、どこのファイルをコピーしたかを残す（表示は Issue 詳細の Activity だけ）
     ...(a.sourcePath ? { source_path: a.sourcePath } : {}),
+    // 標準入力から読んだ添付には元ファイルのパスが無い。場所の制限がかからない添付だと後から分かるように残す
+    ...(a.sourceStdin ? { source_stdin: true } : {}),
   });
   return attachment;
 }
@@ -177,9 +182,8 @@ export function addLinkAttachment(ctx: OpCtx, ref: string, input: { url: string;
   return tx(ctx.db, () => insertAttachment(ctx, findWritableIssueRow(ctx.db, ref).id, { kind: "link", title, url }));
 }
 
-// 添付ファイルの名前。制御文字・書式文字を含む名前は拒否し、拡張子で種類を決める
-function attachmentFileName(abs: string): { name: string; mime: string } {
-  const name = basename(abs);
+// 添付ファイルの名前（ディレクトリを含まない名前）。制御文字・書式文字を含む名前は拒否し、拡張子で種類を決める
+function attachmentFileName(name: string): { name: string; mime: string } {
   if (CONTROL_OR_FORMAT.test(name) || name.includes("\\")) throw invalid("ファイル名に制御文字は使えません");
   const ext = extname(name).slice(1).toLowerCase();
   const mime = Object.hasOwn(ATTACHMENT_TYPES, ext) ? ATTACHMENT_TYPES[ext] : undefined;
@@ -213,9 +217,9 @@ function readSourceFile(abs: string, max: number): Buffer {
   try {
     const fst = fstatSync(fd);
     if (!fst.isFile()) throw invalid(`${abs} は通常のファイルではありません`);
-    if (fst.size > max) throw tooLarge(abs, max);
+    if (fst.size > max) throw tooLarge(`${abs} `, max);
     const data = readFileSync(fd);
-    if (data.length > max) throw tooLarge(abs, max);
+    if (data.length > max) throw tooLarge(`${abs} `, max);
     return data;
   } finally {
     closeSync(fd);
@@ -289,12 +293,74 @@ export interface AddFileAttachmentInput {
 export function addFileAttachment(ctx: OpCtx, ref: string, input: AddFileAttachmentInput): IssueAttachment {
   const abs = resolve(input.cwd ?? process.cwd(), input.path);
   const title = normalizeTitle(input.title);
-  const { name, mime } = attachmentFileName(abs);
+  const { name, mime } = attachmentFileName(basename(abs));
   findWritableIssueRow(ctx.db, ref); // 対象がなければコピーする前に失敗させる
   const sourcePath = checkAttachmentSource(ctx.db, abs, input.tmpRoot);
   const data = readSourceFile(abs, attachmentMaxBytes(mime));
-  const root = rootReal(input.dir ?? defaultAttachmentsDir());
-  const rel = `${randomUUID()}/${name}`;
+  return storeFileAttachment(ctx, ref, { title, name, mime, data, sourcePath }, input.dir);
+}
+
+export interface AddStdinAttachmentInput {
+  name: string; // 添付のファイル名。/ を含む名前は末尾を取り出さずに拒否する
+  title?: string;
+  fd?: number; // 読む先。省くと標準入力（0）
+  dir?: string; // 省くと defaultAttachmentsDir()
+}
+
+// 標準入力の内容を添付する。元ファイルが無いので場所の制限はかからない（doc create --body - と同じ扱い）。
+// 名前と対象の Issue を確かめてから読み、端末なら読まずに、上限を超えたらその時点で読むのをやめて失敗させる
+export function addStdinAttachment(ctx: OpCtx, ref: string, input: AddStdinAttachmentInput): IssueAttachment {
+  const title = normalizeTitle(input.title);
+  if (input.name.includes("/")) throw invalid(`${input.name} は使えないファイル名です（/ を含まない名前を指定してください）`);
+  const { name, mime } = attachmentFileName(input.name);
+  findWritableIssueRow(ctx.db, ref);
+  const fd = input.fd ?? 0;
+  if (isatty(fd)) throw invalid("標準入力が端末です。添付する内容を < <ファイル> などで標準入力に渡してください");
+  const data = readLimited(fd, attachmentMaxBytes(mime));
+  return storeFileAttachment(ctx, ref, { title, name, mime, data, sourceStdin: true }, input.dir);
+}
+
+// fd を終わりまで読む。読むのは max+1 バイトまでで、max を超えた時点で読むのをやめる（残りは読まない）。
+// 受け皿は埋まるたびに倍に広げるので、メモリは read の回数でなく読んだバイト数に比例する
+function readLimited(fd: number, max: number): Buffer {
+  let buf = Buffer.allocUnsafe(Math.min(64 * 1024, max + 1));
+  let total = 0;
+  for (;;) {
+    if (total === buf.length) {
+      const grown = Buffer.allocUnsafe(Math.min(buf.length * 2, max + 1));
+      buf.copy(grown, 0, 0, total);
+      buf = grown;
+    }
+    const n = readWaiting(fd, buf, total);
+    if (n === 0) return buf.subarray(0, total);
+    total += n;
+    if (total > max) throw tooLarge("標準入力の内容", max);
+  }
+}
+
+const READ_RETRY = new Int32Array(new SharedArrayBuffer(4));
+
+// buf の offset から後ろへ読む。非ブロッキングの fd で入力が途切れたとき（EAGAIN）は EOF ではないので、
+// CPU を空回ししないよう 10 ミリ秒眠ってから読み直す
+function readWaiting(fd: number, buf: Buffer, offset: number): number {
+  for (;;) {
+    try {
+      return readSync(fd, buf, offset, buf.length - offset, null);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e;
+      Atomics.wait(READ_RETRY, 0, 0, 10);
+    }
+  }
+}
+
+function storeFileAttachment(
+  ctx: OpCtx,
+  ref: string,
+  file: { title: string | null; name: string; mime: string; data: Buffer; sourcePath?: string; sourceStdin?: boolean },
+  dir: string | undefined,
+): IssueAttachment {
+  const root = rootReal(dir ?? defaultAttachmentsDir());
+  const rel = `${randomUUID()}/${file.name}`;
   const dest = join(root, rel);
   let created = false;
   try {
@@ -302,8 +368,17 @@ export function addFileAttachment(ctx: OpCtx, ref: string, input: AddFileAttachm
       const issueId = findWritableIssueRow(ctx.db, ref).id;
       mkdirSync(dirname(dest), { mode: 0o700 });
       created = true;
-      writeFileSync(dest, data, { flag: "wx", mode: 0o600 });
-      return insertAttachment(ctx, issueId, { kind: "file", title, filePath: rel, fileName: name, size: data.length, mime, sourcePath });
+      writeFileSync(dest, file.data, { flag: "wx", mode: 0o600 });
+      return insertAttachment(ctx, issueId, {
+        kind: "file",
+        title: file.title,
+        filePath: rel,
+        fileName: file.name,
+        size: file.data.length,
+        mime: file.mime,
+        sourcePath: file.sourcePath,
+        sourceStdin: file.sourceStdin,
+      });
     });
   } catch (e) {
     if (created) rmSync(dirname(dest), { recursive: true, force: true });

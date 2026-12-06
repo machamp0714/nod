@@ -161,7 +161,8 @@ export function describeEvent(item: ActivityEvent, labels: ActivityLabels): Even
     case "document_detached":
       return line(`${actor} が Document を外した`, data.document_id === undefined ? [] : [`Document ${String(data.document_id)}`]);
     case "attachment_added": {
-      const source = text(data.source_path);
+      // 標準入力から添付したものは元ファイルのパスが無いので、標準入力と示す（記録の無い過去のイベントとリンクには出さない）
+      const source = data.source_stdin === true ? "標準入力" : text(data.source_path);
       return line(`${actor} が${data.kind === "file" ? "ファイル" : "リンク"}を添付した：${String(data.name ?? "")}`, source ? [`元: ${source}`] : []);
     }
     case "attachment_removed":

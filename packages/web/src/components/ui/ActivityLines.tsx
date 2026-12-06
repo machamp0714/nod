@@ -1,5 +1,5 @@
 import type { ActivityItem } from "../../api/types";
-import { attachmentSourcePath, describeActivity, visibleActivity } from "../../lib/activity";
+import { attachmentSource, describeActivity, visibleActivity } from "../../lib/activity";
 import { formatRelative } from "../../lib/format";
 import { isStatus } from "../../lib/meta";
 import { statusName } from "../../lib/workspace-labels";
@@ -15,7 +15,7 @@ export function ActivityLines({ items, workspace, showSource = false }: { items:
     <ul className={s.activity}>
       {visibleActivity(items).map((item, index) => {
         const line = describeActivity(item, (value) => (isStatus(value) ? statusName(value, names.data, workspace) : String(value)));
-        const source = showSource ? attachmentSourcePath(item) : null;
+        const source = showSource ? attachmentSource(item) : null;
         return (
           <li key={`${item.at}-${index}`} className={s.activityLine}>
             <span className={s.activityIcon}>

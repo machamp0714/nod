@@ -8,9 +8,11 @@ export interface ActivityLine {
   text: string;
 }
 
-// 添付したファイルの元の場所（監査用）。Issue 詳細の Activity にだけ出す
-export function attachmentSourcePath(item: ActivityItem): string | null {
+// 添付したファイルの元（監査用）。Issue 詳細の Activity にだけ出す。
+// 標準入力から添付したものはパスが無いので「標準入力」と示す（記録の無い過去のイベントとリンクには出さない）
+export function attachmentSource(item: ActivityItem): string | null {
   if (item.kind !== "event" || item.type !== "attachment_added") return null;
+  if (item.data.source_stdin === true) return "標準入力";
   const path = item.data.source_path;
   return typeof path === "string" && path ? path : null;
 }

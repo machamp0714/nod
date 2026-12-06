@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { attachmentSourcePath, describeActivity, visibleActivity } from "./activity";
+import { attachmentSource, describeActivity, visibleActivity } from "./activity";
 
 const at = "2026-09-28T00:00:00.000Z";
 
@@ -132,10 +132,18 @@ test("アーカイブと復元を書き手つきで出し、理由があれば�
 
 test("添付の元ファイルの場所は file の attachment_added だけから取り出し、本文には混ぜない", () => {
   const added = { kind: "event" as const, at, actor: "me", type: "attachment_added", data: { kind: "file", name: "a.log", source_path: "/repo/a.log" } };
-  expect(attachmentSourcePath(added)).toBe("/repo/a.log");
+  expect(attachmentSource(added)).toBe("/repo/a.log");
   expect(describeActivity(added).text).toBe("me がファイルを添付した：a.log");
-  expect(attachmentSourcePath({ ...added, data: { kind: "link", name: "e.com" } })).toBeNull();
-  expect(attachmentSourcePath({ ...added, type: "attachment_removed" })).toBeNull();
+  expect(attachmentSource({ ...added, data: { kind: "link", name: "e.com" } })).toBeNull();
+  expect(attachmentSource({ ...added, type: "attachment_removed" })).toBeNull();
+});
+
+test("標準入力から添付したファイルの元は「標準入力」と出し、記録の無い過去の添付とリンクには出さない", () => {
+  const added = { kind: "event" as const, at, actor: "me", type: "attachment_added", data: { kind: "file", name: "shot.png", source_stdin: true } };
+  expect(attachmentSource(added)).toBe("標準入力");
+  expect(describeActivity(added).text).toBe("me がファイルを添付した：shot.png");
+  expect(attachmentSource({ ...added, data: { kind: "file", name: "old.log" } })).toBeNull();
+  expect(attachmentSource({ ...added, data: { kind: "link", name: "e.com" } })).toBeNull();
 });
 
 test("Sprintへの追加は追加した人とSprintの番号・名前を、Sprintのアイコンで出す", () => {
