@@ -336,7 +336,7 @@ Out of Scope に別の Issue へ切り出すものがあれば、承認の依頼
 
 - 対象の Issue ID。
 - 仕様書の Document ID とタイトル、承認の対象の指紋。承認の対象は、示したこの Document（ID）であると書く。
-- 仕様書の開き方: nod の Web で Issue <id> の詳細を開き、Documents 欄の「<仕様書のタイトル>」（種類 Spec）を開くと全文を読める。Documents 欄のリンク先は `/documents/<Document id>` である。同じタイトルの Spec が複数並ぶときは、リンク先がこの Document id のものを開く。端末では `nod doc show <Document id>` で全文を読める。Web の URL は書かない（ホストとポートは環境で決まり、CLI からは分からないため）。`/documents/<Document id>` は URL ではなく、リンク先のパスで承認の対象を見分けるために書く。
+- 仕様書の開き方: nod の Web で Issue <id> の詳細を開き、Documents 欄の「<仕様書のタイトル>」（種類 Spec）を開くと全文を読める。Documents 欄のリンク先は `/documents/<Document id>` である。同じタイトルの Spec が複数並ぶときは、リンク先がこの Document id のものを開く。端末では `nod doc show <Document id>` で全文を読める。Web の URL は推測で書かない。正しい URL が分かっているときは添えてよい。`/documents/<Document id>` は URL ではなく、リンク先のパスで承認の対象を見分けるために書く。
 - 要約: 決定の要点と、未解決の事項（無ければ「なし」）。
 - 決定ログの Document ID。
 - `needs-spec` を外したか（外さなかったときは、残った未決事項）と、`rationale` の作業ログを残したか。
