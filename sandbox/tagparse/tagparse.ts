@@ -3,7 +3,7 @@ export function parseTags(text: string): string[] {
   const tags: string[] = [];
   for (const word of text.split(" ")) {
     if (!word.startsWith("#")) continue;
-    const name = word.slice(1).toLowerCase().replace(/[.,!?]$/, "");
+    const name = word.slice(1).toLowerCase().replace(/[.,!?]+$/, "");
     if (name === "") continue;
     if (seen.has(name)) continue;
     seen.add(name);
