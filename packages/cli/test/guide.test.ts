@@ -28,3 +28,15 @@ test("公開された手引きは書き手共通の操作と確認方法を案�
   expect(guide.stdout).toContain("NOT_INTERACTIVE");
   expect(guide.stdout).toContain("[y/N]");
 });
+
+test("手引きは needs-spec の Issue の仕様づくりを spec-planner へ引き渡し、nod:to-spec を勧めない", async () => {
+  const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
+  expect(guide.exitCode).toBe(0);
+  const needsSpec = guide.stdout.split("\n").find((line) => line.startsWith("needs-spec があれば"));
+  expect(needsSpec).toMatch(/実装を始めず.*Issue ID を添えて.*`spec-planner`/);
+  expect(needsSpec).toMatch(/`spec-planner` を起動できない.*Issue ID を添えて mado に仕様づくりを依頼/);
+  expect(needsSpec).toMatch(/仕様書の作成・添付.*確か.*まで.*外さない/);
+  expect(needsSpec).toMatch(/`spec-planner` は仕様書の作成・添付を確かめてから `nod issue update <id> --remove-label needs-spec` で外す/);
+  expect(needsSpec).not.toContain("未決事項");
+  expect(guide.stdout).not.toContain("nod:to-spec");
+});
