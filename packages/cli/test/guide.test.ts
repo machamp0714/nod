@@ -41,10 +41,10 @@ test("手引きは needs-spec の Issue の仕様づくりを spec-planner へ�
   expect(guide.stdout).not.toContain("nod:to-spec");
 });
 
-test("手引きは消した to-plan を案内せず、needs-spec の無い Issue に事前の計画づくりを求めない", async () => {
+test("手引きは消した4スキルと事前の to-plan を案内せず、needs-spec の無い Issue に事前の計画づくりを求めない", async () => {
   const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
   expect(guide.exitCode).toBe(0);
-  expect(guide.stdout).not.toContain("nod:to-plan");
+  for (const skill of ["nod:pm", "nod:to-plan", "nod:to-spec", "nod:wayfinder"]) expect(guide.stdout).not.toContain(skill);
   expect(guide.stdout).not.toContain("事前の to-plan");
   const withoutNeedsSpec = guide.stdout.split("\n").find((line) => line.startsWith("needs-spec がなく"));
   expect(withoutNeedsSpec).toMatch(/事前の計画づくり.*必須にしない/);
