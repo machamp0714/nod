@@ -55,6 +55,7 @@ agentからroleを参照する仕組みになっているため、作業手順�
 仕様と計画を作るagent（`spec-planner`）と照会役のagent（`spec-consultant`）、照会用のrole（`@spec-consult`）の配置は[仕様と計画を作るエージェントの配置](docs/spec-planner-agents.md)を参照してください。
 決定のマップを作るagent（`wayfinder`）の配置は[決定のマップを作るエージェントの配置](docs/wayfinder-agents.md)を参照してください。
 Issueを実装するagent（`issue-implementer`）とTaskごとに実装する担当のagent（`task-implementer`）、担当用のrole（`@implement-task`）、仕上げで仕様の充足を照合する担当のagent（`spec-conformance-reviewer`。`@review-spec`を参照）の配置は[Issueを実装するエージェントの配置](docs/issue-implementer-agents.md)を参照してください。
+Issueの実装を振り返るagent（`issue-retro`。`@plan`を参照）と記録を読むagent（`issue-retro-reader`。`@task`を参照）の配置は[Issueの実装を振り返るエージェントの配置](docs/issue-retro-agents.md)を参照してください。
 
 スプリントの振り返りでは、機能の完成度だけでなく、エージェントがどこで判断に迷ったか、手戻りがなぜ起きたかを確認します。
 その分析をもとに、Omp上のagentの指示、nodのスキルや開発手順、roleへのモデル割り当てを見直します。
@@ -165,7 +166,7 @@ modelRoles:
 
 OMP 19.4.1 では `task.maxRecursionDepth` の既定は `1` です。親から子までは起動できますが、子から孫は起動できません。
 メインのセッションから `/skill:interrogate` を使うなら `1` で足ります。
-`spec-planner`、`issue-implementer`、`poteto-agent` など、子がさらに子を起動する使い方には `2` 以上か `-1`（無制限）を設定してください。
+`spec-planner`、`issue-implementer`、`issue-retro`、`poteto-agent` など、子がさらに子を起動する使い方には `2` 以上か `-1`（無制限）を設定してください。
 
 以前 `apply` を使っていた場合、道具は以前の登録と写しを扱わないので、手で外してください: `extensions`・`skills.customDirectories` のうち `~/.local/share/nod/pstack-omp/omp` を指す項目と、`apply` が `skills.manualSkills` に足した名前（`pstack-omp` のほかは上の登録でも同じ名前を使うので、続けて登録するなら残せます）を外し、写し `~/.local/share/nod/pstack-omp/omp` を消します。
 

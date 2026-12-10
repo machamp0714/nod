@@ -97,4 +97,24 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(frontmatter).toMatchObject({ name: "spec-conformance-reviewer", model: "@review-spec" });
     expect(tools.sort()).toEqual(["bash", "glob", "grep", "read"]);
   });
+
+  test("issue-retro は役割 plan のモデルと thinking-level high で動き、issue-retro-reader だけを起動でき、tools を持たない", () => {
+    const text = readFileSync(join(REPO_CONTENT, "agents", "issue-retro.md"), "utf8");
+    const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
+    const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
+
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "spawns", "thinking-level"]);
+    expect(frontmatter).toMatchObject({ name: "issue-retro", model: "@plan", "thinking-level": "high", spawns: ["issue-retro-reader"] });
+  });
+
+  test("issue-retro-reader は役割 task のモデルで動き、read・grep・glob・eval だけを持つ", () => {
+    const text = readFileSync(join(REPO_CONTENT, "agents", "issue-retro-reader.md"), "utf8");
+    const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
+    const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
+    const tools = String(frontmatter.tools).split(",").map((tool) => tool.trim());
+
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "tools"]);
+    expect(frontmatter).toMatchObject({ name: "issue-retro-reader", model: "@task" });
+    expect(tools.sort()).toEqual(["eval", "glob", "grep", "read"]);
+  });
 });

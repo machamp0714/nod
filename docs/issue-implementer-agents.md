@@ -3,6 +3,8 @@
 nod の Issue の実装は、OMP の agent `issue-implementer` が進める。`issue-implementer` は着手条件を確かめてから `nod issue start` で着手し、Task ごとに担当の `task-implementer` を新しく起動して実装させ、Task ごとにコミットして、進みと判断を nod に残す。最終成果物は PR である。
 この文書は、実装とレビューの担当の置き場、`issue-implementer` への渡し方、着手条件と止まり方、Task ごとの実装と記録、最後の Task のあとのレビュー、指摘への対応、PR の提出、CI の確認と再開をまとめる。
 
+PR を人がレビューしたあと、利用者は必要に応じて [Issue の実装を振り返るエージェント `issue-retro`](issue-retro-agents.md) をメインセッションから起動できる。これは `issue-implementer` の実装手順には含まれない。
+
 着手と実装の出典は NOD-170 の仕様（Document 2010）、レビューから CI の確認までの出典は NOD-155 の仕様、レビューの回での仕様の照合（Spec の照合）の出典は NOD-195 の仕様（Document 2235）、原因の系統の記録と設計の見直しへの切り替えの出典は NOD-240 の仕様（Document 2445）である。
 
 | 定義名 | 役目 | 参照するロール |
