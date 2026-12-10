@@ -1,12 +1,9 @@
 # Workspace 色の永続化（#9 / NOD-7）実装計画
 
-> 実装担当へ：PM の次の実装 dispatch 後、superpowers:executing-plans を使って順に実施する。Task 1・2の実装dispatch承認済み。旧パレット順変更案は廃止し、末尾の過去調査は証拠としてのみ残す。
 
 ## 実装dispatchの更新（2026-09-28 18:49）
 
-- PMが本計画を承認しTask 1・2を実装する。Task 3の統合・全E2EはPMの指示まで行わない。
 - 原本specのWorkspace/#9該当節はDへ直接編集権を移譲済み。他段落を保全し、完了時にBへ引き渡す。
-- Aによるポート設定変更の計画は撤回。既存fixture/専用testを使い、固定5199/4798/4797の利用はPMがAの独立レビュー終了を確認してから許可する。大きなE2E基盤を新設しない。
 - docs/superpowersはこれ以上force addしない。既にtrackedの本計画だけ通常addする。日本語PR案は未追跡のローカル報告として用意する。
 
 **目的：** 同時に登録されている Workspace に重複しない色値を割り当てて DB に保存し、既存の色表示へ一貫して反映する。
@@ -15,7 +12,6 @@
 
 **技術：** Bun / SQLite、TypeScript、Hono、React、TanStack Query、Playwright。追加依存なし。
 
-**設計根拠：** `/Users/ooidetatsuya/repo/nod/docs/superpowers/specs/2026-09-27-nod-design.md`、Pencil MCP で読む `/Users/ooidetatsuya/repo/nod/design/nod.pen`、今回の承認済み dispatch と PM 回答。
 
 ## 作業条件と現在地
 
@@ -24,11 +20,9 @@
 - 開始 HEAD `fe31f178946963187d902fac87fee1485e2327d4` から B の `b205cf7d9266a29d71f05e8c963774b1a050d43c` へローカル fast-forward 済み。dirty、競合なし。
 - `.codegraph/` はないため通常のソース調査を使用した。
 - スキーマ変更を含む DB 保存方式はユーザー承認済み。キー特例は入れない。
-- PM 回答：24件という新しい上限は不採用。初期パレット後に追加色を決定的に生成し、通常の登録可能性を維持する。色値の一意性と知覚上の識別性は区別する。
 - 今回はTask 1・2を実装する。ローカル commit は可。push、PR、main merge は禁止。
 - `#21/NOD-19` と `docs/linear-usecases.md` は編集・commit・stash しない。共有 spec の #9 該当箇所は今回のみDへ編集権が移譲され、反映後はBへ引き渡した。他段落は変更しない。
 - 実 DB は読書き禁止。テストは一時 `NOD_DB`、`NOD_ORCA=0 NOD_ACTOR=codex`。me ケースだけ一時 DB で me を使う。
-- Bun から日本語引数を渡す場合は `Bun.spawnSync` の配列引数を使う。固定 E2E ポートはPMからDへの使用許可済み。完了時に解放を報告する。停止できるのは自分の server のみ。
 - リスク分類：標準。主なリスクは migration の rollback、並行登録、必須型追加、取得失敗時の誤色、画面横断回帰。
 
 ## 調査で確定した事実
@@ -160,9 +154,7 @@ export interface Workspace {
 | B | web/src/api/types.ts、core/src/issue-query.ts、ops/issues.ts、ops/human.ts、server/routes/read.ts、routes/issue-ops.ts、cli/commands/issue.ts、guide.ts | D は編集しない。Workspace は既存 re-export で伝わる |
 | D 後続 | web/src/components/ui/badges.tsx、lib/color.ts、lib/color.test.ts、新規 lib/workspace-color.ts と同 test | 共通部品で反映、Page 無編集 |
 | D 後続 | web/e2e/workspace-colors.e2e.ts、e2e/datasets/workspace-colors.ts（新規） | 独立した色回帰 |
-| B / PM | 原本specはD反映後Bへ返却。固定E2EポートはD検証終了後PMへ返却 | Task 3の統合と全E2EをPMが調整 |
 
-純粋な型だけを先行 commit すると mapper が未実装になり型検査が壊れるため採用しない。先行 commit は小さな縦断変更として DB→core→API/CLI→fixture まで揃え、Web の色表示は後続 commit に分ける。これにより B は型と schema の安定した土台を取り込んでから自身の型追加を行える。既に B が型を編集中なら、該当領域だけ保全して local merge の解決内容を PM に報告する。B の変更を上書きしない。
 
 ## Web への伝播
 
@@ -230,7 +222,6 @@ expect(allocateWorkspaceColor(new Set())).toBe("#7C5CFF");
 - [ ] `workspace-colors-concurrency.test.ts` は一時同一DBへ2つの Bun 子プロセスを起動し、親の開始合図から API/WEB を登録する。両成功時に異なる色、ロック timeout 時に DB_BUSY と行数不変、解除後 retry 成功を検証する。migration 並行 open も同方式で確認する。プロセスの env は一時DBと NOD_ORCA=0 NOD_ACTOR=codex、引数は配列を使う。
 - [ ] server 新規テストで `GET /api/workspaces` の color が DB と一致し非nullであることを検証する。CLI 新規テストで init/list/remove の JSON が色を維持し、既存通常出力が壊れないことを確認する。
 - [ ] 一時DBを環境変数で指定して対象 test、`bun test`、`bun run typecheck` を実行する。失敗を直した後で必要ファイルのみ add し、`feat: Workspaceの色を割り当てて永続化する` と commit する。
-- [ ] HEAD、ファイル一覧、型契約、実行結果を PM へ送り、B への取り込み対象 commit として渡す。先行commitは29f67dc、独立レビューのNUL境界修正は163171b。
 
 ## Task 2：既存 WorkspaceBadge を保存色へ切り替える
 
@@ -262,21 +253,16 @@ for (const workspace of workspaces) {
 
 - [ ] `/api/workspaces` を遅延させて pending の swatch が透明であること、解放後に保存値だけが現れることを検証する。失敗時は文字を残して error、未知キーは missing を確認する。キャッシュありの再取得失敗は既存色が残ることを検証する。
 - [ ] SSE ready 後に専用core操作でWorkspace追加・削除を行い、既存色が不変、追加色は未使用、削除後は最初の空きを再利用することを検証する。並べ替え・検索解除・groupBy切替・リロードでも色不変を確認する。
-- [ ] E2E は既存 fixture と専用 test を使う。固定5199/4798/4797はPMへ使用確認し、Aの独立レビューから解放された後に実行する。ポート待機中はunit/build/specを進める。
 - [ ] 関連unitとE2E成功後、`feat: Workspaceの保存色を既存バッジへ反映する` と commit する。
 
 ## Task 3：統合と配信物の回帰
 
-- [ ] B/A の最新変更を PM 指定の順序で local merge し、Workspace 型と各担当の型を両方維持する。
 - [ ] 一時DBで `bun test`、`bun run typecheck`、`bun run web:build`。変更していない lockfile を無用に更新しない。
-- [ ] PMのTask 3実行指示後に、許可されたポートで全E2Eを実行する。専用serverだけを停止する。
 - [ ] 明示したこの worktree の dist と新規一時 DB で nod ui を port 0 起動し、API/WEB の各保存色と Issues/Projects の実色を比較する。CLI起動は Bun.spawnSync/配列引数を使い、長寿命serverは Bun.spawn でPIDを保持して自身だけ停止する。
 - [ ] 独立した一時v1 DBからの移行、再起動後の色不変、古いversion拒否も確認する。実DB検証はしない。
-- [ ] #9要件の差分、実行したテスト件数、HEAD、残課題を PM へ報告する。push/PR/main merge は行わない。
 
 ## 共有 spec への反映内容（反映済み、Bへ所有権返却）
 
-以下の内容を原本のWorkspace/#9該当箇所へ反映し、PMへ所有権返却を通知した。
 
 - データモデル：workspaces に `color` を追加。大文字6桁HEX、現在登録中で一意・必須。DB CHECK、UNIQUE、NULL拒否triggerの実装を補足する。
 - Workspace登録：使用済み色を除いて初期パレット→決定的生成から割り当て、登録 transaction で保存。同一path再 init は再配色しない。削除後は空きを再利用する。
@@ -291,7 +277,6 @@ for (const workspace of workspaces) {
 - 今回完了：Bのローカル統合、既存計画の見直し、Pencil読み取り、ソースによる共有契約と表示経路の確認、具体的な実装・移行・テスト順序の策定。
 - 自己レビュー：旧パレット案を実行手順から撤去、必須型だけの壊れる先行commitを回避、直接INSERTテストと新しいgroupBy badgeを回帰に追加、原子性とNULL制約を明示した。
 - 今回の検証：gitの開始/統合後状態、差分境界、計画の形式確認、初期12色の輝度比のローカル算出（対象背景に対する最小値3.1398）、生成規則の検算（2,176候補を走査して初期色込み1,000色の一意性を確認）、コードフェンスの対応確認。これは計画内の算法の独立したPython検算であり、Bun製品実装の性能測定ではない。製品テスト・build・E2Eは今回再実行していない。過去の合格件数を今回の結果として扱わない。
-- 残作業：PMによる計画確認と実装dispatch、D先行契約commitをBへ受け渡す時間調整、Aによるspec/ポート設定の取り込み、Task 1〜3の実装・検証。
 - 見積もりの前提：新しい登録UIや色設定UIは作らない。Task 1に移行/並行/契約の検証を集め、Task 2に画面横断回帰を集める。ポート分離が利用できれば実装・検証3〜5時間、独立レビューと修正1〜2時間程度。環境調整時間は別枠。
 
 ---
@@ -302,7 +287,6 @@ for (const workspace of workspaces) {
 - 独立DBレビューは重大指摘なし。NUL形式CHECKの軽微指摘は163171bで修正し、INSERT/UPDATEのRED→GREENと関連22件を確認した。
 - Task 2は各Pageを変更せず共通badgeへ保存色解決を集約した。遅延/欠損/障害時は透明、再取得失敗でもキャッシュ色を維持する。
 - 専用E2Eは画面横断・groupBy・通信異常・SSE・削除再利用・実際の行順変化・検索・再ロードの20件。
-- Task 3のA/B統合・全E2E・dist実配信は今回未実施。PM指示による後続の統合工程へ引き継ぐ。
 - 最新の検証結果とPR案は `reports/nod-workspace-colors/implementation.md` と `reports/nod-workspace-colors/pr-draft.md` に保存する。
 
 # 過去調査の証拠（当時の承認状態・次工程の記述は現行方針ではない）
@@ -319,7 +303,6 @@ for (const workspace of workspaces) {
 
 ### 過去の一時 DB の確認
 
-PM 指定の `/private/tmp/claude-501/-Users-ooidetatsuya-repo-nod/a5fb8029-1a49-4c7a-aa6f-e2ee97a9096f/scratchpad/it/` は `No such file or directory` だったため、当時の DB のキーを直接照合できなかった。API / WEB が使われた事実は今回の PM の引き継ぎに基づく。実 DB や別プロジェクトの DB は探索・参照していない。
 
 ### 再現方法と観測結果
 
@@ -353,12 +336,9 @@ PM 指定の `/private/tmp/claude-501/-Users-ooidetatsuya-repo-nod/a5fb8029-1a49
 | 変更範囲 | schema/migration、core Workspace 型と登録/読取、API、Web 側の色取得、既存データ移行とテスト | 主に共通色関数とテスト。パレットを増やす場合 CSS トークン追加。既存バッジへの反映に各 Page の編集は不要 |
 | 承認 | スキーマ変更のユーザー承認が必要。現時点では未承認 | スキーマ変更なし。ただし「別 Workspace の色が重複し得る」ことの受け入れが必要 |
 
-**PM 向け推奨：** 「登録している Workspace 同士をできる限り確実に区別したい」が優先なら、使用済み色の確認を伴う DB 保持案を推奨する。変更範囲を小さくし、衝突が稀に残ることを許容するならキー由来の多色案を選ぶ。どちらも色数・最低限の色差・背景とのコントラストを決め、API / WEB を回帰検証に必ず含める。いずれの案でも名前・キーの表示を残す。
 
-**PM がユーザーへ提示する質問案：**「Workspace の色は、登録済みの色と重ならないよう割り当てて DB に保存する方式（スキーマ変更あり・推奨）と、キーから多くの色を自動生成する方式（スキーマ変更なし・まれな重複あり）のどちらにしますか？」
 
 ### 次の工程
 
-方式のユーザー選択を受けてから、色数・衝突時動作・安定性の保証範囲と必要ファイルを具体化し、旧 Task 1 / 2 を新しい受け入れ条件で改訂する。API / WEB を異色にする検証と、API / NOD / BLOG の画面横断での一貫性検証を入れる。現時点で特定色への一致をテストで固定しない。共有 core/types・server app・web api/types・spec は C が先行編集するため、DB 案の場合は PM の取り込み順調整を待つ。
 
 追加調査では full bun test、全体型検査、Playwright 全120件の再実行はしていない。実施した確認は frozen install、web 型検査を含む build、実 DB を使わない2データセット×2画面の色取得、画像確認、起動プロセスの終了確認である。実装・commit・push は行っていない。

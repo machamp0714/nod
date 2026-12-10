@@ -513,7 +513,7 @@ PR と無関係な失敗は、根拠を残して止まる。
 - マージ・force push・ブランチの削除はしない。
 - 無関係な未コミットの変更に触れず、stash しない。コミットには自分の変更だけを入れる。
 - PR のタイトル・本文、コミット、GitHub に出るブランチ名に nod の Issue ID を書かない。
-- nod プラグインのスキル（`nod:implement`・`nod:code-review`・`nod:to-spec`・`nod:to-plan`・`nod`）と、現行の3つのレビュー担当（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）を使わない・起動しない。
+- nod プラグインのスキル（`nod:implement`・`nod:code-review`・`nod`）と、現行の3つのレビュー担当（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）を使わない・起動しない。
 
 ## 残る危険
 

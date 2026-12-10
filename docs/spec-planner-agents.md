@@ -23,7 +23,7 @@ extensions:
 
 `needs-spec` の Issue の仕様書と計画を作る主担当。上流の `grilling` の進め方で面談し、仕様書を `kind=spec` で同じ Issue に添付する。利用者が仕様書を承認したら、計画を `kind=plan` で添付して同じ Issue の Task/Step に取り込む。仕様が添付済みの Issue では、面談せずに計画だけを作ることもできる。計画づくりでは、実装のあとに受け入れ条件に沿って実際の動作を確かめること（動作の確認）が要るかを判断する。要るときは、テストシナリオを `kind=doc` で同じ Issue に添付し、計画の最後にシナリオを実行する検証の Task を置く。実装へは進まない。
 
-上流の `to-spec` と `to-tickets` は、上流の clone（`~/.agents/mattpocock-skills`）の `SKILL.md` をパスで読む。読めなければ止まる。nod プラグインのスキル（`nod:to-spec`・`nod:to-plan` など）は読まない。
+上流の `to-spec` と `to-tickets` は、上流の clone（`~/.agents/mattpocock-skills`）の `SKILL.md` をパスで読む。読めなければ止まる。nod プラグインのスキル（`nod:implement` など）は読まない。
 
 テストシナリオは `test-scenarios` スキルで作る。このスキルが利用者の置き場（例: `~/.agents/skills/test-scenarios`）にあり、OMP から `skill://test-scenarios` で読めることが要る。読めなければ、動作の確認が要る Issue では計画を作らずに止まる。
 
@@ -131,7 +131,7 @@ NOD-151 の検証でも、照会役のセッションの記録の使えるツー
 
 ## 古い spec-writer
 
-利用者の置き場の古い定義 `spec-writer`（`nod:to-spec` を手順の正本にする定義）は、この2定義を置く Story（NOD-151）では変えない。外すのは NOD-156 で行う。新しい定義を別の名前にしたのは、同じ名前では利用者の置き場の古い定義が先に使われるためである。
+利用者の置き場の古い定義 `spec-writer`（削除したプラグインのスキルを手順の正本にする定義）は、NOD-156 で外した。新しい定義を別の名前にしたのは、同じ名前では利用者の置き場の古い定義が先に使われるためである。
 
 ## 確かめ方
 

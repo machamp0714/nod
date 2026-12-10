@@ -11,9 +11,9 @@ test("CLIでLLMが方向設定・合意・開始・中止でき、合意した�
   const d = openDb(db); const ws = initWorkspace(d,{path:cwd}).workspace;
   const issue = createIssue({db:d,actor:"me"},{workspaceId:ws.id,title:"判断を集める"}); d.close();
   let sequence = 0;
-  const run = async (args:string[],input:unknown,actor="me") => {
+  const run = async (args:string[],input:unknown,actor="me",json=true) => {
     const file = join(inputDir,`${++sequence}.json`); writeFileSync(file,JSON.stringify(input));
-    return runNod([...args,"--input",file,"--json"],{cwd,db,actor});
+    return runNod([...args,"--input",file,...(json ? ["--json"] : [])],{cwd,db,actor});
   };
   const config = {expectedVersion:0,requestKey:"設定",enabled:true,problem:"停滞",productGoal:"再開する",priorityRationale:"判断を優先"};
   expect((await run(["scrum","configure"],config,"codex")).exitCode).toBe(0);
@@ -35,16 +35,19 @@ test("CLIでLLMが方向設定・合意・開始・中止でき、合意した�
   const reused = (await run(["sprint","plan","propose",sprint.id],{...planInput,expectedVersion:changed.sprint.version,requestKey:"同内容"},"claude-code")).json;
   expect(reused.plan).toMatchObject({agreedBy:"codex",agreedAt:ready.plan.agreedAt,agreedHash:ready.plan.contentHash});
   const activation = {expectedVersion:reused.sprint.version,requestKey:"開始"};
-  const active = (await run(["sprint","activate",sprint.id],activation,"codex")).json;
-  expect(active.phase).toBe("active");
+  const activated = await run(["sprint","activate",sprint.id],activation,"codex",false);
+  expect(activated.exitCode).toBe(0);
+  expect(activated.stdout).toContain("Sprintを開始しました。");
+  expect(activated.stdout).toContain("この操作では Issue の実行は始まりません。");
+  expect(activated.stdout).not.toContain("PM");
   const shown = (await runNod(["sprint","show",sprint.id,"--json"],{cwd,db,actor:"me"})).json;
-  expect(shown.activatedBy).toBe("codex");
+  expect(shown).toMatchObject({phase:"active",activatedBy:"codex"});
   expect(shown.plans[0].contentHash).toBe(proposed.plan.contentHash);
   const text = (await runNod(["sprint", "show", sprint.id], { cwd, db })).stdout;
   expect(text).toContain(`開始: ${shown.activatedAt}（codex）`);
   expect(text).not.toContain("自動開始");
   expect((await run(["sprint","update",sprint.id],{expectedVersion:0,requestKey:"古い更新",name:"変更"})).json.error.code).toBe("STALE_REVISION");
-  const cancel = {expectedVersion:active.version,requestKey:"中止",reason:"優先順位変更"};
+  const cancel = {expectedVersion:shown.version,requestKey:"中止",reason:"優先順位変更"};
   expect((await run(["sprint","cancel",sprint.id],cancel,"codex")).json.phase).toBe("canceled");
 });
 

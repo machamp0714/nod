@@ -25,7 +25,7 @@ spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer]
 
 ### 使わないスキルと担当
 
-- nod プラグインのスキルを読まない・使わない。名前だけの `implement`・`code-review`・`to-spec`・`to-plan`・`nod`、`skill://implement` などの `skill://` で読むそれらの名前、`~/.omp/plugins/cache/plugins/` の下の nod プラグインのファイルが当たる。nod プラグインが入っている間は、名前だけの `implement` などが nod プラグインのものを指すためである。
+- nod プラグインのスキルを読まない・使わない。名前だけの `implement`・`code-review`・`nod`、`skill://implement` などの `skill://` で読むそれらの名前、`~/.omp/plugins/cache/plugins/` の下の nod プラグインのファイルが当たる。nod プラグインが入っている間は、名前だけの `implement` などが nod プラグインのものを指すためである。
 - 現行の3つのレビュー担当 `code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute` を起動しない。仕様の照合にも `code-reviewer-spec` と名前だけの `code-review` を使わず、下の「上流の code-review の読み方」のとおり、上流の `code-review` をパスで読んで `spec-conformance-reviewer` に照合させる。
 
 ### 上流の implement の読み方

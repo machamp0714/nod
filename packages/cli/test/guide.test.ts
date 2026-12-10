@@ -40,3 +40,21 @@ test("手引きは needs-spec の Issue の仕様づくりを spec-planner へ�
   expect(needsSpec).not.toContain("未決事項");
   expect(guide.stdout).not.toContain("nod:to-spec");
 });
+
+test("手引きは消した4スキルと事前の to-plan を案内せず、needs-spec の無い Issue に事前の計画づくりを求めない", async () => {
+  const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
+  expect(guide.exitCode).toBe(0);
+  for (const skill of ["nod:pm", "nod:to-plan", "nod:to-spec", "nod:wayfinder"]) expect(guide.stdout).not.toContain(skill);
+  expect(guide.stdout).not.toContain("事前の to-plan");
+  const withoutNeedsSpec = guide.stdout.split("\n").find((line) => line.startsWith("needs-spec がなく"));
+  expect(withoutNeedsSpec).toMatch(/事前の計画づくり.*必須にしない/);
+});
+
+test("手引きは PM を案内せず、計画にない追加の Issue が Sprint 実行の対象にならないことを伝える", async () => {
+  const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
+  expect(guide.exitCode).toBe(0);
+  expect(guide.stdout).not.toContain("PM は Orca");
+  expect(guide.stdout).not.toContain("PM の監督");
+  const sprintAdd = guide.stdout.split("\n").find((line) => line.startsWith("- `nod sprint add <sprint> <issue>`"));
+  expect(sprintAdd).toMatch(/計画にない追加の Issue は Sprint 実行（[^）]*）の対象にならない/);
+});

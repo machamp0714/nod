@@ -1,3 +1,0 @@
-interface:
-  display_name: "nod: PM"
-  short_description: "WorkspaceとSprintを読み、既存実行と所有者を照合する"
