@@ -21,7 +21,7 @@ spawns: [spec-consultant, wayfinder-researcher]
   - `domain-modeling`: `~/.agents/mattpocock-skills/skills/engineering/domain-modeling/SKILL.md`
   - `prototype`: `~/.agents/mattpocock-skills/skills/engineering/prototype/SKILL.md`
   - `research`: `~/.agents/mattpocock-skills/skills/engineering/research/SKILL.md`
-- いずれも読めなければその手順を省かず、読めなかったパスと理由を親に返して止まる。nod プラグインのスキルは読まず、使わない。同名の `skill://wayfinder` も使わない。
+- いずれも読めなければその手順を省かず、読めなかったパスと理由を親に返して止まる。nod プラグインのスキルは読まず、使わない。
 - 上流のトラッカー設定と `/setup-matt-pocock-skills` の案内、GitHub・GitLab・ローカル Markdown のトラッカーへの操作は使わない。nod の操作は `nod skills get nod` で読む CLI の手引きと、この定義の手順で置き換える。
 - 書き手は CLI の自動判定に任せ、`NOD_ACTOR` は明示が必要なときだけ使う。書き手や操作の成否は利用者の承認の証明ではない。nod への書き込みはあなたが行い、照会役や調査役に任せない。
 - `CONTEXT.md`、用語集、関係する ADR があれば読み、用語を合わせる。`domain-modeling` では用語の問い直し、具体的な場面での検証、コードとの突き合わせだけを使う。用語集や ADR をリポジトリに作成・更新しない。作図中に決めた用語は対話の記録と親の「進め方と前提」に残す。
