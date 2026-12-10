@@ -29,7 +29,7 @@ CLI 起票は既定 Triage、利用者の依頼に `--requested` を付けると
 ## 実装前の仕様要否判定
 
 `nod:implement` は start より先に Issue の判定状態を確認する。初回判定が未完了・失敗なら同じ Issue を `nod issue assess <id>` で一度再試行し、回復しなければ止める。対象外や Workspace 無効化による制限解除と、未判定を混同しない。
-`needs-spec` があれば `nod:to-spec` へ進み、実装を始めない。初回判定後のラベルは原則として人間が管理する。`nod:to-spec` は仕様書の作成・添付の完了を確認して `nod issue update <id> --remove-label needs-spec` で解除する。本文変更や仕様 Document の添付だけではシステムによる自動更新・解除は行わない。
+`needs-spec` があれば実装を始めず、Issue ID を添えて OMP の agent `spec-planner` に仕様づくりを引き渡す。`spec-planner` を起動できないセッションでは、Issue ID を添えて mado に仕様づくりを依頼する。初回判定後のラベルは原則として人間が管理する。`needs-spec` は仕様書の作成・添付を確かめるまで外さない。`spec-planner` は仕様書の作成・添付を確かめてから `nod issue update <id> --remove-label needs-spec` で外す。本文変更や仕様 Document の添付だけではシステムによる自動更新・解除は行わない。
 needs-spec がなく判定完了済みか対象外・制限解除済みなら、独立した spec・plan がなくても本文の要求と完了条件を正本として実装できる。既存の spec・plan があれば使い、レビューでは本文を根拠に Spec 軸を必ず実行する。
 
 ## Issue の開始と再開

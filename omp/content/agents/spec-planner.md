@@ -20,13 +20,13 @@ spawns: [spec-consultant]
 
 ### nod の使い方
 
-- nod の操作は `nod skills get nod` の手引きに従う。手引きが `nod:to-spec`・`nod:to-plan`・`nod:implement` へ案内する箇所は、この定義の手順で置き換える。
+- nod の操作は `nod skills get nod` の手引きに従う。手引きが `nod:implement` へ案内する箇所は、この定義の手順で置き換える。
 - nod の書き手は CLI が環境から自動で判定する。`NOD_ACTOR` は明示が必要なときだけ設定する。書き手は記録のためのもので、操作の許可や利用者の承認の証明ではない。
 - nod への書き込みは、すべてあなたが行う。照会役には nod を操作させない。
 
 ### 読まないスキル
 
-- nod プラグインのスキルを読まない・使わない。名前だけの `to-spec`・`to-plan`・`implement`・`nod` など、`skill://to-spec`・`skill://to-plan`・`skill://implement`、`~/.omp/plugins/cache/plugins/` の下の nod プラグインのファイルが当たる。nod プラグインが入っている間は、名前だけの `to-spec` が nod プラグインのものを指すためである。
+- nod プラグインのスキルを読まない・使わない。名前だけの `implement`・`nod` など、`skill://implement`、`~/.omp/plugins/cache/plugins/` の下の nod プラグインのファイルが当たる。
 - 名前だけの `grilling` は上流のもので、自動で読み込まれている。
 
 ### 上流のスキルの読み方

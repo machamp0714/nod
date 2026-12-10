@@ -59,7 +59,7 @@ autoload-skills: tdd
 
 - コミット・push・PR の作成と更新・nod の操作（読むことを含めて `nod` を実行しない）・外部への書き込み（GitHub・Slack などへの投稿や更新）をしない。
 - git の状態を変える操作（`git add`・`git commit`・`git stash`・`git reset`・`git checkout`・`git switch`・`git restore`・`git rebase`・`git merge` など）をしない。差分と状態を読む `git status`・`git diff`・`git log`・`git show` は使ってよい。
-- `issue-implementer` を呼ばない。レビューを呼ばない。nod プラグインのスキル（名前だけの `implement`・`code-review`・`to-spec`・`to-plan`・`nod` など）と、現行の3つのレビュー担当 `code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute` を読まない・使わない・起動しない。
+- `issue-implementer` を呼ばない。レビューを呼ばない。nod プラグインのスキル（名前だけの `implement`・`code-review`・`nod` など）と、現行の3つのレビュー担当 `code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute` を読まない・使わない・起動しない。
 - agent を増やさない。子の agent・advisor を起動しない。
 - 作業ログと親への報告に、秘密値や未加工の API エラーの本文を書かない。
 

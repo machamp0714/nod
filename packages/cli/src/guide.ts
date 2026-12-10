@@ -76,7 +76,7 @@ Workspace の自動判定は既定 OFF で、\`nod workspace spec-assessment\` �
 \`nod:implement\` は start より先に \`nod issue assess <id>\` で同じ Issue の判定を1回だけ再試行し、再確認しても解消しなければ、安全な失敗種別を報告して止める。Issue を再作成しない。
 \`suspended\` による制限解除と、初回判定完了後の \`recordOnly\` の再評価は、履歴上の未完了・失敗で着手を妨げない。LLM が設定を OFF にして制限を回避しない。
 needs-spec があれば実装を始めず、\`nod issue start\` もしない。対象の Issue ID を添えて OMP の agent \`spec-planner\` に仕様づくりを引き渡す。\`spec-planner\` は仕様書を作って同じ Issue に添付し、承認後に計画を作る。\`spec-planner\` を起動できないセッションでは、Issue ID を添えて mado に仕様づくりを依頼する。初回判定後のラベル管理は原則として人間が行う。needs-spec は仕様書の作成・添付を確かめるまで外さない。\`spec-planner\` は仕様書の作成・添付を確かめてから \`nod issue update <id> --remove-label needs-spec\` で外す。本文変更や仕様 Document の添付だけではシステムによる自動更新・解除は行わない。
-needs-spec がなく判定完了済みか対象外・制限解除済みなら、独立した仕様書・計画書・事前の to-plan は必須にしない。既存 spec・plan は使い、なければ本文の要求と完了条件を正本に必要な軽い Task・Step だけを記録する。
+needs-spec がなく判定完了済みか対象外・制限解除済みなら、独立した仕様書・計画書・事前の計画づくりは必須にしない。既存 spec・plan は使い、なければ本文の要求と完了条件を正本に必要な軽い Task・Step だけを記録する。
 code-review は仕様書がなくても本文で Spec 軸を必ず実行する。見出しやチェックボックスがないことだけで仕様不足と決めない。
 
 ## 追加指示を受け取る

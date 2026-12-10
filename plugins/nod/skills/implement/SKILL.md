@@ -7,7 +7,7 @@ description: "nod の Issue の要求を、既存計画または軽い Task ご�
 
 # nod:implement
 
-Issue の要求を最後まで実装する。既存の計画（`nod:to-plan` で作った Task と Step）があれば依存の順に使い、なければ本文を正本に必要な作業だけを追跡する。途中でユーザーの確認を挟まない。中断しても、nod の Step の状態と作業ログから別の LLM が再開できるように記録を残す。
+Issue の要求を最後まで実装する。既存の計画（Task と Step）があれば依存の順に使い、なければ本文を正本に必要な作業だけを追跡する。途中でユーザーの確認を挟まない。中断しても、nod の Step の状態と作業ログから別の LLM が再開できるように記録を残す。
 
 引数: `<Issue id>`（必須）。
 
@@ -20,12 +20,12 @@ Issue の要求を最後まで実装する。既存の計画（`nod:to-plan` で
 - Issue の Workspace で `nod workspace spec-assessment show --json` を読み、現在の `enabled` を確認する（別 Workspace の Issue は、その Workspace を指定して確認する）。
 - Workspace が有効で、`specAssessment` があり、`status` が `pending` または `failed`、かつ `suspended` でも `recordOnly` でもない場合は、`nod issue assess <id> --json` で初回判定の回復を **1 回だけ**試み、`show --json` で状態を再確認する。まだ実効的な未完了・失敗なら、作成済みの同じ ID と安全な失敗種別を報告して止める。Issue を作り直さず、秘密値や未加工の API エラー本文を出さない。
 - `specAssessment` がない（null／省略）場合は対象外、`suspended` は Workspace の無効化による制限解除、`recordOnly` は初回判定後の任意再評価である。これらの履歴上の待機・失敗で実装を止めない。設定の無効化やラベル削除を LLM が制限回避のために行わない。
-- 現在のラベルに `needs-spec` があれば、`nod:to-spec <id>` へ案内して実装を始めずに止める。仕様書があっても同じ。`nod:to-spec` は仕様書の作成・添付の完了を確認して解除する。`nod:implement` 自身は解除しない。
+- 現在のラベルに `needs-spec` があれば、実装を始めずに止め、Issue ID を添えて OMP の agent `spec-planner` に仕様づくりを引き渡すよう案内する（`spec-planner` を起動できないセッションでは、Issue ID を添えて mado に仕様づくりを依頼するよう案内する）。仕様書があっても同じ。`spec-planner` は仕様書の作成・添付を確かめてから解除する。`nod:implement` 自身は解除しない。
 - 再開時は Activity と作業場所から途中成果を確認する。
 - `needs-spec` がなく判定完了済み（任意再評価中も含む）または対象外・制限解除済みなら `nod issue start <id>` を実行する。
   追加指示は `show` で読める。確認済みになるのは書き手によらず `start` で受け取ったときである。
   `start` の出力に追加指示があれば先に読んで作業に反映する。
-- spec・plan・事前の `nod:to-plan` は必須にしない。既存 spec と計画は引き続き使う。spec がなければ Issue 本文の要求と完了条件を正本にする。見出しやチェックボックスの有無、短文であることだけで仕様不足と決めない。
+- spec・plan・事前の計画づくりは必須にしない。既存 spec と計画は引き続き使う。spec がなければ Issue 本文の要求と完了条件を正本にする。見出しやチェックボックスの有無、短文であることだけで仕様不足と決めない。
 - 計画がなければ本文から実装・検証できる範囲の軽い Task・Step を作業追跡用に記録する（例: `nod issue plan <id> --step "本文の要求を実装・検証する"`）。計画 Document の作成や別工程の承認を増やさない。重要な利用者向け仕様を決めないと進められない場合だけ、未決事項を `nod issue ask` に記録して止める。
 
 ## 1. 再開位置を決める
