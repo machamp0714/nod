@@ -231,8 +231,11 @@ Issueの要求と完了条件は、デスクトップアプリまたはCLIから
 
 ### AIエージェントへの手引きの組み込み
 
-CLIの基本的な操作手引きは[`skills/nod`](skills/nod/SKILL.md)に、開発工程ごとの手順は[`plugins/nod/skills`](plugins/nod/skills)にまとまっています。
-これらをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
+CLIの基本的な操作手引きは、nodスキル（[`skills/nod`](skills/nod/SKILL.md)）にまとまっています。
+仕様と計画はagentの`spec-planner`が、決定のマップはagentの`wayfinder`が作ります。
+どちらもリポジトリのOmpのagents（[`omp/content/agents`](omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](docs/spec-planner-agents.md)と[決定のマップを作るエージェントの配置](docs/wayfinder-agents.md)を参照してください。
+プラグイン（[`plugins/nod/skills`](plugins/nod/skills)）に残る開発工程の手順は、`backlog`・`implement`・`code-review`の3つのスキルです。
+nodスキルとプラグインのスキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
 利用するモデルの選択は、Ompのrole側で管理します。
 
 プラグイン0.8.0では、コードレビューを3担当に統一し、親の定型処理・区間別計測を同梱スクリプトへ集約しています。受け入れ確認担当の定義・ロール・起動許可は新版の配布と同時に外します。移行対象と確認方法は[配布時の移行](docs/code-review-agents.md#配布時の移行受け入れ確認担当の定義とロールを外す)を参照してください。ブラウザ・デザイン・実環境・作業手順の検証は別フローで扱います。
@@ -293,6 +296,15 @@ Webはすべての感想を記録者つきで表示します。
 版はmarketplaceとClaude Code用、Codex用のmanifestで揃えます。
 各ハーネスへのスキルの写しの更新は、マージとnodのデプロイ後にGitHub main参照のmarketplaceから行います。
 `desktop:deploy`にスキルのコピー更新処理はありません。
+
+プラグイン0.11.0では、役目を終えた`pm`・`to-plan`・`to-spec`・`wayfinder`の4つのスキルを削除しました。
+仕様と計画はOmpのagentの`spec-planner`で、決定のマップはOmpのagentの`wayfinder`で作ります。
+`pm`には後継がありません。
+Sprintの進行管理をどう扱うかは、NOD-118で決めます。
+プラグインに残るスキルは`backlog`・`implement`・`code-review`です。
+
+更新するには、マージとnodのデプロイ後に、GitHub main参照のmarketplaceから各ハーネスでプラグインを更新してください。
+版を上げたので、更新すると各ハーネスのスキルの写しから4つのスキルが消えます。
 
 SSHラッパーなどから別のマシンのCLIを呼ぶ場合は、転送元で取得した`git rev-parse --show-toplevel`を`NOD_WORKTREE`、`git rev-parse --abbrev-ref HEAD`を`NOD_BRANCH`として転送先のnodプロセスに渡します。
 `issue start`と`issue next`はこの場所をIssueに記録します。
