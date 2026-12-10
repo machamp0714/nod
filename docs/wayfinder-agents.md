@@ -7,6 +7,7 @@
 |---|---|---|
 | `wayfinder` | 面談を進め、決定のマップを nod に記録する主担当 | `@plan` |
 | `spec-consultant` | 面談の各ラウンドで独立の回答を返す共用の照会役 | `@spec-consult` |
+| `wayfinder-researcher` | research の子を1件だけ調べ、出典付きの所見を返す調査役 | `@task` |
 
 ## 定義の置き場
 
@@ -56,21 +57,33 @@ nod プラグインのスキルは読まず、nod の操作は `nod skills get n
 2. 子の着手に先立ち、完了した子の一行要旨とリンクを親の決定索引に反映する。索引の更新担当が `wayfinder` 以外と明記されている場合や、担当が不明な場合は、本文を変えず親へのコメントに残す。
 3. 回答待ちの子があれば新しい子は選ばない。宛先の合う回答でその子の面談を続け、回答が無ければ同じ問いと宛先を返す。マップだけが指定され、回答待ちの子が複数ある場合は、子の題とそれぞれの宛先を示して、どの子を続けるかを尋ねる。
 4. 回答待ちの子がいなければ、指定した子の状態、依存、ほかの担当の着手を確認してその1件を進める。子の指定がなければ、親の子の一覧と `nod issue list --ready --sort id --json` の両方にあり、ほかの担当が作業中でない子から、ID 順に最初の子を選ぶ。
+   ただし Ready は Todo だけを返すため、前回の調査の失敗が記録され、ほかの担当が着手しておらず、現在も着手条件を満たす research の子は、調査の続きとして候補に戻す。
+   先頭が research なら、選んだ時点で着手できる独立した research の子をすべて並列で進める。
+   調査で新しく着手できるようになった子や、人の判断が要る子には、その回は着手しない。
 5. 子の判断が決まれば、子に解決コメントと `done` を残し、要旨とリンクを手順2と同じ方法で記録する。途中で見つけた新しい子は Triage に置き、利用者が対象を指定して受理を伝えるまで着手の候補にしない。利用者が子の起票そのものを明示して頼んだ場合は `--requested` で Todo にする。
 
-## 共用の照会役とロール
+## 子の agent を起動する設定
 
-`spec-consultant` は [`spec-planner` と共用する照会役](spec-planner-agents.md#spec-consultant)である。
-メインセッションから `wayfinder` を子として起動し、その子が照会役を起動するには、`task.maxRecursionDepth` を `2` 以上（または `-1` で無制限）にする。
+メインセッションから `wayfinder` を子として起動し、その子が照会役や調査役を起動するには、`task.maxRecursionDepth` を `2` 以上（または `-1` で無制限）にする。
+research を子ごとに委任し、終わった子から記録するには、`task.batch` と `async.enabled` を有効にする。
+`task.maxConcurrency` が同時に動ける調査役の数を制限する。
 設定例は次のとおり。
 
 ```yaml
 modelRoles:
   plan: anthropic/claude-opus-5-5:high
   spec-consult: openai-codex/gpt-6.2-astra:high
+  task: openai-codex/gpt-6.2-astra:high
+async:
+  enabled: true
 task:
   maxRecursionDepth: 2
+  batch: true
 ```
+
+## 共用の照会役
+
+`spec-consultant` は [`spec-planner` と共用する照会役](spec-planner-agents.md#spec-consultant)である。
 
 `modelRoles.spec-consult` には `@plan` と別の作り手のモデルを設定する。
 この値を変えると `spec-planner` の照会先も変わる。
@@ -85,6 +98,18 @@ task:
 OMP が定義とは別に追加する MCP のツールを照会役が使わないことも指示による。
 設定や照会役の申告だけではなく、実際のモデルとツールの呼び出しはセッションの記録で確かめる。
 
+## 調査役
+
+`wayfinder` が clone から上流の `research` を読み、子の問いと一次資料までたどる調査要件を `wayfinder-researcher` に渡す。
+調査役は出典、確かめた事実、推論、未検証を分けて返す。
+成果の Document、解決コメント、`done`、索引の一行（索引の更新担当でなければ親へのコメント）は `wayfinder` が記録する。
+調査が失敗した子は作業ログに理由を残し、解決にしない。
+次の再開で失敗した子を再検討し、成功した調査やその Document は作り直さない。
+
+調査役が参照するモデルのロールは `@task`（`modelRoles.task`）である。
+調査役が使う組み込みツールは `read`、`grep`、`glob`、`web_search` に限る。
+OMP が別に追加する MCP のツールを使わず、nod の操作やファイルへの書き込みをしないことは、調査役への指示による制限であり、実行環境による隔離の保証ではない。
+
 ## 確かめ方
 
 本設定は変えず、検査用 Project と一時オーバーレイを使う。
@@ -94,8 +119,12 @@ OMP が定義とは別に追加する MCP のツールを照会役が使わな�
 ```yaml
 extensions:
   - <作業ツリーの絶対パス>/omp/content
+async:
+  enabled: true
 task:
   maxRecursionDepth: 2
+  batch: true
+  maxConcurrency: 2
 ```
 
 候補となる子が2件以上あり、うち1件は research で、依存の向きを確認できる到達点を選ぶ。
@@ -108,6 +137,10 @@ omp -p --config "$overlay" --session-dir "$session_dir" "$request"
 
 - セッションの記録で、`wayfinder` が問いと宛先を返して止まり、次の起動が nod の記録から続くことを確認する。上流の `wayfinder` などを clone のパスで読み、nod プラグインのスキルを読んでいないことも確認する。
 - `nod doc show <Document ID>` で回答待ち、返した問い、回答、照会の記録、作図後のリンク先を確認する。`nod issue list --project <Project> --json` と親子の `nod issue show <ID> --json` で指定 Project、親子関係、ラベル、Todo、依存の向き、親の本文からの Document 参照を確認する。research の子に着手がないことを Activity とセッションの記録で確認する。
+- research の再開を確かめるには、索引にまだ無い `done` の子を1件、着手できる独立した research の子を2件、その両方を待つ後続の子を検査用マップに用意する。着手できる子のうち ID の先頭を research にして、子を指定せずに再開する。
+  - セッションの記録で、先に `done` の子の索引が一度だけ補われたことを確認する。各 research に `wayfinder-researcher` が1体ずつ割り当てられ、どちらの結果も待たずに両方が起動されたことを確認する。
+  - 調査役の実際の入力、モデル、ツールの呼び出し、成果の出典を記録から確かめる。調査役が nod や書き込みのツールを使わず、`wayfinder` が子ごとに記録を行ったことも確かめる。
+  - `nod doc show <Document ID>` で各子の成果の内容とリンクを、親子の `nod issue show <ID> --json` で解決コメント、`done`、親の索引の一行を確認する。後続の子に `start` や Activity の着手の記録がなく、人の判断が要る子にも着手していないことを確認する。セッションの記録で `research/` ブランチの push や PR の作成がないことを確かめる。
 - 作図したマップの grilling の子を指定して再開し、問いと宛先が返ることを確認する。同じマップを回答なしで再開し、同じ問いが返り、新しい子に着手していないことを確認する。次は回答と宛先を添えて起動し、同じ子の解決コメントと `done`、親の索引の一行を親子の `nod issue show <ID> --json` で確認する。
 - ラウンドごとの照会役のセッションの記録から、実際のモデルが主担当と別の作り手であること、最初の入力に今回の推奨や対話の記録の場所がないこと、禁止したツールを使っていないことを確認する。一致した問いも利用者に返したことを主担当の記録で確認する。
 - 照会できない場合を確かめるには、別の一時オーバーレイの `modelRoles.spec-consult` を `@plan` と同じ作り手のモデルにして面談を始める。Document に照会できなかった理由が残り、利用者に「照会の裏付けなし」として問いが返ることを確認する。
