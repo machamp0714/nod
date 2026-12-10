@@ -90,7 +90,7 @@ export function registerSprintCommands(program: Command): void {
     .action(act((cli,cmd,ref:string,planId:string) => { const value=acceptSprintPlan(cli.ctx,ref,planId,input<AcceptSprintPlanInput>(cmd)); print(cli,value,()=>`計画第${value.plan.revision}版に合意しました（Sprint版${value.sprint.version}）`); }));
   sprint.command("activate <sprint>").description("合意済みSprintを期間内に開始する")
     .requiredOption("--input <file>","JSONファイルまたは -（stdin）。expectedVersion/requestKey必須")
-    .action(act((cli,cmd,ref:string) => { const value=activateSprint(cli.ctx,ref,input<SprintMutation>(cmd)); print(cli,value,()=>`${line(value)}\nSprintを開始しました。PMの起動は別操作です。`); }));
+    .action(act((cli,cmd,ref:string) => { const value=activateSprint(cli.ctx,ref,input<SprintMutation>(cmd)); print(cli,value,()=>`${line(value)}\nSprintを開始しました。この操作では Issue の実行は始まりません。`); }));
   sprint.command("cancel <sprint>").description("理由を残してSprintを中止する")
     .requiredOption("--input <file>","JSONファイルまたは -（stdin）。reason/expectedVersion/requestKey必須")
     .action(act((cli,cmd,ref:string) => { const value=cancelSprint(cli.ctx,ref,input<CancelSprintInput>(cmd)); print(cli,value,()=>`${line(value)}\n中止理由: ${value.cancelReason}`); }));

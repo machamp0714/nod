@@ -17,7 +17,6 @@ CLI の書き手は、\`NOD_ACTOR\` → \`OMPCODE=1\`（omp）→ \`CLAUDECODE=1
    着手条件を満たしていれば、どの書き手でも作業状況が working の Issue を \`nod issue start <id>\` で再開できる。
    開始の結果には開始前の作業状況が含まれ、作業場所を上書きしたときは前のブランチと worktree も返る。
    開始するたびに、書き手と前後の作業場所を Activity に記録する。
-   PM は Orca の既存セッションと作業場所を照合し、管理外のセッションを引き取らない。
 2. \`nod issue show <id>\` で説明、計画、Documents、Sub-issue、Activity を読む。
 3. writing-plans などで実装計画書を書いたときは \`nod issue plan <id> --from <計画書のパス>\` で取り込む。
    計画書の「### Task N」と「- [ ] **Step N**」が Issue の計画になり、計画書は Document として添付される。
@@ -199,7 +198,7 @@ Sub-issue がすべて完了した親は「完了候補」になる（\`nod issu
 - \`nod initiative list [--all]\`、\`nod initiative show <名前かID>\`：複数の Project を束ねる上位目標と、配下 Project の Issue を合算した進捗（done/total）を見る
 - \`nod initiative create <名前> [-d] [--target YYYY-MM-DD]\`、\`nod initiative update <名前かID> [--name] [-d] [--target] [--status planned|started|completed|canceled]\`、\`nod initiative add-project|remove-project <名前かID> <Project>\`：1つの Project を複数の Initiative に紐付けられる。Project・Issue の状態は変えない
 - \`nod sprint list|show <sprint>\`：Sprintと移行履歴を読む。参照はUUIDまたは全Workspace共通の番号。移行した履歴はimportedで、未記録のゴール・合意・timezone・達成結果は不明のまま。移行時の状態は過去終了時点の成果ではない。
-- \`nod sprint add <sprint> <issue>\`：Issue を Sprint に追加し、その時点で所属にする。計画の再承認・合意原文・版・requestKey は要らない。draft・ready・active で Workspace がある Sprint に、同じ Workspace のアーカイブ済みでない Issue を状態によらず追加できる。閉じた Sprint と Workspace 削除済みは INVALID_STATE。同じ追加は重複せず、他の Sprint の所属は変えない。\`--json\` は \`{ sprint, item, added }\` で、今回初めて追加を記録したら added が true（計画で採択済みでも同じ）。計画の提案・合意・開始・終了・中止とは別の操作で、計画にない追加の Issue は Sprint 実行（PM の監督・予約・自動の着手）の対象にならない
+- \`nod sprint add <sprint> <issue>\`：Issue を Sprint に追加し、その時点で所属にする。計画の再承認・合意原文・版・requestKey は要らない。draft・ready・active で Workspace がある Sprint に、同じ Workspace のアーカイブ済みでない Issue を状態によらず追加できる。閉じた Sprint と Workspace 削除済みは INVALID_STATE。同じ追加は重複せず、他の Sprint の所属は変えない。\`--json\` は \`{ sprint, item, added }\` で、今回初めて追加を記録したら added が true（計画で採択済みでも同じ）。計画の提案・合意・開始・終了・中止とは別の操作で、計画にない追加の Issue は Sprint 実行（監督・予約・自動の着手）の対象にならない
 - \`nod sprint remove <sprint> <issue>\`：Issue の追加の記録だけを外す。item・写し・計画は残る。計画で採択された所属は外せず、計画の変更と合意が要る（追加と採択が重なっても INVALID_STATE）。事前に \`nod issue show <id> --json\` の \`sprints.inAdoptedPlan\` で採択を確かめる。閉じた Sprint と Workspace 削除済みは INVALID_STATE。Issue は同じ Workspace でアーカイブ済みでないこと。所属でなければ何もしない。\`--json\` は \`{ sprint, item, removed }\` で、所属でなければ removed は false。版も requestKey も要らない。add と remove は指定した Sprint だけを変え、連続実行も原子的な移動にはならない
 - \`nod sprint plan accept <sprint> <plan> --input <file|->\`：contentHash・expectedVersion・requestKey を渡して計画に合意する。合意の有効性は合意の存在と版（hash）の一致で決まり、合意者の種類は問わない。実際の合意者を記録する
 - \`nod sprint end <sprint> --input <file|->\`：reason・expectedVersion・requestKey を渡して期限切れの Sprint を終了する
