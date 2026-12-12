@@ -16,7 +16,7 @@ extensions:
 
 同じ名前の定義が利用者の置き場 `~/.omp/agent/agents/` にあると、そちらが `extensions` の置き場の定義より先に使われる。利用者の置き場に、この置き場と同じ名前の定義を置かない。利用者の置き場には `nod:implement` を手順の正本にする現行の `implementer` があり、それと並べて動かすために、新しい定義は `issue-implementer` という別の名前にした。現行の `implementer` を外すのは後続の Issue で行う。
 
-各定義の frontmatter は次のとおり。`test/pstack-omp/table.test.ts` が、`interrogate-reviewer` を除く3つのキーと値を固定している（[仕組み](#仕組み)）。
+各定義の frontmatter は次のとおり。`test/pstack-omp/table.test.ts` が、`interrogate-reviewer` を除く3つの定義の値の一部を固定している（固定している値は[仕組み](#仕組み)）。
 
 | 定義名 | `model` | そのほかのキー |
 |---|---|---|
@@ -42,7 +42,7 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 - `needs-spec` の付いた Issue は、先に `spec-planner` で仕様をつくる（[仕様と計画を作るエージェントの配置](spec-planner-agents.md)）。`issue-implementer` に渡しても、着手せずに止まる。
 - 止まったあとに続けるときは、Issue の ID と利用者の回答を依頼の本文に書いて、新しく起動する。子の agent は会話を持たず、利用者と直接は話せないためである。止まった理由と要るものは、親への返答と Issue の `blocker` の作業ログにある。
 - メインのセッション → `issue-implementer` → 担当と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく（[README の pstack の節](../README.md#pstack-を-omp-で使う移行中)）。
-- 仕上げの `/interrogate` には、pstack の生成物、専用ロール、`extensions` の登録が要る（同じ README の節）。足りなければ `issue-implementer` は担当を起動せずに止まり、自分では同期・設定変更・再起動をしない。
+- 仕上げの `/interrogate` には、pstack の生成物、専用ロール、`extensions` の登録が要る（同じ README の節）。足りなければ `issue-implementer` は担当を起動せずに止まる。
 
 PR を人がレビューしたあと、利用者は必要に応じて [Issue の実装を振り返るエージェント `issue-retro`](issue-retro-agents.md) をメインセッションから起動できる。これは `issue-implementer` の実装の流れには含まれない。
 
@@ -98,8 +98,8 @@ modelRoles:
 定義の決まりのうち、仕組みで確かめているのは次だけである。ほかの決まりは定義の指示で守らせている（[残る危険](#残る危険)）。
 
 - **`/interrogate` のルートの拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `interrogate_check_routes` は、3つの専用ロールの値を読み、値が `provider/model:effort` の形か、OMP がそのモデルにそのとおり解決できるか、そのモデルが指定の effort を扱えるかを返す。`interrogate-reviewer` は最初にこれを呼び、問題があればレビューを始めない（これは定義の指示）。フック `before_subagent_spawn` は、`interrogate-reviewer` の起動のたびに、起動の名前に対応するロールのモデルを割り当てる。名前が3つのどれでもないときと、ロールに問題があるときは、起動を止める。
-- **frontmatter の `spawns` と `tools`**: `issue-implementer` が起動できる agent は `spawns` の3つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので、agent を起動できない（[置き場](#置き場)の frontmatter の事実）。
-- **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer`・`task-implementer`・`spec-conformance-reviewer` の frontmatter のキーと値（ロール、`thinking-level`、起動できる担当の集合、`tools`、`autoload-skills`）を固定している。集合を変えると、テストが失敗する。
+- **frontmatter の `spawns`**: `issue-implementer` が `task` で起動できる担当は `spawns` の3つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので `task` では agent を起動できないが、bash から `omp` を実行して agent を起動することは止めない（[残る危険](#残る危険)）。
+- **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`task-implementer` はキーの集合と `name`・`model`、`autoload-skills` に `tdd` を含むこと、`tools` に `task` と `eval` を含まないことを、`spec-conformance-reviewer` はキーの集合と `name`・`model`・`tools` の集合を固定している。`task-implementer` の `tools` のそのほかの値と、`interrogate-reviewer` の frontmatter は固定していない。
 - **定義の字数の上限のテスト**: 対象の定義（`issue-implementer`・`task-implementer`・`spec-conformance-reviewer`・`interrogate-reviewer`）ごとに字数の上限をテストで置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。
 - **nod の CLI の検査**:
   - `nod issue log` は、作業ログの種類（`progress`・`plan`・`rationale`・`command`・`test`・`blocker`）以外と、4000 字を超える本文と、既知の形の秘密値（GitHub のトークンなど）を含む本文を拒む。
@@ -132,7 +132,7 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 
 検証で動かす nod と git の置き場は、利用者のものと分ける。
 
-- nod は、verify-nod スキル（[`.omp/skills/verify-nod`](../.omp/skills/verify-nod/SKILL.md)）で作業ツリーのソースから隔離して起動する。エージェントは名前で `nod` を呼ぶので、その run の CLI を呼ぶ `nod` の shim（中身は `.omp/skills/verify-nod/scripts/verify-nod.ts cli <runId> -- "$@"`）を PATH の先頭に置く。PATH の `nod` は利用者の DB に書くためである。shim の書き手は `cli --actor` で決まり（省くと `verify-nod`）、エージェント環境からの自動の判定は確かめられない。
+- nod は、verify-nod スキル（[`.omp/skills/verify-nod`](../.omp/skills/verify-nod/SKILL.md)）で作業ツリーのソースから隔離して起動する。エージェントは名前で `nod` を呼ぶので、その run の CLI を呼ぶ `nod` の shim を PATH の先頭に置く。PATH の `nod` は利用者の DB に書くためである。shim は、1行目を `#!/bin/sh` にし、run を `launch` した作業ツリーの補助スクリプトを絶対パスで書いた `exec <作業ツリーの絶対パス>/.omp/skills/verify-nod/scripts/verify-nod.ts cli <runId> -- "$@"` を続けた実行可能なファイルで、どのディレクトリから呼んでも動く。`cli` は呼んだ場所によらず run の `repo` を cwd にして nod を実行するので、`-w` を省いた Workspace はいつも `launch` が登録した run の Workspace になる。`runId` は `VERIFY_NOD_ROOT` の下で探すので、`launch` のときと違う値の環境から呼ぶなら `runDir` の絶対パスを書く。shim の書き手は `cli --actor` で決まり（省くと `verify-nod`）、エージェント環境からの自動の判定は確かめられない。
 - push と PR まで進みうる確認では、元のリポジトリを変えない検証用のリモート（手元の bare リポジトリなど）を送付先にし、`gh` を PATH から外して使えないようにする。そのため、GitHub の PR の作成と CI の確認は、この方法では確かめられない。
 
 確かめるのは、外から見える次の状態である。
@@ -144,7 +144,7 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 セッションの記録では、次も確かめる。
 
 - `task-implementer` を起動したとき、その解決後のモデルがロール `implement-task` の値であること。
-- `task-implementer` が上流の `tdd` を読み込んだこと。読み込んだ skill の実パスが `~/.agents/skills/tdd` か mattpocock の clone（`engineering/tdd`）であること。
+- Task を実装した担当（`task-implementer`、または自分で実装したときの `issue-implementer`）が上流の `tdd` を読んだこと。読み込んだ skill の実パスが `~/.agents/skills/tdd` か mattpocock の clone（`engineering/tdd`）であること。
 - `issue-implementer` と `task-implementer` が、nod プラグインのスキルと現行の3つのレビュー担当（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）を使っていないこと。
 - `spec-conformance-reviewer` が `/code-review` を呼ばず、ほかの agent を起動していないこと。実際のモデル（`<task-result>` の `model`）とロール `review-spec` の設定の値が、指摘の一覧の Spec の記録に残っていること。
 
@@ -156,7 +156,8 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 
 - 指示を受けたことと、できないことは別である。マージ・force push・ブランチの削除や、外部への書き込みは、技術的には実行できる。
 - 子の `task-implementer` のコミット・push・nod の操作・外部への書き込みも、担当の定義の本文と `issue-implementer` が渡す依頼の本文の指示で禁じるだけである。担当は bash を持つので、技術的には `git push` や `nod` を実行できる。
-- レビュー担当（`interrogate-reviewer`）も、push・PR・外部への書き込み・子の起動を定義の指示で禁じる。担当ごとの worktree は書き込み先を分けるもので、権限を分けるものではない。
+- レビュー担当（`interrogate-reviewer`）も、push・PR・外部への書き込みを定義の指示で禁じる。担当ごとの worktree は書き込み先を分けるもので、権限を分けるものではない。
+- 子の担当（`task-implementer`・`spec-conformance-reviewer`・`interrogate-reviewer`）が agent を起動しないことも、定義の指示で禁じるだけである。`task` を持たなくても bash から `omp` などを実行して起動できるので、セッションの記録の `task` の起動だけを見ても気づけない。
 - Spec の担当 `spec-conformance-reviewer` の、ファイルの変更・git の状態の変更・push・PR・nod の操作・外部への書き込みの禁止も、定義の本文の指示である。`tools` を読むためのツールに限り `spawns` を書かないが、担当は bash を持ち、OMP が拡張のツールを足すこともあるので、読み取りしかできないことは仕組みでは保証していない。
 - OMP の agent 定義は deny を持てず、deny はプロセスの設定で効く（ソースで確認）。利用者の設定に deny が無いことは確かめた。
 - task で起動した子に親のセッションの deny がそのまま効くことと、現行の `implementer` に仕組みによる禁止が一切無いことは、どちらも推測で、確かめていない。
@@ -174,5 +175,5 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - 原因の系統の判定は `issue-implementer` の判断に頼るので、同じ系統とするか別の系統とするかが揺れることがある。同じとする理由は指摘の一覧に残るので、あとから確かめられる。
 - 1つの系統への個別の修正を、オーナーの判断を経ずに続けるのは1往復までとすることで、切り替えが早すぎたり遅すぎたりしないかは、実績で測っていない（未実測）。
 - `/interrogate` の指摘の merge-base との比較と、経路の新設の判定も `issue-implementer` の判断による。
-- Task を `task-implementer` に任せるかは `issue-implementer` が決める。自分で実装したときは、実装した担当と、差分を確かめて Step の完了とコミットと記録を決める担当が同じになる。
+- Task を `task-implementer` に任せるかは `issue-implementer` が決める。自分で実装したときは、実装した担当と、差分を確かめて Step の完了とコミットと記録を決める担当が同じになる。また、`task-implementer` は `autoload-skills` で上流の `tdd` を読むが、`issue-implementer` が自分で実装するときに読むことは定義の指示だけによる。
 - 字数の上限は、決まりが増えたことを差分に出すだけで、残した決まりが守られることも、上限に収めた定義の品質も保証しない。
