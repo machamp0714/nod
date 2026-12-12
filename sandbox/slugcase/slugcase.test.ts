@@ -12,4 +12,5 @@ test("スペース・タブ・改行の並びを1つの - にする", () => {
 
 test("先頭と末尾の - を取り除く", () => {
   expect(slugify("  a b  ")).toBe("a-b");
+  expect(slugify("--a-b--")).toBe("a-b");
 });
