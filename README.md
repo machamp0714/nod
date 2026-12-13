@@ -1,7 +1,6 @@
 # nod
 
-nodは、人とLLMが同じIssueを読み書きするためのタスク管理ツールです。
-人はデスクトップアプリの画面から、LLMはCLIから操作します。
+nodは、人とLLMが同じIssueを読み書きするためのタスク管理ツールで、人はデスクトップアプリの画面から、LLMはCLIから操作します。
 
 ![人は画面から、LLMはCLIからnodのIssue・Project・Sprint・Documentを読み書きし、LLMが残した質問に人が答える様子](docs/images/nod-overview-human-and-llm.png)
 
@@ -55,9 +54,12 @@ CLI用の`~/.local/bin/nod`も、アプリ内の実行ファイルを呼び出�
 導入には未コミットの変更がない作業ツリーが必要です。
 既存アプリやCLIの置き換えを含む手順は、[デスクトップアプリの導入説明](packages/desktop/README.md#導入初回も更新も-desktopdeploy)を参照してください。
 
+`~/.local/bin`がPATHにない場合は、`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile`のようにシェルの設定へ追加し、新しいターミナルを開きます。
+LLMがスキルから`nod skills get nod`を実行するときも、このPATHを使います。
+
 ### Workspaceの登録
 
-別のターミナルで、管理したいリポジトリをWorkspaceとして登録します。
+新しいターミナルで、管理したいリポジトリをWorkspaceとして登録します。
 
 ```sh
 cd /path/to/your-project
@@ -76,8 +78,8 @@ nodのリポジトリの直下で、次を実行します。
 
 ```sh
 mkdir -p ~/.agents/skills ~/.claude/skills
-ln -s "$PWD/skills/nod" ~/.agents/skills/nod
-ln -s ~/.agents/skills/nod ~/.claude/skills/nod
+ln -sfn "$PWD/skills/nod" ~/.agents/skills/nod
+ln -sfn "$PWD/skills/nod" ~/.claude/skills/nod
 ```
 
 Ompは`~/.agents/skills`を、Claude Codeは`~/.claude/skills`を読みます。
