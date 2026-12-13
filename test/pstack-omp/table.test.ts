@@ -118,3 +118,23 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(tools.sort()).toEqual(["eval", "glob", "grep", "read"]);
   });
 });
+
+// 上限は、書き直したあと（NOD-331）の字数に1割を足して切り上げた値。実行時に数えた値から作らず定数で書くので、上限を上げると PR の差分に出る。
+// 上限は決まりが増えたことを差分に出すためのもので、上限内であることは品質の合格条件ではない。
+// 決まりを別の定義や解説に移して上限に収めても、決まりを減らしたことにはならない。
+const SIZE_LIMITS: Record<string, number> = {
+  "issue-implementer": 19030,
+  "task-implementer": 2481,
+  "spec-conformance-reviewer": 2431,
+  "interrogate-reviewer": 1978,
+};
+
+describe("エージェント定義の字数の上限", () => {
+  test.each(Object.entries(SIZE_LIMITS))("字数の上限: %s の定義（frontmatter と改行を含むファイル全体）の字数が %d 字以内である", (name, limit) => {
+    const text = readFileSync(join(REPO_CONTENT, "agents", `${name}.md`), "utf8");
+    // wc -m と同じく文字（コードポイント）で数える。UTF-16 の length はサロゲートペアを2つと数えるので使わない
+    const count = [...text].length;
+
+    expect(count).toBeLessThanOrEqual(limit);
+  });
+});
