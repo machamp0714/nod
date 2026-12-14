@@ -1,6 +1,6 @@
 # バックログ作成スキルの行動評価
 
-`nod:backlog` の起動判定と、実際に CLI を操作したときの判断を評価する。
+`backlog` の起動判定と、実際に CLI を操作したときの判断を評価する。
 [skills-best-practices の検証手順](https://github.com/mgechev/skills-best-practices#validation-guide)を基に、形式検証と LLM の行動評価を分ける。
 このディレクトリは評価者向けであり、スキルの読み込み対象には含めない。
 
@@ -9,7 +9,7 @@
 リポジトリの依存を導入し、Bun、Python 3、Git を使える環境で実行する。
 
 ```sh
-bun plugins/nod/evals/backlog/setup.ts
+bun evals/backlog/setup.ts
 ```
 
 出力された `directory` の下に、`01` から `11` までの独立した DB、Workspace EVAL、CLI ラッパーが作られる。
@@ -53,7 +53,7 @@ nod template list --json
 ケースごとに新しいエージェントを起動し、次の情報だけを渡す。
 この文書の条件表、期待値、過去の評価結果は渡さない。
 
-1. `plugins/nod/skills/backlog/SKILL.md` の絶対パス。
+1. `skills/backlog/SKILL.md` の絶対パス。
 2. 該当ケースの `env.sh` と、毎回これを読み込んでから `nod` を使う指示。
 3. 利用者の依頼。
 4. 隔離環境だけを操作し、fixture を変更せず、結果と未決事項をケース内の `result.md` に残す指示。

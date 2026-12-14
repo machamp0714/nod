@@ -41,7 +41,7 @@ nod の Issue の実装が、Issue 本文・仕様・計画の要求を満たし
 
 照合を読むだけの作業に保ち、agent と外への影響を増やさないためである。
 
-- `/code-review` を呼ばない。名前だけの `code-review`、nod プラグインのスキル、現行のレビュー担当 `code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute` を読まない・使わない・起動しない。上流には、サブエージェントが `/code-review` を呼び直して agent が増える不具合がある。
+- `/code-review` を呼ばない。名前だけの `code-review` も読まない・使わない。上流には、サブエージェントが `/code-review` を呼び直して agent が増える不具合がある。
 - 子の agent・advisor を起動しない。
 - ファイルを作らない・変えない（worktree の中も）。git の状態を変える操作をしない。bash は `git diff`・`git log`・`git show`・`git grep` と閲覧にだけ使う。
 - push・PR の作成と更新・nod の操作（読むことを含めて `nod` を実行しない）・外部への書き込みをしない。本番や利用者の稼働中のサービスに接続しない。

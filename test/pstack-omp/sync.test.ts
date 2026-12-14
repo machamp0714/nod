@@ -345,19 +345,14 @@ describe("固定の生成先", () => {
   });
 });
 
-// Claude Code と Codex 向けのプラグインの内容（nod のリポジトリの plugins/、.claude-plugin/、.agents/plugins/）のハッシュ
-function pluginHash(): string {
-  const repo = join(import.meta.dir, "..", "..");
-  const hasher = new Bun.CryptoHasher("sha256");
-  for (const dir of ["plugins", ".claude-plugin", ".agents/plugins"]) {
-    for (const [path, entry] of snapshot(join(repo, dir))) hasher.update(`${dir}/${path}\0${entry.executable}\0${entry.content}\0`);
-  }
-  return hasher.digest("hex");
-}
+// ほかのハーネス（Claude Code・Codex）と共用するリポジトリのスキルの置き場（nod のリポジトリの skills/）。
+// nod・backlog のスキルの正本で、利用者のスキルの置き場から symlink で OMP・Claude Code・Codex が読む
+const SHARED_SKILLS = join(import.meta.dir, "..", "..", "skills");
 
-describe("サブコマンド・プラグイン・nod の CLI", () => {
-  test("同期と状態の表示を実行しても、Claude Code と Codex 向けのプラグインの内容が変わらない", async () => {
-    const before = pluginHash();
+describe("サブコマンド・共用のスキルの置き場・nod の CLI", () => {
+  test("同期と状態の表示を実行しても、ほかのハーネスと共用するリポジトリのスキルの置き場の内容が変わらない", async () => {
+    const before = snapshot(SHARED_SKILLS);
+    expect([...before.keys()]).toEqual(expect.arrayContaining(["backlog/SKILL.md", "nod/SKILL.md"]));
     const sb = sandbox({ repoContent: true });
     sb.commit("0.15.46", {
       "pstack/skills/tdd/SKILL.md": skillMd("tdd", "Red, green."),
@@ -369,7 +364,7 @@ describe("サブコマンド・プラグイン・nod の CLI", () => {
     const runs = [await sb.sync(), await sb.run("status")];
 
     expect(runs.map((run) => run.exitCode)).toEqual([0, 0]);
-    expect(pluginHash()).toBe(before);
+    expect(snapshot(SHARED_SKILLS)).toEqual(before);
   });
 
   test("nod の CLI（packages/cli）に pstack のコマンドが無い", () => {

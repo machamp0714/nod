@@ -3,7 +3,7 @@ name: backlog
 description: "要望や会話、PRD から nod のバックログ Issue を作る。登録済み nod template を優先し、なければ自然な日本語の Story と受け入れ条件で記述する。バックログの作成・起票を頼まれたときに使う。既存 Issue の実装・レビュー・進行管理には使わない。"
 ---
 
-# nod:backlog
+# backlog
 
 要望を、単独で提供・検証できる Story に分解し、1 Story ごとに1 Issue を nod に起票する。
 `pm-execution:write-stories` の Story、受け入れ条件、優先度、規模、依存関係をベースにする。このスキルだけで実行でき、元のスキルのインストールは不要。

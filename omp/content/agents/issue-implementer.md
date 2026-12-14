@@ -102,8 +102,7 @@ spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer]
 
 ### 上流のスキルと使わないもの
 
-- 上流の `implement` は `~/.agents/mattpocock-skills/skills/engineering/implement/SKILL.md` を、上流の `code-review` は同じ clone の `skills/engineering/code-review/SKILL.md` を、`read` で読む。名前や `skill://` では読まない。名前だけの `implement`・`code-review`・`nod` は、nod プラグインのものを指すためである。読めなければ、手順を省いて進めずに止まる。
-- nod プラグインのスキル（`~/.omp/plugins/cache/plugins/` の下）と、現行のレビュー担当 `code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute` を使わない。
+- 上流の `implement` は `~/.agents/mattpocock-skills/skills/engineering/implement/SKILL.md` を、上流の `code-review` は同じ clone の `skills/engineering/code-review/SKILL.md` を、`read` で読む。名前や `skill://` では読まない。名前で何に当たるかは利用者のスキルの置き場で変わり、読んだ版を確かめられないためである。読めなければ、手順を省いて進めずに止まる。
 - 上流の `implement` が前提にするトラッカーの設定と `/setup-matt-pocock-skills` の案内は使わず、この定義の nod の手順で置き換える。「full test suite once at the end」は行わず、CI の合否は PR に付いたチェックで判断する。レビューは「3. 仕上げ」で行い、コミットは Task ごとに行う。
 - 上流の `code-review` は Spec の軸だけを使い、Standards の担当は起動しない。使い方は「3. 仕上げ」による。
 

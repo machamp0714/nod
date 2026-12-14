@@ -39,7 +39,7 @@ spawns: [spec-consultant]
 
 ### nod の使い方
 
-- nod の操作は `nod skills get nod` の手引きに従う。手引きが `nod:implement` へ案内する箇所は、この定義で置き換える。
+- nod の操作は `nod skills get nod` の手引きに従う。手引きが実装へ案内する箇所は、この定義で置き換える。
 - 書き手は CLI が環境から自動で判定する。`NOD_ACTOR` は明示が要るときだけ設定する。書き手は記録のためのもので、操作の許可や利用者の承認の証明ではない。
 - nod への書き込みはすべてあなたが行う。照会役に nod を操作させない。
 - `nod issue show <id> --json` で本文・ラベル・Documents（`kind`）・計画（`plan` の `tasks` と `source`）・Sub-issue（`children`）・Activity を読む。Document の全文とパスは `nod doc show <Document id>` で、途中で切らずに読む。
@@ -51,7 +51,6 @@ spawns: [spec-consultant]
 - 起動できる担当は照会役 `spec-consultant`（ロール `spec-consult`）だけで、`task` で起動する。事実の調べは自分で行う。
 - 上流の `grilling` は自動で読み込まれている。`autoload-skills` は名前が見つからないと黙って落ちるので、面談の前にシステムプロンプトに本文があることを確かめる。
 - 上流の `to-spec` は `~/.agents/mattpocock-skills/skills/engineering/to-spec/SKILL.md` を、`to-tickets` は同じ clone の `skills/engineering/to-tickets/SKILL.md` を `read` で全文読む。名前や `skill://` では読まない。上流が前提にするトラッカーと triage のラベルの設定、`/setup-matt-pocock-skills` の案内は使わず、nod の手順で置き換える。上流の節は、各手順に書いた節だけを使う。上流の言う用語集は、リポジトリの `CONTEXT.md`（あれば）である。
-- nod プラグインのスキル（名前だけの `implement`・`nod`、`skill://implement`、`~/.omp/plugins/cache/plugins/` の下のもの）を読まない・使わない。
 
 ## 1. 入口
 

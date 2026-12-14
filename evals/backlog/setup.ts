@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { openDb, initWorkspace, saveTemplate } from "../../../../packages/core/src";
+import { openDb, initWorkspace, saveTemplate } from "../../packages/core/src";
 const root = process.argv[2] ? resolve(process.argv[2]) : realpathSync(mkdtempSync(join(tmpdir(), "nod-backlog-eval-")));
-const repoRoot = resolve(import.meta.dir, "../../../..");
+const repoRoot = resolve(import.meta.dir, "../..");
 const cases = ["empty", "registered", "ambiguous", "failure", "draft", "update-failure", "multi-empty", "multi-registered", "small", "multi-update-failure", "multi-response-lost"];
 mkdirSync(root, { recursive: true });
 for (const [index, name] of cases.entries()) {

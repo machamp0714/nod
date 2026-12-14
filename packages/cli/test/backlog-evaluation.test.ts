@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "./helpers";
 
-const setup = join(import.meta.dir, "../../../plugins/nod/evals/backlog/setup.ts");
+const setup = join(import.meta.dir, "../../../evals/backlog/setup.ts");
 
 test("バックログ評価の障害注入はグローバルオプションの位置と表記によらない", () => {
   const root = tempDir("nod-backlog-options-");
