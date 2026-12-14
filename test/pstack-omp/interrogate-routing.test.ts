@@ -51,7 +51,7 @@ test("routes each reviewer by name, including repeats and nested IDs", async () 
 
 test("refuses unknown reviewer names without interfering with other definitions", async () => {
   const { spawn } = await load();
-  expect(spawn("InterrogateOpus", "code-reviewer-spec")).toBeUndefined();
+  expect(spawn("InterrogateOpus", "spec-conformance-reviewer")).toBeUndefined();
   for (const id of ["Parent.InterrogateOpusCopy-2", undefined]) {
     const result = spawn(id);
     expect(result?.block).toBe(true);

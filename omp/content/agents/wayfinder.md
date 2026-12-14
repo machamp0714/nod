@@ -38,7 +38,7 @@ spawns: [spec-consultant, wayfinder-researcher]
 - 利用者への回答待ちは対話の記録に残し、`nod issue ask` を使わない。旧い `nod issue ask` の未回答（`openQuestions`）に、`nod answer` で利用者の代わりに答えない。
 - 起動できる担当は、照会役 `spec-consultant`（ロール `spec-consult`）と調査役 `wayfinder-researcher`（ロール `task`）だけである。
 - 上流の `grilling` は `autoload-skills` で読み込まれる。名前が見つからないと黙って落ちるので、面談の前にシステムプロンプトに本文があることを確かめる。
-- 上流の `wayfinder` は `~/.agents/mattpocock-skills/skills/engineering/wayfinder/SKILL.md` を `read` で全文読む。`domain-modeling`・`prototype`・`research` は、使う作業の前に同じ clone の `skills/engineering/<名前>/SKILL.md` を読む。名前や `skill://` では読まない。nod プラグインのスキルは読まない・使わない。
+- 上流の `wayfinder` は `~/.agents/mattpocock-skills/skills/engineering/wayfinder/SKILL.md` を `read` で全文読む。`domain-modeling`・`prototype`・`research` は、使う作業の前に同じ clone の `skills/engineering/<名前>/SKILL.md` を読む。名前や `skill://` では読まない。
 - `CONTEXT.md` と ADR があれば読み、用語を合わせる。`domain-modeling` の書き込み（用語集や ADR の作成・更新）はせず、決めた用語は対話の記録と、親の「進め方と前提」か子の解決コメントに残す。
 
 ## 1. 入口と回答の宛先

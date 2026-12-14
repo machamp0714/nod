@@ -46,7 +46,7 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 
 - `wayfinder` は、利用者への確認を論点・選択肢・推奨と理由と回答の宛先（Document ID・ラウンド・問い番号）の形で返して止まる。メインセッションはそれを利用者に届け、返された宛先と利用者の実際の回答を新しい task の依頼に書く。利用者に ID を打たせず、利用者の代わりに合意しない。子の agent は会話を持たないためである。
 - 照会先は依頼では選べない。照会先を選ぶ場所は、ロール `spec-consult` の値である（[担当とロール](#担当とロール)）。
-- 上流の `wayfinder`・`domain-modeling`・`prototype`・`research` を、上流の clone（`~/.agents/mattpocock-skills/skills/engineering/<名前>/SKILL.md`）からパスで読む。`grilling` は OMP が自動で読み込む。読めなければ `wayfinder` は止まる。nod プラグインのスキルは使わない。
+- 上流の `wayfinder`・`domain-modeling`・`prototype`・`research` を、上流の clone（`~/.agents/mattpocock-skills/skills/engineering/<名前>/SKILL.md`）からパスで読む。`grilling` は OMP が自動で読み込む。読めなければ `wayfinder` は止まる。
 - 実装への引き渡しでは、`wayfinder` は [`spec-planner`](spec-planner-agents.md#spec-planner) への依頼の文面を返すだけで、`spec-planner` や実装の agent を起動しない。
 
 メインのセッション → `wayfinder` → 照会役・調査役と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく。`wayfinder` が複数の research の子を調査役に委ね、終わった子から記録するには、`task.batch` を有効にし、`task` が実際にバックグラウンドのジョブを返す環境で動かす（`async.enabled` が設定できる版では `true` にする）。バッチの呼び出しが全件の完了を待つ環境では、終わった子から記録できない。同時に動ける調査役の数は `task.maxConcurrency` で決まる。
@@ -83,7 +83,7 @@ task:
 
 `wayfinder` が research の子を委ねたときだけ起動される。委ねるかは `wayfinder` が決め、自分で調べてもよい。決まりの正本は [`wayfinder-researcher.md`](../omp/content/agents/wayfinder-researcher.md) である。
 
-参照するロールは `task`（`modelRoles.task`）で、新しいロールは作らない。ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある（[コードレビュー担当エージェントの配置](code-review-agents.md#ロール)の「ロール」の節）。実際に使われたモデルは、調査役のセッションの記録で確かめる。
+参照するロールは `task`（`modelRoles.task`）で、新しいロールは作らない。ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある（[Issue を実装するエージェントの配置](issue-implementer-agents.md#ロールの解決)の「ロールの解決」の節）。実際に使われたモデルは、調査役のセッションの記録で確かめる。
 
 ## 仕組み
 
@@ -120,7 +120,7 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 
 確かめるのは、外から見える次の状態である。
 
-- セッションの記録（`<session-dir>` の下の、親と子の jsonl）。各ラウンドで `spec-consultant` を新しく起動したこと、その解決後のモデルが `@plan` と別の作り手であること、照会役の最初の入力に今回の推奨や対話の記録の場所が無いこと。research の子を `wayfinder-researcher` に委ねたか自分で調べたかと、調査役の入力・モデル・ツールの呼び出し。上流のスキルを clone のパスで読み、nod プラグインのスキルを読んでいないこと。
+- セッションの記録（`<session-dir>` の下の、親と子の jsonl）。各ラウンドで `spec-consultant` を新しく起動したこと、その解決後のモデルが `@plan` と別の作り手であること、照会役の最初の入力に今回の推奨や対話の記録の場所が無いこと。research の子を `wayfinder-researcher` に委ねたか自分で調べたかと、調査役の入力・モデル・ツールの呼び出し。上流のスキルを clone のパスで読んだこと。
 - 照会役と調査役の実効のツールの一覧（`mcp__` で始まる、足された MCP のツールを含む）と、ツールの呼び出し。
 - nod の CLI: `nod doc show` の対話の記録と research の成果、`nod issue show --json` の親子・ラベル・状態・依存・Documents・Activity（解決コメントと作業ログ）、`nod issue list --project <Project> --json`、`nod project list --all --json`。
 - git とリモートの状態: 利用者の作業ツリーとブランチ、リモートのブランチ。

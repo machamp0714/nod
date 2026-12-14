@@ -31,7 +31,7 @@ include:
 rename:
   - from: pstack/skills/tdd
     to: pstack/skills/pstack-tdd
-    reason: 利用者の判断（2026-11-25）。名前だけの tdd は利用者の置き場のもの（nod:implement が呼ぶ tdd）に譲り、pstack の tdd は pstack-tdd の名前で生成する。名前だけの tdd を生成物に置くと、skills.customDirectories の先頭の生成先が利用者の tdd より優先されるため
+    reason: 利用者の判断（2026-11-25）。名前だけの tdd は利用者の置き場のもの（task-implementer が読む tdd）に譲り、pstack の tdd は pstack-tdd の名前で生成する。名前だけの tdd を生成物に置くと、skills.customDirectories の先頭の生成先が利用者の tdd より優先されるため
 
 rules:
   # ==== スキルの改名（rename-）====

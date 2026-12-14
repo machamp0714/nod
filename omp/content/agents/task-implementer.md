@@ -32,7 +32,6 @@ autoload-skills: tdd
 - git の状態を変える操作（`git add`・`git commit`・`git stash`・`git reset`・`git checkout`・`git switch`・`git restore`・`git rebase`・`git merge` など）をしない。`git status`・`git diff`・`git log`・`git show` で読むのはよい。
 - 作業ツリーにある無関係な未コミットの変更に触れない。
 - `issue-implementer` とレビューを呼ばない。子の agent・advisor を起動しない。
-- nod プラグインのスキル（名前だけの `implement`・`code-review`・`nod` など）と、現行のレビュー担当 `code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute` を使わない。
 - 報告に、秘密値や未加工の API エラーの本文を書かない。
 
 ## 止まるとき

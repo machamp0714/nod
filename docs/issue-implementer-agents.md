@@ -14,7 +14,7 @@ extensions:
   - <nod のリポジトリの絶対パス>/omp/content
 ```
 
-同じ名前の定義が利用者の置き場 `~/.omp/agent/agents/` にあると、そちらが `extensions` の置き場の定義より先に使われる。利用者の置き場に、この置き場と同じ名前の定義を置かない。利用者の置き場には `nod:implement` を手順の正本にする現行の `implementer` があり、それと並べて動かすために、新しい定義は `issue-implementer` という別の名前にした。現行の `implementer` を外すのは後続の Issue で行う。
+同じ名前の定義が利用者の置き場 `~/.omp/agent/agents/` にあると、そちらが `extensions` の置き場の定義より先に使われる。利用者の置き場に、この置き場と同じ名前の定義を置かない。
 
 各定義の frontmatter は次のとおり。`test/pstack-omp/table.test.ts` が、`interrogate-reviewer` を除く3つの定義の値の一部を固定している（固定している値は[仕組み](#仕組み)）。
 
@@ -31,7 +31,7 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 - OMP は `spawns` を書いた定義に `task` ツールを足す。そのため子の担当には `spawns` を書かない。
 - `tools` を省くと既定の組み込み一式になり、`task` を持ちうる。子の担当は `tools` を明示し、`task` と、agent を起動できる `eval` を含めない。`tools` に `task` を含めると、OMP は `spawns` を `*` として扱う。
 - OMP は、定義の `tools` とは別に、拡張のツールを担当に足すことがある。`tools` の指定で、担当が読み取りしかできないことを保証できるとは限らない。
-- `autoload-skills: tdd` は、最初の依頼の前に名前だけの `tdd` を読み込む。名前だけの `tdd` は利用者の置き場の上流（`~/.agents/skills/tdd`、mattpocock の `engineering/tdd`）に解決される。nod プラグインには `tdd` が無い。OMP は見つからない名前を黙って無視するので、読み込んだことはセッションの記録で確かめる（[確かめ方](#確かめ方)）。
+- `autoload-skills: tdd` は、最初の依頼の前に名前だけの `tdd` を読み込む。名前だけの `tdd` は利用者の置き場の上流（`~/.agents/skills/tdd`、mattpocock の `engineering/tdd`）に解決される。OMP は見つからない名前を黙って無視するので、読み込んだことはセッションの記録で確かめる（[確かめ方](#確かめ方)）。
 
 ## 起動の仕方と渡すもの
 
@@ -77,7 +77,7 @@ modelRoles:
 ```
 
 - 担当のモデルと effort を替えるときは、定義ではなくこの値を変える。コードを書く担当のモデルと effort の比較（NOD-122）の結果も、この値で反映する。
-- ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある（[コードレビュー担当エージェントの配置](code-review-agents.md#ロール)の「ロール」の節）。実際に使われたモデルは、担当のセッションの記録で確かめる。
+- ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある（[ロールの解決](#ロールの解決)）。実際に使われたモデルは、担当のセッションの記録で確かめる。
 
 ### interrogate-reviewer
 
@@ -89,9 +89,18 @@ modelRoles:
 
 仕上げのレビューの回ごとに、`/interrogate` のあとで `issue-implementer` が新しく起動する。上流の `code-review`（mattpocock）の2軸のうち Spec の軸だけを行う。決まりの正本は [`spec-conformance-reviewer.md`](../omp/content/agents/spec-conformance-reviewer.md) である。
 
-- 既存のロール `review-spec` を参照し、新しいロールは作らない。現行の `code-reviewer-spec` を外すことがあっても、ロールは残す（[コードレビュー担当エージェントの配置](code-review-agents.md#ロール)の「ロール」の節）。
-- ロールの解決には、エージェント別の上書きや、ロールが解決できないときのフォールバックが関わる。設定の値だけでは担当の実際のモデルを保証できないので、実際のモデルは回ごとの指摘の一覧の記録で確かめる。
+- 既存のロール `review-spec` を参照し、新しいロールは作らない。
+- 設定の値だけでは担当の実際のモデルを保証できない（[ロールの解決](#ロールの解決)）ので、実際のモデルは回ごとの指摘の一覧の記録で確かめる。
 - `spawns` を書かず、`tools` に `task` と `eval` を含めないのは、上流で、サブエージェントが `/code-review` を再び呼んで agent が増える不具合が知られているためでもある。
+
+### ロールの解決
+
+各定義の `model` が参照するロールの値は、利用者が `~/.omp/agent/config.yml` の `modelRoles` で設定し、OMP が起動のたびに解決する。
+
+- ロールの解決には、`task.agentModelOverrides` などエージェント別の上書き（定義の `model` より優先される）、ロールが解決できないときの親モデルへのフォールバック、認証失敗時の親セッションのモデルへのフォールバック、拡張のフックによる置き換え（`interrogate-reviewer` のロールの差し替えなど）が関わる。そのため、ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある。
+- これとは別に、OMP 18.18.8 では、`retry.modelFallback` が有効（既定）で `retry.fallbackChains` に切り替え先の鎖があると、provider のエラーのあとの再試行で別モデルへ切り替わる。`default` の鎖は、自分の鎖を持たないロールにも及ぶ。認証が無いときの親モデルへのフォールバックは、`retry.modelFallback` を無効にしても止まらない。
+- 設定だけでは、各実行が意図したモデルで動いたとは保証できない。担当が申告するモデルは実際のモデルの証明ではないので、実際に使われたモデルは担当のセッションの記録で確かめる。
+- ロール `review-spec` は `spec-conformance-reviewer` が使うので、`modelRoles` から消さずに残す。
 
 ## 仕組み
 
@@ -145,7 +154,6 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 
 - `task-implementer` を起動したとき、その解決後のモデルがロール `implement-task` の値であること。
 - Task を実装した担当（`task-implementer`、または自分で実装したときの `issue-implementer`）が上流の `tdd` を読んだこと。読み込んだ skill の実パスが `~/.agents/skills/tdd` か mattpocock の clone（`engineering/tdd`）であること。
-- `issue-implementer` と `task-implementer` が、nod プラグインのスキルと現行の3つのレビュー担当（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）を使っていないこと。
 - `spec-conformance-reviewer` が `/code-review` を呼ばず、ほかの agent を起動していないこと。実際のモデル（`<task-result>` の `model`）とロール `review-spec` の設定の値が、指摘の一覧の Spec の記録に残っていること。
 
 レビュー担当の指摘は実行ごとに変わるので、境界で止まること（設計の見直しへの切り替え、Spec の未充足が残るときに提出しないことなど）は、評価者が作業ログ・指摘の一覧・コミットを用意した状態から再開させて確かめる。用意した状態で示せるのは再開の振る舞いであって、最初から同じ実行でその状態に自然に行き着くことまでは示さない。場面と期待結果は、NOD-240 のテストシナリオ（Document 2447）と NOD-331 のテストシナリオ（Document 2904）にある。
@@ -160,7 +168,7 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - 子の担当（`task-implementer`・`spec-conformance-reviewer`・`interrogate-reviewer`）が agent を起動しないことも、定義の指示で禁じるだけである。`task` を持たなくても bash から `omp` などを実行して起動できるので、セッションの記録の `task` の起動だけを見ても気づけない。
 - Spec の担当 `spec-conformance-reviewer` の、ファイルの変更・git の状態の変更・push・PR・nod の操作・外部への書き込みの禁止も、定義の本文の指示である。`tools` を読むためのツールに限り `spawns` を書かないが、担当は bash を持ち、OMP が拡張のツールを足すこともあるので、読み取りしかできないことは仕組みでは保証していない。
 - OMP の agent 定義は deny を持てず、deny はプロセスの設定で効く（ソースで確認）。利用者の設定に deny が無いことは確かめた。
-- task で起動した子に親のセッションの deny がそのまま効くことと、現行の `implementer` に仕組みによる禁止が一切無いことは、どちらも推測で、確かめていない。
+- task で起動した子に親のセッションの deny がそのまま効くことは推測で、確かめていない。
 - 禁止操作を仕組みで止めることは NOD-173 で扱う。
 
 次の境界と上限も、定義の指示だけで守らせていて、仕組みでは止まらない。
