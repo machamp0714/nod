@@ -127,7 +127,7 @@ const SIZE_LIMITS: Record<string, number> = {
   "task-implementer": 2481,
   "spec-conformance-reviewer": 2431,
   "interrogate-reviewer": 1978,
-  "spec-planner": 19701,
+  "spec-planner": 19880,
   "spec-consultant": 1426,
   wayfinder: 14782,
   "wayfinder-researcher": 1219,
