@@ -115,8 +115,8 @@ Claude Code・Codex向けに配布していたnodプラグイン（`nod@nod`）�
 リポジトリから消したものは次のとおりです。
 
 - nodプラグインと、配布の定義（Claude Code用とCodex用のmarketplaceとmanifest）
-- 実装とコードレビューのスキル`implement`・`code-review`（`nod:implement`・`nod:code-review`）
-- `code-review`の同梱スクリプト`review.ts`とそのテスト
+- 実装とコードレビューのスキル`implement`・`code-review`
+- `code-review`の同梱スクリプトとそのテスト
 - コードレビュー担当の配置の文書`docs/code-review-agents.md`と、コードレビューの評価用データセットの文書`docs/code-review-evaluation.md`
 
 `code-review`がコードレビューを分担させていた3つのレビュー担当のagent（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）も、役目を終えて使わなくなりました。
@@ -129,7 +129,7 @@ Issueの実装は、Ompのagentの`issue-implementer`が行います。
 実装はOmpの`issue-implementer`から始めてください。
 
 `backlog`スキルはプラグインの外に移り、正本は[`skills/backlog`](skills/backlog/SKILL.md)にあります。
-名前は`nod:backlog`ではなく`backlog`です。
+呼び名は`backlog`で、旧い呼び名の別名は作っていません。
 プラグインを入れていた機械では、nodのリポジトリの直下で次を実行し、利用者のスキルの置き場（`~/.agents/skills`・`~/.claude/skills`）に`backlog`のsymlinkを置きます。
 
 ```sh
