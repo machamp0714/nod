@@ -13,7 +13,7 @@
 
 定義はリポジトリの [`omp/content/agents/`](../omp/content/agents/) に置く。
 通常の `omp` で読み込むには、利用者の設定 `~/.omp/agent/config.yml` の `extensions` にこのリポジトリの `omp/content` を登録する。
-[README の pstack の節](../README.md#pstack-を-omp-で使う移行中)の登録と同じで、登録済みなら追加は要らない。
+[`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)の登録と同じで、登録済みなら追加は要らない。
 
 ```yaml
 extensions:

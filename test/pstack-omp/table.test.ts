@@ -1,4 +1,4 @@
-// README の一度だけ登録する値が、status が既定の置き場で表示する値と同じで、固定の記録のコミットのものであることと、
+// docs/agents.md（pstack を OMP で使う）の一度だけ登録する値が、status が既定の置き場で表示する値と同じで、固定の記録のコミットのものであることと、
 // リポジトリの OMP 向けのディレクトリに以前の読み替え表が無いことと、エージェント定義の動作を確かめる。
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -6,20 +6,20 @@ import { join, resolve } from "node:path";
 import { REPO_CONTENT, sandbox } from "./helpers";
 
 const REPO = resolve(REPO_CONTENT, "..", "..");
-const README = readFileSync(join(REPO, "README.md"), "utf8");
+const AGENTS_DOC = readFileSync(join(REPO, "docs", "agents.md"), "utf8");
 const PIN = JSON.parse(readFileSync(join(REPO, "scripts", "pstack-omp", "pin.json"), "utf8")) as Record<string, string>;
-// README の一度だけ登録する値（manualSkills を含む yaml のコードブロック）
-const REGISTRATION = /```yaml\n(extensions:\n[\s\S]*?\n {2}manualSkills:\n[\s\S]*?)\n```/.exec(README)?.[1];
+// docs/agents.md の一度だけ登録する値（manualSkills を含む yaml のコードブロック）
+const REGISTRATION = /```yaml\n(extensions:\n[\s\S]*?\n {2}manualSkills:\n[\s\S]*?)\n```/.exec(AGENTS_DOC)?.[1];
 const CURSOR_TEAM_KIT = ["control-cli", "control-ui", "deslop"];
 
-describe("README の一度だけ登録する値", () => {
+describe("docs/agents.md の一度だけ登録する値", () => {
   test("固定の記録のコミットのものと書かれている", () => {
-    expect(README).toContain(`のコミット \`${PIN.commit}\` から生成した全スキルです。`);
+    expect(AGENTS_DOC).toContain(`のコミット \`${PIN.commit}\` から生成した全スキルです。`);
   });
 
   test("既定の置き場（~/.local/share/nod）の生成物で status が表示する値と、キー・パス・名前・順まで同じである", async () => {
     expect(REGISTRATION).toBeDefined();
-    // README の yaml の形（上の正規表現で取り出した、extensions・skills.customDirectories・skills.manualSkills の3つ）
+    // docs/agents.md の yaml の形（上の正規表現で取り出した、extensions・skills.customDirectories・skills.manualSkills の3つ）
     const parsed = Bun.YAML.parse(REGISTRATION!) as { skills: { manualSkills: string[] } };
     const generated = parsed.skills.manualSkills;
     expect(generated).not.toContain("pstack-omp");
@@ -30,7 +30,7 @@ describe("README の一度だけ登録する値", () => {
     sb.commit("0.15.46");
     sb.pin();
     const pin = JSON.parse(readFileSync(join(sb.root, "pin.json"), "utf8")) as Record<string, string>;
-    // NOD_DATA_DIR を外し、既定の <HOME>/.local/share/nod の生成先に、README の名前の manifest を置く
+    // NOD_DATA_DIR を外し、既定の <HOME>/.local/share/nod の生成先に、docs/agents.md の名前の manifest を置く
     const dir = join(sb.home, ".local", "share", "nod", "pstack-omp", "generated");
     mkdirSync(dir, { recursive: true });
     const skills = { pstack: generated.filter((name) => !CURSOR_TEAM_KIT.includes(name)), "cursor-team-kit": generated.filter((name) => CURSOR_TEAM_KIT.includes(name)) };

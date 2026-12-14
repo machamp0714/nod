@@ -7,7 +7,7 @@
 //   status  生成物の pin と変換の入力、OMP の版、OMP が読む設定ファイルの3つの読み込みの設定（欠けていれば一度だけ登録する値）、通常の omp でどの tdd が
 //           使われるかと pstack の tdd を呼ぶ名前、global の専用ロールと task.maxRecursionDepth、実行したディレクトリのプロジェクトの
 //           置き場の名前のぶつかりを表示する（status.ts）。読むだけで何も書かない
-// 読み込みの設定は、利用者が README のとおり一度だけ手で登録し、手で外す。
+// 読み込みの設定は、利用者が docs/agents.md（pstack を OMP で使う）のとおり一度だけ手で登録し、手で外す。
 // 止まったときは理由を標準エラーに出して 1 で終わる。サブコマンドの誤りは 2。
 // 置き場と実行ファイルを差し替える環境変数は context.ts を参照。
 import { loadContext, PstackOmpError } from "./context";
@@ -32,7 +32,7 @@ function sync(): void {
   else console.log(["規則ごとの一致数:", ...generated.rules.map(({ id, matches }) => `  ${id}: ${matches} か所`)].join("\n"));
   if (generated.forks.length === 0) console.log("全文差し替え: ありません");
   else console.log(["全文差し替え:", ...generated.forks.map(({ path, body }) => `  ${path}（本文 ${body}）`)].join("\n"));
-  console.log("読み込みの設定は README（pstack を OMP で使う）のとおり一度だけ手で登録します。揃っているかは bun scripts/pstack-omp/cli.ts status で確かめられます");
+  console.log("読み込みの設定は docs/agents.md（pstack を OMP で使う）のとおり一度だけ手で登録します。揃っているかは bun scripts/pstack-omp/cli.ts status で確かめられます");
 }
 
 function statusCommand(): void {

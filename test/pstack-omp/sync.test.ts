@@ -324,7 +324,7 @@ describe("固定の生成先", () => {
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain(`OMP 向けのコピーを生成しました: ${sb.generated}（`);
     expect(run.stdout).toContain(
-      "読み込みの設定は README（pstack を OMP で使う）のとおり一度だけ手で登録します。揃っているかは bun scripts/pstack-omp/cli.ts status で確かめられます\n",
+      "読み込みの設定は docs/agents.md（pstack を OMP で使う）のとおり一度だけ手で登録します。揃っているかは bun scripts/pstack-omp/cli.ts status で確かめられます\n",
     );
     expect(existsSync(join(sb.generated, "pstack", "skills", "poteto-mode", "SKILL.md"))).toBe(true);
     expect(readdirSync(join(sb.dataDir, "pstack-omp")).sort()).toEqual(["generated", "upstream"]);

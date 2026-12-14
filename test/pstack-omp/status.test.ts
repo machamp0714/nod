@@ -21,7 +21,7 @@ function skillDirs(sb: Sandbox): string[] {
   return [join(sb.generated, "pstack", "skills"), join(sb.generated, "cursor-team-kit", "skills")];
 }
 
-// 利用者が README のとおり一度だけ手で入れる3つの読み込みの設定を、設定ファイル（既定は config.yml）の既にある値を残して書く。
+// 利用者が docs/agents.md（pstack を OMP で使う）のとおり一度だけ手で入れる3つの読み込みの設定を、設定ファイル（既定は config.yml）の既にある値を残して書く。
 // skills.customDirectories は先頭に入れる。parts で入れるものを選べる
 function register(
   sb: Sandbox,
