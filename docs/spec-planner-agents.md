@@ -7,7 +7,7 @@
 
 ## 置き場
 
-定義はこのリポジトリの [`omp/content/agents/`](../omp/content/agents/) に置き、版管理する。利用者の設定 `~/.omp/agent/config.yml` の `extensions` に `<nod のリポジトリの絶対パス>/omp/content` を登録していれば、通常の `omp` がこの置き場の定義を読む。登録は [README の pstack の節](../README.md#pstack-を-omp-で使う移行中)と同じ1行で、登録済みなら足すものは無い。
+定義はこのリポジトリの [`omp/content/agents/`](../omp/content/agents/) に置き、版管理する。利用者の設定 `~/.omp/agent/config.yml` の `extensions` に `<nod のリポジトリの絶対パス>/omp/content` を登録していれば、通常の `omp` がこの置き場の定義を読む。登録は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)と同じ1行で、登録済みなら足すものは無い。
 
 ```yaml
 extensions:
@@ -44,7 +44,7 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 - 仕様の無い Issue の計画だけを頼むときは、要求・決定事項・受け入れ条件などの材料を依頼の本文に書く。子の agent は会話を持たないためである。
 - 計画が既にある Issue で計画を作り直してよいときは、置き換えてよいことを依頼の本文に書く。
 - `spec-planner` は、利用者への確認を論点・選択肢・推奨と理由の形で返して止まる。メインセッションは利用者の回答を中継するだけで、合意を作らない。続けるときは、Issue の ID と利用者の回答を依頼の本文に書いて新しく起動する。仕様書の承認を求められたら、`spec-planner` が示した仕様書の開き方を、利用者に届ける文面に残す。
-- メインのセッション → `spec-planner` → `spec-consultant` と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく（[README の pstack の節](../README.md#pstack-を-omp-で使う移行中)）。
+- メインのセッション → `spec-planner` → `spec-consultant` と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく（[`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)）。
 - 上流の `to-spec` と `to-tickets` を、上流の clone（`~/.agents/mattpocock-skills`）からパスで読む。テストシナリオは `test-scenarios` スキルで作るので、このスキルが利用者の置き場（例: `~/.agents/skills/test-scenarios`）にあり、`skill://test-scenarios` で読めることが要る。読めなければ `spec-planner` は止まる。
 
 計画を取り込むと、`spec-planner` は実装へ進まずに、作業ブランチを用意して `issue-implementer` に Issue ID を渡す案内を返して待つ（[Issue を実装するエージェントの配置](issue-implementer-agents.md)）。

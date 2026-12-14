@@ -7,7 +7,7 @@ nod の Issue の実装は、OMP の agent `issue-implementer` が進める。�
 
 ## 置き場
 
-定義はこのリポジトリの [`omp/content/agents/`](../omp/content/agents/) に置き、版管理する。利用者の設定 `~/.omp/agent/config.yml` の `extensions` に `<nod のリポジトリの絶対パス>/omp/content` を登録していれば、通常の `omp` がこの置き場の定義と、`/interrogate` のルートを確かめる拡張（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）を読む。登録は [README の pstack の節](../README.md#pstack-を-omp-で使う移行中)と同じ1行で、登録済みなら足すものは無い。
+定義はこのリポジトリの [`omp/content/agents/`](../omp/content/agents/) に置き、版管理する。利用者の設定 `~/.omp/agent/config.yml` の `extensions` に `<nod のリポジトリの絶対パス>/omp/content` を登録していれば、通常の `omp` がこの置き場の定義と、`/interrogate` のルートを確かめる拡張（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）を読む。登録は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)と同じ1行で、登録済みなら足すものは無い。
 
 ```yaml
 extensions:
@@ -41,8 +41,8 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 - 作業ブランチを先に用意してから渡す。デフォルトのブランチ（main・develop など）の上で頼むと、何も書かずに止まる。ブランチ名の候補は `nod issue branch-name <id>` で得られる。GitHub に出るブランチ名に nod の Issue ID を書かない。
 - `needs-spec` の付いた Issue は、先に `spec-planner` で仕様をつくる（[仕様と計画を作るエージェントの配置](spec-planner-agents.md)）。`issue-implementer` に渡しても、着手せずに止まる。
 - 止まったあとに続けるときは、Issue の ID と利用者の回答を依頼の本文に書いて、新しく起動する。子の agent は会話を持たず、利用者と直接は話せないためである。止まった理由と要るものは、親への返答と Issue の `blocker` の作業ログにある。
-- メインのセッション → `issue-implementer` → 担当と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく（[README の pstack の節](../README.md#pstack-を-omp-で使う移行中)）。
-- 仕上げの `/interrogate` には、pstack の生成物、専用ロール、`extensions` の登録が要る（同じ README の節）。足りなければ `issue-implementer` は担当を起動せずに止まる。
+- メインのセッション → `issue-implementer` → 担当と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく（[`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)）。
+- 仕上げの `/interrogate` には、pstack の生成物、専用ロール、`extensions` の登録が要る（同じ `agents.md` の pstack の節）。足りなければ `issue-implementer` は担当を起動せずに止まる。
 
 PR を人がレビューしたあと、利用者は必要に応じて [Issue の実装を振り返るエージェント `issue-retro`](issue-retro-agents.md) をメインセッションから起動できる。これは `issue-implementer` の実装の流れには含まれない。
 
@@ -81,7 +81,7 @@ modelRoles:
 
 ### interrogate-reviewer
 
-`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の3つの名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [README の pstack の節](../README.md#pstack-を-omp-で使う移行中)にある。
+`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の3つの名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)にある。
 
 定義の `model` の `@interrogate-unrouted` は、拡張が起動のたびに名前に応じたロールへ差し替える（[仕組み](#仕組み)）。ロールが未設定か、設定した `provider/model:effort` を OMP がそのとおりに解決できなければ、拡張が起動を止める。拡張が読み込まれていないときは差し替えも止めることも起きず、担当は定義の指示で、レビューを始めずに `extensions` の登録を親に求めて止まる。
 
