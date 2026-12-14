@@ -50,6 +50,18 @@ test("手引きは消した4スキルと事前の to-plan を案内せず、need
   expect(withoutNeedsSpec).toMatch(/事前の計画づくり.*必須にしない/);
 });
 
+test("手引きは消した implement・code-review を案内せず、再試行と Spec の照合を issue-implementer の決まりとして伝える", async () => {
+  const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
+  expect(guide.exitCode).toBe(0);
+  for (const skill of ["nod:implement", "nod:code-review"]) expect(guide.stdout).not.toContain(skill);
+  const lines = guide.stdout.split("\n");
+  const retry = lines.find((line) => line.includes("`nod issue assess <id>`"));
+  expect(retry).toMatch(/^実装を始める agent（今は OMP の `issue-implementer`）は、start より先に `nod issue assess <id>` で同じ Issue の判定を1回だけ再試行し、再確認しても解消しなければ.*止める/);
+  const specCheck = lines.find((line) => line.includes("`spec-conformance-reviewer`"));
+  expect(specCheck).toMatch(/`issue-implementer` が `spec-conformance-reviewer` に委ねる照合は、仕様書が無ければ Issue 本文と計画で照合する/);
+  expect(lines.filter((line) => line.includes("/interrogate") && line.includes("Spec"))).toEqual([]);
+});
+
 test("手引きは PM を案内せず、計画にない追加の Issue が Sprint 実行の対象にならないことを伝える", async () => {
   const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
   expect(guide.exitCode).toBe(0);
