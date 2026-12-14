@@ -73,26 +73,21 @@ Issueの要求と完了条件は、デスクトップアプリまたはCLIから
 
 ### スキルの入れ方
 
-LLMがnodを使えるように、nodスキルをエージェントのスキルの置き場に入れます。
+LLMがnodを使えるように、nodスキルと、バックログを起票する`backlog`スキルをエージェントのスキルの置き場に入れます。
 nodのリポジトリの直下で、次を実行します。
 
 ```sh
 mkdir -p ~/.agents/skills ~/.claude/skills
 ln -sfn "$PWD/skills/nod" ~/.agents/skills/nod
 ln -sfn "$PWD/skills/nod" ~/.claude/skills/nod
+ln -sfn "$PWD/skills/backlog" ~/.agents/skills/backlog
+ln -sfn "$PWD/skills/backlog" ~/.claude/skills/backlog
 ```
 
 Ompは`~/.agents/skills`を、Claude Codeは`~/.claude/skills`を読みます。
 
-開発工程のスキル（`backlog`・`implement`・`code-review`）は、nodプラグインに入っています。
-Claude CodeではGitHubの`machamp0714/nod`をmarketplaceとして追加し、プラグインを入れます。
-
-```text
-/plugin marketplace add machamp0714/nod
-/plugin install nod@nod
-```
-
-Ompのagentとroleの配置は、[エージェントの配置とpstack](docs/agents.md)を参照してください。
+仕様と計画づくり、実装、レビューは、Ompのagent（`spec-planner`・`issue-implementer`など）が行います。
+agentとroleの配置は、[エージェントの配置とpstack](docs/agents.md)を参照してください。
 
 ## 注意
 
@@ -109,6 +104,51 @@ Ompのagentとroleの配置は、[エージェントの配置とpstack](docs/age
 - [技術アーキテクチャ](docs/architecture.md)：デスクトップアプリとCLIの構成、外部サービスへの接続
 - [開発とCIの運用](docs/development.md)：CIのチェック、mainの保護とPRの運用、手元での実行
 - [別のマシンのCLIをSSHラッパーから呼ぶ](docs/remote-cli.md)：`NOD_WORKTREE`・`NOD_BRANCH`の渡し方と、ラッパーの制限
-- [nodプラグインの変更点](plugins/nod/CHANGELOG.md)：プラグインの版ごとの変更点
+- [プラグインの過去の版](docs/plugin-history.md)：配布をやめたnodプラグインの、版ごとの変更点の記録
 - [デスクトップアプリ](packages/desktop/README.md)：ビルドと導入、更新、切り戻し、通知の設定
 - [LICENSE](LICENSE)：MIT License
+
+## nodプラグインの配布をやめました
+
+Claude Code・Codex向けに配布していたnodプラグイン（`nod@nod`）の配布をやめ、リポジトリから消しました。
+新しい版は出しません。
+消したものは次のとおりです。
+
+- nodプラグインと、配布の定義（Claude Code用とCodex用のmarketplaceとmanifest）
+- 実装とコードレビューのスキル`implement`・`code-review`（`nod:implement`・`nod:code-review`）
+- `code-review`の同梱スクリプト`review.ts`とそのテスト
+- コードレビューを分担していた3つのレビュー担当のagent（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）
+
+Issueの実装は、Ompのagentの`issue-implementer`が行います。
+仕上げのレビューは、`/interrogate`と、仕様の充足を照合する`spec-conformance-reviewer`が行います。
+配置は[Issueを実装するエージェントの配置](docs/issue-implementer-agents.md)を参照してください。
+プラグインを外すと、Mac Studioなどのほかの機械でも、旧`nod:implement`は使えなくなります。
+実装はOmpの`issue-implementer`から始めてください。
+
+`backlog`スキルはプラグインの外に移り、正本は[`skills/backlog`](skills/backlog/SKILL.md)にあります。
+名前は`nod:backlog`ではなく`backlog`です。
+使い始めるには、[スキルの入れ方](#スキルの入れ方)のとおり、利用者のスキルの置き場（`~/.agents/skills`・`~/.claude/skills`）にsymlinkを置きます。
+
+プラグインを入れていた機械では、各ハーネスから`nod@nod`とnodのmarketplaceの登録を外します。
+Claude Code（2.1.327で確かめました）では、次を実行します。
+
+```sh
+claude plugin uninstall nod@nod
+claude plugin marketplace remove nod
+```
+
+Omp（19.6.0で確かめました）では、次を実行します。
+
+```sh
+omp plugin uninstall nod@nod
+omp plugin marketplace remove nod
+```
+
+Codexでは、設定ファイル`~/.codex/config.toml`から、プラグインの登録の表`[plugins."nod@nod"]`と、marketplaceの登録の表`[marketplaces.nod]`を消します。
+プラグインの写しが`~/.codex/plugins/cache/nod`に残っていれば、それも消します。
+
+Ompの利用者の置き場（`~/.omp/agent/agents`）に、古い`implementer`と3つのレビュー担当の定義（`implementer.md`・`code-reviewer-standards.md`・`code-reviewer-spec.md`・`code-reviewer-refute.md`）を置いていた場合は、それも消します。
+Ompの設定の`modelRoles`からは、使われなくなった`review-standards`・`review-refute`を消します。
+`review-spec`は`spec-conformance-reviewer`が使うので残します。
+
+配布していた頃の版ごとの変更点は、[プラグインの過去の版](docs/plugin-history.md)に残しています。

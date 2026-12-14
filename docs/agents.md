@@ -3,7 +3,6 @@
 nod と組み合わせて使う OMP の agent・role・スキルの置き方と、pstack を OMP で使う手順をまとめます。
 agent ごとの詳しい配置は、次の文書にあります。
 
-- [コードレビュー担当エージェントの配置](code-review-agents.md)
 - [仕様と計画を作るエージェントの配置](spec-planner-agents.md)
 - [決定のマップを作るエージェントの配置](wayfinder-agents.md)
 - [Issueを実装するエージェントの配置](issue-implementer-agents.md)
@@ -16,8 +15,9 @@ nodはスプリントやIssue、仕様、人の判断、振り返りの記録を
 
 Ompでは、**agent**に役割ごとの指示と使用できるツールを定義し、**role**に使用するモデルを定義します。
 agentからroleを参照する仕組みになっているため、作業手順や指示を保ったまま、割り当てるモデルだけを切り替えることができます。
-たとえば、実装担当のagentは`@task`を参照し、コードレビューを分担する3つのagent（Standards探索、Spec探索、反証）はそれぞれ`@review-standards`、`@review-spec`、`@review-refute`を参照して、それぞれの特性に合ったモデルをあらかじめ割り当てて運用します。
-コードレビューの3つのagentの配置は[コードレビュー担当エージェントの配置](code-review-agents.md)を参照してください。
+たとえば、Issueを実装するagentは`@task`を、Taskごとに実装する担当のagentは`@implement-task`を、仕様の充足を照合する担当のagentは`@review-spec`を参照して、それぞれの特性に合ったモデルをあらかじめ割り当てて運用します。
+仕上げのレビューの`/interrogate`は、3体のレビュー担当にそれぞれの専用ロールを割り当てます（[pstackをOMPで使う](#pstack-を-omp-で使う移行中)）。
+ロールの値がどう解決されるかは、[ロールの解決](issue-implementer-agents.md#ロールの解決)を参照してください。
 仕様と計画を作るagent（`spec-planner`）と照会役のagent（`spec-consultant`）、照会用のrole（`@spec-consult`）の配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)を参照してください。
 決定のマップを作るagent（`wayfinder`）の配置は[決定のマップを作るエージェントの配置](wayfinder-agents.md)を参照してください。
 Issueを実装するagent（`issue-implementer`）とTaskごとに実装する担当のagent（`task-implementer`）、担当用のrole（`@implement-task`）、仕上げで仕様の充足を照合する担当のagent（`spec-conformance-reviewer`。`@review-spec`を参照）の配置は[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
@@ -30,15 +30,17 @@ Issueの実装を振り返るagent（`issue-retro`。`@plan`を参照）と記�
 ## AIエージェントへの手引きの組み込み
 
 CLIの基本的な操作手引きは、nodスキル（[`skills/nod`](../skills/nod/SKILL.md)）にまとまっています。
-仕様と計画はagentの`spec-planner`が、決定のマップはagentの`wayfinder`が作ります。
-どちらもリポジトリのOmpのagents（[`omp/content/agents`](../omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)と[決定のマップを作るエージェントの配置](wayfinder-agents.md)を参照してください。
-プラグイン（[`plugins/nod/skills`](../plugins/nod/skills)）に残る開発工程の手順は、`backlog`・`implement`・`code-review`の3つのスキルです。
-nodスキルとプラグインのスキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
+バックログの起票の手順は、`backlog`スキル（[`skills/backlog`](../skills/backlog/SKILL.md)）にまとまっています。
+どちらのスキルも、利用者のスキルの置き場からsymlinkで読ませます（READMEの[スキルの入れ方](../README.md#スキルの入れ方)）。
+仕様と計画はagentの`spec-planner`が、決定のマップはagentの`wayfinder`が、実装はagentの`issue-implementer`が作ります。
+仕上げのレビューは、`/interrogate`と、仕様の充足を照合するagentの`spec-conformance-reviewer`が行います。
+これらのagentはリポジトリのOmpのagents（[`omp/content/agents`](../omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)、[決定のマップを作るエージェントの配置](wayfinder-agents.md)、[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
+nodスキルと`backlog`スキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
 利用するモデルの選択は、Ompのrole側で管理します。
 
 ## pstack を OMP で使う（移行中）
 
-[pstack](https://github.com/cursor/plugins/tree/main/pstack) のスキルを、同期・生成のときに OMP 向けの手順に変換して、OMP で使えます。Claude Code・Codex 向けのプラグインには入りません。pstack（生成したスキルと `poteto-agent`）は、利用者が OMP の標準の設定（`extensions`・`skills.customDirectories`・`skills.manualSkills`）に一度だけ手で登録した置き場から、通常の `omp` が直接読み込みます。セッションは生成物に書かれた OMP の手順をそのまま使います。
+[pstack](https://github.com/cursor/plugins/tree/main/pstack) のスキルを、同期・生成のときに OMP 向けの手順に変換して、OMP で使えます。Claude Code・Codex からは使えません。pstack（生成したスキルと `poteto-agent`）は、利用者が OMP の標準の設定（`extensions`・`skills.customDirectories`・`skills.manualSkills`）に一度だけ手で登録した置き場から、通常の `omp` が直接読み込みます。セッションは生成物に書かれた OMP の手順をそのまま使います。
 
 ```sh
 bun scripts/pstack-omp/cli.ts sync    # scripts/pstack-omp/pin.json のコミットを取得し、OMP 向けのコピーを固定の生成先に生成する
@@ -49,7 +51,7 @@ bun scripts/pstack-omp/cli.ts status  # 生成物の pin と変換の入力、OM
 
 変換の入力は nod のリポジトリの `scripts/pstack-omp/transform/` にあります。順序付きの置換規則（`rules.yml`）を上から順に、前の規則の出力に当て、規則で表せないファイルは宣言したものだけ、上流の指紋を確かめて全文を差し替えます（`forks.yml` と本文）。`rules.yml` の `rename` で宣言したスキルのディレクトリは改名の後の名前で生成し、frontmatter の `name` とほかのスキルからの参照は規則で改名の後の名前にします（pstack の `tdd` は `pstack-tdd` として生成し、生成物に名前だけの `tdd` は置きません）。変換の後に、Cursor の用語が残っていないかを拒否リスト（`denylist.yml`）で検査し、ほかのスキルやファイルへの静的な参照の先が生成物にあるかも確かめます。どこにも一致しない規則、上流に無い改名の元（上流が消した・改名したスキル）や改名の後の名前と違う `name`、拒否リストに当たった語、指紋の違う・元の無い全文差し替え、解決できない参照があれば、理由をまとめて出して失敗し、前回の生成物を残します。成功すると生成先を丸ごと入れ替え、改名したスキルと規則ごとの一致数と全文差し替えの一覧を表示します。
 
-初回だけ、OMP が global の設定として読むファイル `~/.omp/agent/config.yml`（無くて `config.yaml` が在ればそれ）に、次の3つを手で登録します。既にある値は残し、`skills.customDirectories` の2つは先頭に置きます（custom directory 同士は先が勝つので、生成したスキルと同じ名前の利用者のスキルがあっても、生成したスキルが優先されます）。pstack の `tdd` は `pstack-tdd` の名前で生成するので、名前だけの `tdd` は利用者の置き場のもの（`~/.agents/skills/tdd` など。`nod:implement` が呼ぶ `tdd`）が使われ、pstack の `tdd` は `skill://pstack-tdd`・`/skill:pstack-tdd` で呼びます。`<nod のリポジトリの絶対パス>` は、このリポジトリの絶対パスに置き換えます。`skills.manualSkills` の名前は、固定の記録（`scripts/pstack-omp/pin.json`）のコミット `792440e8a560a4a3f63748cdee70491ecd412982` から生成した全スキルです。`tdd` は入れません（入れると利用者の `tdd` がスキルの一覧から外れます）。
+初回だけ、OMP が global の設定として読むファイル `~/.omp/agent/config.yml`（無くて `config.yaml` が在ればそれ）に、次の3つを手で登録します。既にある値は残し、`skills.customDirectories` の2つは先頭に置きます（custom directory 同士は先が勝つので、生成したスキルと同じ名前の利用者のスキルがあっても、生成したスキルが優先されます）。pstack の `tdd` は `pstack-tdd` の名前で生成するので、名前だけの `tdd` は利用者の置き場のもの（`~/.agents/skills/tdd` など。`task-implementer` が読む `tdd`）が使われ、pstack の `tdd` は `skill://pstack-tdd`・`/skill:pstack-tdd` で呼びます。`<nod のリポジトリの絶対パス>` は、このリポジトリの絶対パスに置き換えます。`skills.manualSkills` の名前は、固定の記録（`scripts/pstack-omp/pin.json`）のコミット `792440e8a560a4a3f63748cdee70491ecd412982` から生成した全スキルです。`tdd` は入れません（入れると利用者の `tdd` がスキルの一覧から外れます）。
 
 ```yaml
 extensions:
