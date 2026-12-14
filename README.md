@@ -112,12 +112,15 @@ agentとroleの配置は、[エージェントの配置とpstack](docs/agents.md
 
 Claude Code・Codex向けに配布していたnodプラグイン（`nod@nod`）の配布をやめ、リポジトリから消しました。
 新しい版は出しません。
-消したものは次のとおりです。
+リポジトリから消したものは次のとおりです。
 
 - nodプラグインと、配布の定義（Claude Code用とCodex用のmarketplaceとmanifest）
 - 実装とコードレビューのスキル`implement`・`code-review`（`nod:implement`・`nod:code-review`）
 - `code-review`の同梱スクリプト`review.ts`とそのテスト
-- コードレビューを分担していた3つのレビュー担当のagent（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）
+- コードレビュー担当の配置の文書`docs/code-review-agents.md`と、コードレビューの評価用データセットの文書`docs/code-review-evaluation.md`
+
+`code-review`がコードレビューを分担させていた3つのレビュー担当のagent（`code-reviewer-standards`・`code-reviewer-spec`・`code-reviewer-refute`）も、役目を終えて使わなくなりました。
+3つの定義はリポジトリには無く、利用者の置き場にあるので、利用者が下のOmpの手順で消します。
 
 Issueの実装は、Ompのagentの`issue-implementer`が行います。
 仕上げのレビューは、`/interrogate`と、仕様の充足を照合する`spec-conformance-reviewer`が行います。
@@ -127,7 +130,15 @@ Issueの実装は、Ompのagentの`issue-implementer`が行います。
 
 `backlog`スキルはプラグインの外に移り、正本は[`skills/backlog`](skills/backlog/SKILL.md)にあります。
 名前は`nod:backlog`ではなく`backlog`です。
-使い始めるには、[スキルの入れ方](#スキルの入れ方)のとおり、利用者のスキルの置き場（`~/.agents/skills`・`~/.claude/skills`）にsymlinkを置きます。
+プラグインを入れていた機械では、nodのリポジトリの直下で次を実行し、利用者のスキルの置き場（`~/.agents/skills`・`~/.claude/skills`）に`backlog`のsymlinkを置きます。
+
+```sh
+mkdir -p ~/.agents/skills ~/.claude/skills
+ln -sfn "$PWD/skills/backlog" ~/.agents/skills/backlog
+ln -sfn "$PWD/skills/backlog" ~/.claude/skills/backlog
+```
+
+nodスキルのsymlinkは変えません。
 
 プラグインを入れていた機械では、各ハーネスから`nod@nod`とnodのmarketplaceの登録を外します。
 Claude Code（2.1.327で確かめました）では、次を実行します。
