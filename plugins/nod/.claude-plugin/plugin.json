@@ -1,8 +1,0 @@
-{
-  "name": "nod",
-  "version": "0.11.0",
-  "description": "バックログ作成（backlog）と、実装（implement）→レビュー（code-review）を nod の Issue に記録しながら進める。",
-  "author": {
-    "name": "machamp0714"
-  }
-}
