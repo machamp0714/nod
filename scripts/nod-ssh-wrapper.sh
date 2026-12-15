@@ -31,21 +31,21 @@ for a in "$@"; do
 done
 
 # 値の \ と $2 の文字の前に \ を付け、制御文字（0x01〜0x1f と 0x7f）は文字コードを printf の書式 $3 で書いたものにして ESC に入れる。
-# 制御文字があれば ESC_CTL を 1 にする。置換（${s//…}）は bash の版で \ の扱いが違うので、1バイトずつ見る。
-# 変換対象以外のバイトはそのまま残す
+# $4 が 1 なら非 ASCII バイトも書式 $3 で書く。同じ書式で書いたバイトがあれば ESC_CODED を 1 にする。
+# 置換（${s//…}）は bash の版で \ の扱いが違うので、1バイトずつ見る
 escape_chars() {
-  local s=$1 c code i=0
+  local s=$1 ascii=${4:-0} c code i=0
   ESC=""
-  ESC_CTL=0
+  ESC_CODED=0
   while ((i < ${#s})); do
     c=${s:i:1}
     printf -v code %d "'$c"
     if [[ $c == \\ || $c == "$2" ]]; then
       ESC+="\\$c"
-    elif ((code > 0 && code < 32 || code == 127)); then
-      printf -v c "$3" "$code"
+    elif ((code > 0 && code < 32 || code == 127 || ascii && (code & 128))); then
+      printf -v c "$3" "$((code & 255))"
       ESC+=$c
-      ESC_CTL=1
+      ESC_CODED=1
     else
       ESC+=$c
     fi
@@ -84,33 +84,44 @@ is_workspace_ref() {
 
 # 値を bash の1語にして SQ に入れる。制御文字を含まなければ単引用符で囲む（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
 # 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため。
-# 制御文字を含むときは、端末に出しても表示を崩さず、貼れば同じ値になるよう、$'…' で囲んで制御文字を \xHH で書く
+# 制御文字は $'…' で囲んで \xHH で書く。SJIS の bash に貼る場合は ASCII のソースで同じバイト列を作れるよう非 ASCII も変換する
 sq_word() {
-  if ((SJIS)); then
-    # SJIS の bash がコマンドを読み込むときに UTF-8 を解釈しないよう、ASCII だけで値を表す
-    printf -v SQ %q "$1"
-    return
-  fi
   local q="'" e="'\\''"
-  escape_chars "$1" "'" '\\x%02x'
-  if ((ESC_CTL)); then
+  escape_chars "$1" "'" '\\x%02x' "$SJIS"
+  if ((ESC_CODED)); then
     SQ="\$'$ESC'"
   else
     SQ="'${1//$q/$e}'"
   fi
 }
 
-# 拒否するファイル入力ごとの代わりの方法
+# JSON は UTF-8 で返す。SJIS ロケールでも UTF-8 のパスはそのまま表示する。
+# 実際の SJIS 入力は表示だけを変換し、読めないバイト列は落とさずシェル引用で示す。
+# 末尾の改行がコマンド置換で消えないよう、変換には終端の . を付けてから外す
+display_path() {
+  DISPLAY_PATH=$1
+  if ((JSON && SJIS)) && ! printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+    # CP932 は SJIS の文字を読めて、ASCII の \ や ~ を別の文字に変えない
+    if DISPLAY_PATH=$(printf '%s.' "$1" | iconv -f CP932 -t UTF-8 2>/dev/null); then
+      DISPLAY_PATH=${DISPLAY_PATH%.}
+    else
+      sq_word "$1"
+      DISPLAY_PATH=$SQ
+    fi
+  fi
+}
+
+# 拒否するファイル入力ごとの代わりの方法。$3 はリダイレクトに使うパスの一語
 alternative() {
   case "$LEAF|$1" in
     "issue doc add|<path>")
-      ALT="nod doc create <名前>.md --body - --issue <Issue の ID> < '$2' で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
+      ALT="nod doc create <名前>.md --body - --issue <Issue の ID> < $3 で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
     "project doc add|<path>")
-      ALT="nod doc create <名前>.md --body - --project <Project> < '$2' で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
+      ALT="nod doc create <名前>.md --body - --project <Project> < $3 で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
     "issue doc remove|<path>" | "project doc remove|<path>")
       ALT="nod doc list で Document の id を確かめ、nod doc unlink <id> --issue <Issue の ID>（Project なら --project <Project>）で外してください" ;;
     "issue plan|--from")
-      ALT="nod doc create plans/<名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
+      ALT="nod doc create plans/<名前>.md --body - < $3 で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
     "issue attach add|--file")
       sq_word "${2##*/}"
       local name=$SQ
@@ -120,11 +131,11 @@ alternative() {
       if ((SJIS)); then ALT="(LC_ALL=C; $ALT)"; fi
       ALT+=" で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
-      ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
+      ALT="nod doc create <名前>.md --body - < $3 で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
-      ALT="--text \"\$(cat '$2')\" で本文を渡してください" ;;
+      ALT="--text \"\$(cat $3)\" で本文を渡してください" ;;
     *"|--input")
-      ALT="--input - < '$2' で内容を標準入力から渡してください" ;;
+      ALT="--input - < $3 で内容を標準入力から渡してください" ;;
     "ui|--web-dir")
       ALT="--web-dir を省いて Air の既定の web を使うか、Air で直接 nod ui を実行してください" ;;
     *)
@@ -133,12 +144,19 @@ alternative() {
 }
 
 reject_file() {
-  alternative "$1" "$2"
-  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
+  display_path "$2"
+  local word="'$2'"
+  if [[ $DISPLAY_PATH != "$2" ]]; then
+    sq_word "$2"
+    word=$SQ
+  fi
+  alternative "$1" "$2" "$word"
+  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$DISPLAY_PATH' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
 }
 
 reject_workspace() {
-  fail LOCAL_PATH_REJECTED "${LEAF:+nod $LEAF の }$1 に指定された '$2' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
+  display_path "$2"
+  fail LOCAL_PATH_REJECTED "${LEAF:+nod $LEAF の }$1 に指定された '$DISPLAY_PATH' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
 }
 
 # ラッパーは SSH に端末を割り当てないので、Air の nod の標準入力は端末にならず、Air の nod では止まらない
@@ -303,7 +321,15 @@ while ((${#ops[@]})); do
   fi
 done
 
-if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
+restore_locale() {
+  if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
+}
+
+ssh_word() {
+  if ((SJIS)); then sq_word "$1"; else printf -v SQ %q "$1"; fi
+}
+
+if ((! SJIS)); then restore_locale; fi
 
 repo_root="" wt_root="" branch=""
 if wt_root=$(git rev-parse --show-toplevel 2>/dev/null); then
@@ -323,8 +349,25 @@ if [[ -z $actor ]]; then
   fi
 fi
 
-envs="NOD_ORCA=0 NOD_WORKTREE=$(printf %q "$wt_root") NOD_BRANCH=$(printf %q "$branch")"
-if [[ -n $actor ]]; then envs+=" NOD_ACTOR=$(printf %q "$actor")"; fi
-cmd="cd $(printf %q "$target_dir") && $envs exec ~/.local/bin/nod"
-for a in "$@"; do cmd+=" $(printf %q "$a")"; done
+ssh_word "$wt_root"
+envs="NOD_ORCA=0 NOD_WORKTREE=$SQ"
+ssh_word "$branch"
+envs+=" NOD_BRANCH=$SQ"
+if [[ -n $actor ]]; then
+  ssh_word "$actor"
+  envs+=" NOD_ACTOR=$SQ"
+fi
+ssh_word "$target_dir"
+cmd="cd $SQ"
+if ((SJIS)); then
+  # Air のシェルでも、引用したバイト列の展開だけを C で行い、nod 自身には Air 側のロケールを渡す。
+  cmd='if [ "${LC_ALL+x}" ]; then nod_lc=("LC_ALL=$LC_ALL"); else nod_lc=(-u LC_ALL); fi; LC_ALL=C; '"$cmd"' && exec env "${nod_lc[@]}" '"$envs"' ~/.local/bin/nod'
+else
+  cmd+=" && $envs exec ~/.local/bin/nod"
+fi
+for a in "$@"; do
+  ssh_word "$a"
+  cmd+=" $SQ"
+done
+if ((SJIS)); then restore_locale; fi
 exec ssh -o BatchMode=yes "$AIR" "$cmd"
