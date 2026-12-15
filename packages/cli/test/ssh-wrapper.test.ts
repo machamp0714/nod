@@ -412,12 +412,44 @@ describe("手元のファイル入力の拒否", () => {
     expect(run.nod?.stdin?.toString()).toBe(content);
   });
 
-  test.skipIf(!SJIS_LOCALE)("SJIS でも UTF-8 のタイトルと次の引数を分けたまま SSH に渡す", async () => {
-    const sb = sandbox();
-    for (const title of ["え", "~"]) {
-      const args = ["issue", "create", "--title", title, "--json"];
-      const r = await runWrapper(sb, args, { cwd: sb.home, env: { LC_ALL: SJIS_LOCALE } });
+  for (const [label, locale] of [["SJIS", SJIS_LOCALE], ["UTF-8", UTF8_LOCALE]] as const) {
+    test.skipIf(!locale)(`${label} で変化しない引数は従来と同じ SSH コマンドになる`, async () => {
+      const sb = sandbox();
+      const env = { LC_ALL: locale, NOD_ACTOR: "test" };
+      const args = ["issue", "create", "--title", "plain title", "--json"];
+      const r = await runWrapper(sb, args, { cwd: sb.home, env });
       expectPassedThrough(r, args);
+      const quotedHome = Bun.spawnSync(["/bin/bash", "-c", 'printf %q "$1"', "--", sb.home], { env }).stdout.toString();
+      expect(r.sshArgv).toEqual([
+        "-o", "BatchMode=yes", "air",
+        `cd ${quotedHome} && NOD_ORCA=0 NOD_WORKTREE='' NOD_BRANCH='' NOD_ACTOR=test exec ~/.local/bin/nod issue create --title plain\\ title --json`,
+      ]);
+
+      const japanese = ["issue", "create", "--title", "日本", "--json"];
+      expectPassedThrough(await runWrapper(sb, japanese, { cwd: sb.home, env }), japanese);
+    });
+  }
+
+  test.skipIf(!SJIS_LOCALE)("SJIS で引数が結合・分割されるならテキストと JSON のどちらでも SSH 前に拒否する", async () => {
+    const sb = sandbox();
+    for (const title of ["え", "予 メモ"]) {
+      for (const json of [false, true]) {
+        const args = [...(json ? ["--json"] : []), "issue", "create", "--title", title, "--description", "memo"];
+        const r = await runWrapper(sb, args, { cwd: sb.home, env: { LC_ALL: SJIS_LOCALE } });
+        expect(r.exitCode).toBe(1);
+        expect(r.sshCalls).toBe(0);
+        expect(r.nod).toBeNull();
+        if (json) {
+          expect(r.stderr).toBe("");
+          const { error } = JSON.parse(r.stdout);
+          expect(error.code).toBe("INVALID_ARGS");
+          expect(error.message).toContain("UTF-8");
+        } else {
+          expect(r.stdout).toBe("");
+          expect(r.stderr).toContain("エラー（INVALID_ARGS）");
+          expect(r.stderr).toContain("UTF-8");
+        }
+      }
     }
   });
 

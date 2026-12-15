@@ -82,21 +82,12 @@ is_workspace_ref() {
   return 1
 }
 
-# 値を単引用符で囲み、' を '\'' にして SQ に入れる。Bash の版による違いを避け、引用の前後は変数で渡す
-single_quote() {
-  local q="'" e="'\\''"
-  SQ="'${1//$q/$e}'"
-}
-
-# 制御文字は $'…' で囲んで \xHH で書く。SJIS の bash に貼る場合は ASCII のソースで同じバイト列を作れるよう非 ASCII も変換する
+# 制御文字は $'…' で囲んで \xHH で書く。SJIS の bash に貼る場合は ASCII のソースで同じバイト列を作れるよう非 ASCII も変換する。
+# それ以外は単引用符で囲み、' は '\'' にする。Bash の版による違いを避け、引用の前後は変数で渡す
 sq_word() {
+  local q="'" e="'\\''"
   escape_chars "$1" "'" '\\x%02x' "$SJIS"
-  if ((ESC_CODED)); then SQ="\$'$ESC'"; else single_quote "$1"; fi
-}
-
-# C の %q は非表示バイトを $'…' に入れる。表示可能な ASCII だけの場合には、古い bash の %q が引用しない ~ も単引用符で囲む
-ssh_word() {
-  if ((SJIS)) && [[ $1 != *[![:print:]]* ]]; then single_quote "$1"; else printf -v SQ %q "$1"; fi
+  if ((ESC_CODED)); then SQ="\$'$ESC'"; else SQ="'${1//$q/$e}'"; fi
 }
 
 # 拒否するファイル入力ごとの代わりの方法
@@ -302,12 +293,20 @@ while ((${#ops[@]})); do
   fi
 done
 
-restore_locale() {
-  if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
-}
-
-# SJIS では "$@" までロケールの影響を受けるため、SSH に渡すコマンドを組み立てる間も C にする
-if ((! SJIS)); then restore_locale; fi
+# SSH 用の従来の展開が、検査した引数を結合・分割していないことを確かめる
+if ((SJIS)); then checked_argv=("$@"); fi
+if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
+if ((SJIS)); then
+  i=0
+  for a in "$@"; do
+    if ((i >= $#)) || [[ $a != "${checked_argv[i]}" ]]; then i=-1; break; fi
+    i=$((i + 1))
+  done
+  if ((i != $#)); then
+    LC_ALL=C
+    fail INVALID_ARGS "SJIS ロケールでは引数を元のまま SSH に渡せないため実行しませんでした。UTF-8 のロケールで実行してください"
+  fi
+fi
 
 repo_root="" wt_root="" branch=""
 if wt_root=$(git rev-parse --show-toplevel 2>/dev/null); then
@@ -327,27 +326,8 @@ if [[ -z $actor ]]; then
   fi
 fi
 
-ssh_word "$wt_root"
-envs="NOD_ORCA=0 NOD_WORKTREE=$SQ"
-ssh_word "$branch"
-envs+=" NOD_BRANCH=$SQ"
-if [[ -n $actor ]]; then
-  ssh_word "$actor"
-  envs+=" NOD_ACTOR=$SQ"
-fi
-ssh_word "$target_dir"
-cmd="cd $SQ"
-if ((SJIS)); then
-  # Air 側も SJIS なら展開中だけ C にし、nod の起動環境には Air 側のロケールを戻す
-  cmd='if [ "${LC_ALL+x}" ]; then set -- "LC_ALL=$LC_ALL"; else set -- -u LC_ALL; fi; LC_ALL=C; '"$cmd"
-  cmd+=' && exec env "$@" '
-  cmd+="$envs ~/.local/bin/nod"
-else
-  cmd+=" && $envs exec ~/.local/bin/nod"
-fi
-for a in "$@"; do
-  ssh_word "$a"
-  cmd+=" $SQ"
-done
-if ((SJIS)); then restore_locale; fi
+envs="NOD_ORCA=0 NOD_WORKTREE=$(printf %q "$wt_root") NOD_BRANCH=$(printf %q "$branch")"
+if [[ -n $actor ]]; then envs+=" NOD_ACTOR=$(printf %q "$actor")"; fi
+cmd="cd $(printf %q "$target_dir") && $envs exec ~/.local/bin/nod"
+for a in "$@"; do cmd+=" $(printf %q "$a")"; done
 exec ssh -o BatchMode=yes "$AIR" "$cmd"
