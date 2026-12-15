@@ -11,6 +11,13 @@
 # - タイトルや本文などファイル入力でない値は、手元のファイル名と一致しても書き換えも拒否もしない
 # 稼働中のラッパーとして使うときは ~/.local/bin/nod に置く（Air の nod は ~/.local/bin/nod）
 set -euo pipefail
+# Bash 3.2 が SJIS 等で UTF-8 のソースや値を扱うと、引用符や \ を多バイト文字の一部として解釈することがある。
+# 引数の検査とエラーの生成はバイト単位で行い、SSH で実行する経路では呼び出し元のロケールを戻す。
+saved_lc_all=${LC_ALL-}
+had_lc_all=${LC_ALL+x}
+SJIS=0
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *.[sS][jJ][iI][sS]) SJIS=1 ;; esac
+LC_ALL=C
 AIR=air
 DOCS_DIR=$HOME/.local/share/nod/documents
 # Workspace のキー（英大文字と数字の2〜6文字。nod は大文字にそろえて引く）。ロケールに左右されないよう文字を列挙する
@@ -24,7 +31,8 @@ for a in "$@"; do
 done
 
 # 値の \ と $2 の文字の前に \ を付け、制御文字（0x01〜0x1f と 0x7f）は文字コードを printf の書式 $3 で書いたものにして ESC に入れる。
-# 制御文字があれば ESC_CTL を 1 にする。置換（${s//…}）は bash の版で \ の扱いが違うので、1文字ずつ見る
+# 制御文字があれば ESC_CTL を 1 にする。置換（${s//…}）は bash の版で \ の扱いが違うので、1バイトずつ見る。
+# 変換対象以外のバイトはそのまま残す
 escape_chars() {
   local s=$1 c code i=0
   ESC=""
@@ -45,16 +53,16 @@ escape_chars() {
   done
 }
 
-# JSON の文字列の中身にする。制御文字も落とさずに \uXXXX で書く
+# JSON の文字列の中身を ESC に入れる。制御文字も落とさずに \uXXXX で書く
 json_escape() {
   escape_chars "$1" '"' '\\u%04x'
-  printf '%s' "$ESC"
 }
 
 # fail <コード> <文言>
 fail() {
   if ((JSON)); then
-    printf '{\n  "error": {\n    "code": "%s",\n    "message": "%s"\n  }\n}\n' "$1" "$(json_escape "$2")"
+    json_escape "$2"
+    printf '{\n  "error": {\n    "code": "%s",\n    "message": "%s"\n  }\n}\n' "$1" "$ESC"
   else
     printf 'エラー（%s）: %s\n' "$1" "$2" >&2
   fi
@@ -78,6 +86,11 @@ is_workspace_ref() {
 # 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため。
 # 制御文字を含むときは、端末に出しても表示を崩さず、貼れば同じ値になるよう、$'…' で囲んで制御文字を \xHH で書く
 sq_word() {
+  if ((SJIS)); then
+    # SJIS の bash がコマンドを読み込むときに UTF-8 を解釈しないよう、ASCII だけで値を表す
+    printf -v SQ %q "$1"
+    return
+  fi
   local q="'" e="'\\''"
   escape_chars "$1" "'" '\\x%02x'
   if ((ESC_CTL)); then
@@ -102,7 +115,10 @@ alternative() {
       sq_word "${2##*/}"
       local name=$SQ
       sq_word "$2"
-      ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
+      ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ"
+      # SJIS ではリダイレクトの展開でもバイトが変わり得る。貼り付け先のシェル全体のロケールは変えない
+      if ((SJIS)); then ALT="(LC_ALL=C; $ALT)"; fi
+      ALT+=" で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
       ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
@@ -286,6 +302,8 @@ while ((${#ops[@]})); do
     break
   fi
 done
+
+if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
 
 repo_root="" wt_root="" branch=""
 if wt_root=$(git rev-parse --show-toplevel 2>/dev/null); then
