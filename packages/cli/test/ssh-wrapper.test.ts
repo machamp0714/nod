@@ -9,6 +9,10 @@ import { git, inTerminal, makeRepo, tempDir } from "./helpers";
 // 本物の ssh・rsync・Air の nod の代わりに偽物を PATH と HOME に置き、本番の DB やネットワークには触れない。
 // 偽の ssh は受け取ったリモートのコマンドを手元の bash で実行し、偽の nod が受け取った引数・cwd・環境変数・標準入力を記録する。
 const WRAPPER = join(import.meta.dir, "../../../scripts/nod-ssh-wrapper.sh");
+const LOCALE = Bun.which("locale");
+const LOCALES = LOCALE ? Bun.spawnSync([LOCALE, "-a"]).stdout.toString().split(/\s+/) : [];
+const SJIS_LOCALE = LOCALES.find((locale) => /^ja_JP\.SJIS$/i.test(locale)) ?? "";
+const UTF8_LOCALE = LOCALES.find((locale) => /\.utf-?8$/i.test(locale)) ?? "";
 
 const FAKE_SSH = `#!/bin/bash
 echo call >> "$HOME/ssh-calls"
@@ -22,6 +26,8 @@ exit 1
 `;
 
 const FAKE_NOD = `#!/bin/bash
+# nod 本体のように、受け取った argv をロケールで再解釈しない
+LC_ALL=C
 out=$HOME/nod-call
 mkdir -p "$out"
 printf '%s\\0' "$@" > "$out/argv"
@@ -55,6 +61,7 @@ function readIfExists(path: string): string | undefined {
 
 interface NodCall {
   argv: string[];
+  argvBytes: Buffer;
   cwd: string;
   worktree?: string;
   branch?: string;
@@ -116,7 +123,8 @@ async function runInSandbox(
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  const nodArgv = readIfExists(join(out, "argv"));
+  const argvPath = join(out, "argv");
+  const nodArgv = existsSync(argvPath) ? readFileSync(argvPath) : undefined;
   return {
     exitCode,
     stdout,
@@ -128,7 +136,8 @@ async function runInSandbox(
       nodArgv === undefined
         ? null
         : {
-            argv: nodArgv.split("\0").slice(0, -1),
+            argv: nodArgv.toString("utf8").split("\0").slice(0, -1),
+            argvBytes: nodArgv,
             cwd: (readIfExists(join(out, "cwd")) ?? "").trim(),
             worktree: readIfExists(join(out, "NOD_WORKTREE")),
             branch: readIfExists(join(out, "NOD_BRANCH")),
@@ -159,9 +168,56 @@ function expectRejected(r: WrapperResult): void {
   expect(r.stderr).toContain("エラー（LOCAL_PATH_REJECTED）");
 }
 
+// git リポジトリの外での従来の受け渡しだけを、検査を挟まず同じ /bin/bash と偽 ssh で実行する
+const LEGACY_FORWARD = `envs="NOD_ORCA=0 NOD_WORKTREE='' NOD_BRANCH=''"
+if [[ -n \${NOD_ACTOR:-} ]]; then envs+=" NOD_ACTOR=$(printf %q "$NOD_ACTOR")"; fi
+cmd="cd $(printf %q "$HOME") && $envs exec ~/.local/bin/nod"
+for a in "$@"; do cmd+=" $(printf %q "$a")"; done
+exec ssh -o BatchMode=yes air "$cmd"
+`;
+
+function expectSjisRejected(r: WrapperResult, json: boolean): void {
+  expect(r.exitCode).toBe(1);
+  expect(r.sshCalls).toBe(0);
+  expect(r.nod).toBeNull();
+  if (json) {
+    expect(r.stderr).toBe("");
+    const { error } = JSON.parse(r.stdout);
+    expect(error.code).toBe("INVALID_ARGS");
+    expect(error.message).toContain("UTF-8");
+  } else {
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("エラー（INVALID_ARGS）");
+    expect(r.stderr).toContain("UTF-8");
+  }
+}
+
+async function expectUnchangedSjisOrRejected(
+  sb: Sandbox, args: string[], { json, actor }: { json: boolean; actor?: string },
+): Promise<boolean> {
+  const env = { LC_ALL: SJIS_LOCALE, ...(actor === undefined ? {} : { NOD_ACTOR: actor }) };
+  const opts = { cwd: sb.home, env };
+  const legacy = await runInSandbox(sb, ["/bin/bash", "-c", LEGACY_FORWARD, "--", ...args], opts);
+  expect(legacy.exitCode).toBe(0);
+  expect(legacy.sshCalls).toBe(1);
+  if (!legacy.nod) throw new Error("従来のコマンドが偽の Air nod に届かなかった");
+  const original = Buffer.from(`${args.join("\0")}\0`);
+  const unchanged = legacy.nod.argvBytes.equals(original) && legacy.nod.actor === actor;
+  const r = await runWrapper(sb, args, opts);
+  if (unchanged) {
+    expectPassedThrough(r, args);
+    expect(r.sshArgv).toEqual(legacy.sshArgv);
+    expect(r.nod?.argvBytes).toEqual(original);
+    expect(r.nod?.actor).toBe(actor);
+  } else {
+    expectSjisRejected(r, json);
+  }
+  return unchanged;
+}
+
 // attach add を止めたときに案内する、標準入力で添付するコマンド
 function alternativeCommand(message: string): string {
-  const command = /代わりに: (nod issue attach add .*) で内容を標準入力から渡して添付してください/.exec(message)?.[1];
+  const command = /代わりに: (.*) で内容を標準入力から渡して添付してください/.exec(message)?.[1];
   expect(command).toBeDefined();
   return command as string;
 }
@@ -354,6 +410,114 @@ describe("手元のファイル入力の拒否", () => {
     expect(body.error.message).toContain('say "hi".md');
   });
 
+  test.skipIf(!SJIS_LOCALE)("SJIS ロケールでも、相対 Workspace パスは元の値を含む JSON エラーになる", async () => {
+    const sb = sandbox();
+    const path = "./あ\\logs";
+    const r = await runWrapper(sb, ["--json", "-w", path, "issue", "list"], {
+      cwd: sb.home,
+      env: { LC_ALL: SJIS_LOCALE },
+    });
+
+    expect(r.exitCode).toBe(1);
+    expect(r.sshCalls).toBe(0);
+    expect(r.stderr).toBe("");
+    const { error } = JSON.parse(r.stdout);
+    expect(error.code).toBe("LOCAL_PATH_REJECTED");
+    expect(error.message).toContain(`'${path}'`);
+  });
+
+  test.skipIf(!SJIS_LOCALE)("SJIS の添付案内は ~ を展開せず、指定された相対パスを開く", async () => {
+    const sb = sandbox();
+    const cwd = makeRepo();
+    const name = "receipt.txt";
+    const path = `~/${name}`;
+    mkdirSync(join(cwd, "~"));
+    writeFileSync(join(cwd, path), "original\n");
+    writeFileSync(join(sb.home, name), "another file\n");
+
+    const env = { LC_ALL: SJIS_LOCALE, WRAPPER };
+    const r = await runWrapper(sb, ["--json", "issue", "attach", "add", "NOD-42", `--file=${path}`], { cwd, env });
+    expect(r.exitCode).toBe(1);
+    expect(r.sshCalls).toBe(0);
+    const command = alternativeCommand(JSON.parse(r.stdout).error.message).replace("<Issue の ID>", "NOD-42");
+    const script = `nod() { /bin/bash "$WRAPPER" "$@"; }\n${command}\n`;
+    const run = await runInSandbox(sb, ["/bin/bash", "-c", script], { cwd, env });
+    expectPassedThrough(run, ["issue", "attach", "add", "NOD-42", "--file", "-", "--name=receipt.txt"]);
+    expect(run.nod?.stdin?.toString()).toBe("original\n");
+  });
+
+  test.skipIf(!SJIS_LOCALE)("LANG が SJIS でも、添付案内で日本語のファイル名を変えずに送る", async () => {
+    const sb = sandbox();
+    const name = "控え";
+    const content = "original receipt\n";
+    writeFileSync(join(sb.home, name), content);
+    const prefix = ["env", "-u", "LC_ALL", "-u", "LC_CTYPE", `LANG=${SJIS_LOCALE}`, "/bin/bash"];
+    const opts = { cwd: sb.home, env: { WRAPPER } };
+    const r = await runInSandbox(sb, [...prefix, WRAPPER, "issue", "attach", "add", "NOD-42", `--file=${name}`], opts);
+    expectRejected(r);
+    const command = alternativeCommand(r.stderr).replace("<Issue の ID>", "NOD-42");
+    const script = `nod() { /bin/bash "$WRAPPER" "$@"; }\n${command}\n`;
+    const run = await runInSandbox(sb, [...prefix, "-c", script], opts);
+    expectPassedThrough(run, ["issue", "attach", "add", "NOD-42", "--file", "-", `--name=${name}`]);
+    expect(run.nod?.stdin?.toString()).toBe(content);
+  });
+
+  for (const [label, locale] of [["SJIS", SJIS_LOCALE], ["UTF-8", UTF8_LOCALE]] as const) {
+    test.skipIf(!locale)(`${label} で変化しない引数は従来と同じ SSH コマンドになる`, async () => {
+      const sb = sandbox();
+      const env = { LC_ALL: locale, NOD_ACTOR: "test" };
+      const args = ["issue", "create", "--title", "plain title", "--json"];
+      const r = await runWrapper(sb, args, { cwd: sb.home, env });
+      expectPassedThrough(r, args);
+      const quotedHome = Bun.spawnSync(["/bin/bash", "-c", 'printf %q "$1"', "--", sb.home], { env }).stdout.toString();
+      expect(r.sshArgv).toEqual([
+        "-o", "BatchMode=yes", "air",
+        `cd ${quotedHome} && NOD_ORCA=0 NOD_WORKTREE='' NOD_BRANCH='' NOD_ACTOR=test exec ~/.local/bin/nod issue create --title plain\\ title --json`,
+      ]);
+
+      const japanese = ["issue", "create", "--title", "日本", "--json"];
+      expectPassedThrough(await runWrapper(sb, japanese, { cwd: sb.home, env }), japanese);
+    });
+  }
+
+  test.skipIf(!SJIS_LOCALE)("SJIS で結合・分割される引数を拒否し、変わらない引数は従来どおり渡す", async () => {
+    const sb = sandbox();
+    const diagnostic = Bun.spawnSync([
+      "/bin/bash", "-c", 'printf "/bin/bash %s, charmap=" "$BASH_VERSION"; "$1" charmap', "--", LOCALE!,
+    ], { env: { LC_ALL: SJIS_LOCALE } });
+    expect(diagnostic.exitCode).toBe(0);
+    const outcomes: string[] = [];
+    for (const title of ["え", "予 メモ", "日本"]) {
+      for (const json of [false, true]) {
+        const args = [...(json ? ["--json"] : []), "issue", "create", "--title", title, "--description", "memo"];
+        const unchanged = await expectUnchangedSjisOrRejected(sb, args, { json });
+        outcomes.push(unchanged ? "unchanged" : "rejected");
+      }
+    }
+    console.info(`SJIS SSH reference: ${diagnostic.stdout.toString().trim()}, LC_ALL=${SJIS_LOCALE}: ${outcomes.join(", ")}`);
+  });
+
+  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で末尾のタイトルをそのまま渡せない場合は拒否する", async () => {
+    const sb = sandbox();
+    for (const title of ["え", "確認"]) {
+      await expectUnchangedSjisOrRejected(sb, ["--json", "issue", "create", "--title", title], { json: true });
+    }
+  });
+
+  test.skipIf(!SJIS_LOCALE)("SJIS で安全に照合できない非 ASCII の値は SSH 前に拒否する", async () => {
+    const sb = sandbox();
+    for (const title of ["予定;メモ", "予定$(下書き)"]) {
+      const r = await runWrapper(sb, ["--json", "issue", "create", "--title", title], {
+        cwd: sb.home, env: { LC_ALL: SJIS_LOCALE },
+      });
+      expectSjisRejected(r, true);
+    }
+  });
+
+  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で呼び出し元の情報をそのまま渡せない場合は拒否する", async () => {
+    await expectUnchangedSjisOrRejected(sandbox(), ["issue", "list"], { json: false, actor: "テスト" });
+  });
+
   test("attach add の代わりの方法は、' を含む名前やパスでも、そのまま貼ればそのファイルをその名前で標準入力に渡す bash のコマンドになる", async () => {
     const sb = sandbox();
     const repo = makeRepo();
@@ -399,6 +563,33 @@ describe("手元のファイル入力の拒否", () => {
       expect(run.nod?.stdin?.toString()).toBe(content);
     }
   });
+
+  for (const [label, locale] of [["SJIS", SJIS_LOCALE], ["UTF-8", UTF8_LOCALE]] as const) {
+    test.skipIf(!locale)(`${label} ロケールで、テキストと JSON の添付案内から元のファイルを開ける`, async () => {
+      const sb = sandbox();
+      const dir = "あ\\tmp\t控え\x01\x7f";
+      const path = `${dir}/receipt.txt`;
+      const content = "original receipt\n";
+      mkdirSync(join(sb.home, dir));
+      writeFileSync(join(sb.home, path), content);
+      const env = { LC_ALL: locale };
+
+      for (const json of [false, true]) {
+        const r = await runWrapper(sb, ["issue", "attach", "add", "NOD-42", `--file=${path}`, ...(json ? ["--json"] : [])], { cwd: sb.home, env });
+        expect(r.sshCalls).toBe(0);
+        expect(r.exitCode).toBe(1);
+        const message: string = json ? JSON.parse(r.stdout).error.message : r.stderr;
+        if (json) expect(r.stdout).toContain("あ\\\\tmp\\u0009控え\\u0001\\u007f/receipt.txt");
+        expect(message).toContain(`'${path}'`);
+        const command = alternativeCommand(message).replace("<Issue の ID>", "NOD-42");
+        if (label === "UTF-8") expect(command).toContain("控え");
+        const script = `nod() { /bin/bash "$WRAPPER" "$@"; }\n${command}\n`;
+        const run = await runInSandbox(sb, ["/bin/bash", "-c", script], { cwd: sb.home, env: { ...env, WRAPPER } });
+        expectPassedThrough(run, ["issue", "attach", "add", "NOD-42", "--file", "-", "--name=receipt.txt"]);
+        expect(run.nod?.stdin?.toString()).toBe(content);
+      }
+    });
+  }
 
   test("attach add の代わりの方法は、パスに制御文字があっても、--json の message を decode したものでも端末に出したものでも、そのファイルを開くコマンドになる", async () => {
     const sb = sandbox();

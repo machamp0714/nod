@@ -11,6 +11,14 @@
 # - タイトルや本文などファイル入力でない値は、手元のファイル名と一致しても書き換えも拒否もしない
 # 稼働中のラッパーとして使うときは ~/.local/bin/nod に置く（Air の nod は ~/.local/bin/nod）
 set -euo pipefail
+# Bash 3.2 が SJIS 等で UTF-8 のソースや値を扱うと、引用符や \ を多バイト文字の一部として解釈することがある。
+# 引数の検査とエラーの生成はバイト単位で行い、SSH で実行する経路では呼び出し元のロケールを戻す。
+saved_lc_all=${LC_ALL-}
+had_lc_all=${LC_ALL+x}
+caller_ctype=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+SJIS=0
+case "$caller_ctype" in *.[sS][jJ][iI][sS]) SJIS=1 ;; esac
+LC_ALL=C
 AIR=air
 DOCS_DIR=$HOME/.local/share/nod/documents
 # Workspace のキー（英大文字と数字の2〜6文字。nod は大文字にそろえて引く）。ロケールに左右されないよう文字を列挙する
@@ -24,20 +32,21 @@ for a in "$@"; do
 done
 
 # 値の \ と $2 の文字の前に \ を付け、制御文字（0x01〜0x1f と 0x7f）は文字コードを printf の書式 $3 で書いたものにして ESC に入れる。
-# 制御文字があれば ESC_CTL を 1 にする。置換（${s//…}）は bash の版で \ の扱いが違うので、1文字ずつ見る
+# $4 が 1 なら非 ASCII バイトも書式 $3 で書く。同じ書式で書いたバイトがあれば ESC_CODED を 1 にする。
+# 置換（${s//…}）は bash の版で \ の扱いが違うので、1バイトずつ見る
 escape_chars() {
-  local s=$1 c code i=0
+  local s=$1 ascii=${4:-0} c code i=0
   ESC=""
-  ESC_CTL=0
+  ESC_CODED=0
   while ((i < ${#s})); do
     c=${s:i:1}
     printf -v code %d "'$c"
     if [[ $c == \\ || $c == "$2" ]]; then
       ESC+="\\$c"
-    elif ((code > 0 && code < 32 || code == 127)); then
-      printf -v c "$3" "$code"
+    elif ((code > 0 && code < 32 || code == 127 || ascii && (code & 128))); then
+      printf -v c "$3" "$((code & 255))"
       ESC+=$c
-      ESC_CTL=1
+      ESC_CODED=1
     else
       ESC+=$c
     fi
@@ -45,20 +54,41 @@ escape_chars() {
   done
 }
 
-# JSON の文字列の中身にする。制御文字も落とさずに \uXXXX で書く
+# JSON の文字列の中身を ESC に入れる。制御文字も落とさずに \uXXXX で書く
 json_escape() {
   escape_chars "$1" '"' '\\u%04x'
-  printf '%s' "$ESC"
 }
 
 # fail <コード> <文言>
 fail() {
   if ((JSON)); then
-    printf '{\n  "error": {\n    "code": "%s",\n    "message": "%s"\n  }\n}\n' "$1" "$(json_escape "$2")"
+    json_escape "$2"
+    printf '{\n  "error": {\n    "code": "%s",\n    "message": "%s"\n  }\n}\n' "$1" "$ESC"
   else
     printf 'エラー（%s）: %s\n' "$1" "$2" >&2
   fi
   exit 1
+}
+
+reject_sjis_args() {
+  LC_ALL=C
+  fail INVALID_ARGS "SJIS ロケールでは引数が元のまま届くことを確認できないため実行しませんでした。UTF-8 のロケールで実行してください"
+}
+
+# SSH と同じ %q の一語を、同じロケールの Bash で読み直す。cd や exec を含むコマンド全体は実行しない
+sjis_word_unchanged() {
+  local LC_ALL=C word text syntax=$'\'"`$;&|<>(){}*?[]~\r\n'
+  [[ $1 == *[$'\x80'-$'\xff']* ]] || return 0
+  LC_ALL=$caller_ctype
+  word=$(printf %q "$1")
+  LC_ALL=C
+
+  # $'…' の外枠以外に、引用符・演算子・置換の記号・制御文字があれば Bash に読ませない
+  text=$word
+  if [[ $word == \$\'*\' ]]; then text=${word:2:${#word}-3}; fi
+  if [[ $text == *["$syntax"]* || $text == *[$'\x01'-$'\x1f'$'\x7f']* ]]; then return 1; fi
+  /usr/bin/env -i LC_ALL="$caller_ctype" /bin/bash --noprofile --norc -c "printf '%s\\0' $word" 2>/dev/null \
+    | /usr/bin/cmp -s - <(printf '%s\0' "$1")
 }
 
 # Air の nod doc create が作った Document の絶対パスか。.. で Documents ディレクトリの外へ出るものは含めない
@@ -74,17 +104,12 @@ is_workspace_ref() {
   return 1
 }
 
-# 値を bash の1語にして SQ に入れる。制御文字を含まなければ単引用符で囲む（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
-# 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため。
-# 制御文字を含むときは、端末に出しても表示を崩さず、貼れば同じ値になるよう、$'…' で囲んで制御文字を \xHH で書く
+# 制御文字は $'…' で囲んで \xHH で書く。SJIS の bash に貼る場合は ASCII のソースで同じバイト列を作れるよう非 ASCII も変換する。
+# それ以外は単引用符で囲み、' は '\'' にする。Bash の版による違いを避け、引用の前後は変数で渡す
 sq_word() {
   local q="'" e="'\\''"
-  escape_chars "$1" "'" '\\x%02x'
-  if ((ESC_CTL)); then
-    SQ="\$'$ESC'"
-  else
-    SQ="'${1//$q/$e}'"
-  fi
+  escape_chars "$1" "'" '\\x%02x' "$SJIS"
+  if ((ESC_CODED)); then SQ="\$'$ESC'"; else SQ="'${1//$q/$e}'"; fi
 }
 
 # 拒否するファイル入力ごとの代わりの方法
@@ -102,7 +127,10 @@ alternative() {
       sq_word "${2##*/}"
       local name=$SQ
       sq_word "$2"
-      ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
+      ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ"
+      # リダイレクトと呼び直すラッパーには C を使う。貼り付け先のシェル全体のロケールは変えない
+      if ((SJIS)); then ALT="(export LC_ALL=C; $ALT)"; fi
+      ALT+=" で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
       ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
@@ -287,6 +315,18 @@ while ((${#ops[@]})); do
   fi
 done
 
+# SSH 用の従来の展開が、検査した引数を結合・分割していないことを確かめる
+if ((SJIS)); then checked_argv=("$@"); fi
+if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
+if ((SJIS)); then
+  i=0
+  for a in "$@"; do
+    if ((i >= $#)) || [[ $a != "${checked_argv[i]}" ]]; then i=-1; break; fi
+    i=$((i + 1))
+  done
+  if ((i != $#)); then reject_sjis_args; fi
+fi
+
 repo_root="" wt_root="" branch=""
 if wt_root=$(git rev-parse --show-toplevel 2>/dev/null); then
   common=$(git rev-parse --path-format=absolute --git-common-dir)
@@ -303,6 +343,12 @@ if [[ -z $actor ]]; then
   elif [[ ${CLAUDECODE:-} == 1 ]]; then actor=claude-code
   elif [[ -n ${CODEX_THREAD_ID:-} ]]; then actor=codex
   fi
+fi
+
+if ((SJIS)); then
+  for a in "$target_dir" "$wt_root" "$branch" "$actor" "$@"; do
+    sjis_word_unchanged "$a" || reject_sjis_args
+  done
 fi
 
 envs="NOD_ORCA=0 NOD_WORKTREE=$(printf %q "$wt_root") NOD_BRANCH=$(printf %q "$branch")"
