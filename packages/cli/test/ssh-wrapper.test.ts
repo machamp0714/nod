@@ -61,6 +61,7 @@ function readIfExists(path: string): string | undefined {
 
 interface NodCall {
   argv: string[];
+  argvBytes: Buffer;
   cwd: string;
   worktree?: string;
   branch?: string;
@@ -122,7 +123,8 @@ async function runInSandbox(
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  const nodArgv = readIfExists(join(out, "argv"));
+  const argvPath = join(out, "argv");
+  const nodArgv = existsSync(argvPath) ? readFileSync(argvPath) : undefined;
   return {
     exitCode,
     stdout,
@@ -134,7 +136,8 @@ async function runInSandbox(
       nodArgv === undefined
         ? null
         : {
-            argv: nodArgv.split("\0").slice(0, -1),
+            argv: nodArgv.toString("utf8").split("\0").slice(0, -1),
+            argvBytes: nodArgv,
             cwd: (readIfExists(join(out, "cwd")) ?? "").trim(),
             worktree: readIfExists(join(out, "NOD_WORKTREE")),
             branch: readIfExists(join(out, "NOD_BRANCH")),
@@ -163,6 +166,53 @@ function expectRejected(r: WrapperResult): void {
   expect(r.rsyncCalls).toBe(0);
   expect(r.nod).toBeNull();
   expect(r.stderr).toContain("エラー（LOCAL_PATH_REJECTED）");
+}
+
+// git リポジトリの外での従来の受け渡しだけを、検査を挟まず同じ /bin/bash と偽 ssh で実行する
+const LEGACY_FORWARD = `envs="NOD_ORCA=0 NOD_WORKTREE='' NOD_BRANCH=''"
+if [[ -n \${NOD_ACTOR:-} ]]; then envs+=" NOD_ACTOR=$(printf %q "$NOD_ACTOR")"; fi
+cmd="cd $(printf %q "$HOME") && $envs exec ~/.local/bin/nod"
+for a in "$@"; do cmd+=" $(printf %q "$a")"; done
+exec ssh -o BatchMode=yes air "$cmd"
+`;
+
+function expectSjisRejected(r: WrapperResult, json: boolean): void {
+  expect(r.exitCode).toBe(1);
+  expect(r.sshCalls).toBe(0);
+  expect(r.nod).toBeNull();
+  if (json) {
+    expect(r.stderr).toBe("");
+    const { error } = JSON.parse(r.stdout);
+    expect(error.code).toBe("INVALID_ARGS");
+    expect(error.message).toContain("UTF-8");
+  } else {
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("エラー（INVALID_ARGS）");
+    expect(r.stderr).toContain("UTF-8");
+  }
+}
+
+async function expectUnchangedSjisOrRejected(
+  sb: Sandbox, args: string[], { json, actor }: { json: boolean; actor?: string },
+): Promise<boolean> {
+  const env = { LC_ALL: SJIS_LOCALE, ...(actor === undefined ? {} : { NOD_ACTOR: actor }) };
+  const opts = { cwd: sb.home, env };
+  const legacy = await runInSandbox(sb, ["/bin/bash", "-c", LEGACY_FORWARD, "--", ...args], opts);
+  expect(legacy.exitCode).toBe(0);
+  expect(legacy.sshCalls).toBe(1);
+  if (!legacy.nod) throw new Error("従来のコマンドが偽の Air nod に届かなかった");
+  const original = Buffer.from(`${args.join("\0")}\0`);
+  const unchanged = legacy.nod.argvBytes.equals(original) && legacy.nod.actor === actor;
+  const r = await runWrapper(sb, args, opts);
+  if (unchanged) {
+    expectPassedThrough(r, args);
+    expect(r.sshArgv).toEqual(legacy.sshArgv);
+    expect(r.nod?.argvBytes).toEqual(original);
+    expect(r.nod?.actor).toBe(actor);
+  } else {
+    expectSjisRejected(r, json);
+  }
+  return unchanged;
 }
 
 // attach add を止めたときに案内する、標準入力で添付するコマンド
@@ -430,53 +480,42 @@ describe("手元のファイル入力の拒否", () => {
     });
   }
 
-  test.skipIf(!SJIS_LOCALE)("SJIS で引数が結合・分割されるならテキストと JSON のどちらでも SSH 前に拒否する", async () => {
+  test.skipIf(!SJIS_LOCALE)("SJIS で結合・分割される引数を拒否し、変わらない引数は従来どおり渡す", async () => {
     const sb = sandbox();
-    for (const title of ["え", "予 メモ"]) {
+    const diagnostic = Bun.spawnSync([
+      "/bin/bash", "-c", 'printf "/bin/bash %s, charmap=" "$BASH_VERSION"; "$1" charmap', "--", LOCALE!,
+    ], { env: { LC_ALL: SJIS_LOCALE } });
+    expect(diagnostic.exitCode).toBe(0);
+    const outcomes: string[] = [];
+    for (const title of ["え", "予 メモ", "日本"]) {
       for (const json of [false, true]) {
         const args = [...(json ? ["--json"] : []), "issue", "create", "--title", title, "--description", "memo"];
-        const r = await runWrapper(sb, args, { cwd: sb.home, env: { LC_ALL: SJIS_LOCALE } });
-        expect(r.exitCode).toBe(1);
-        expect(r.sshCalls).toBe(0);
-        expect(r.nod).toBeNull();
-        if (json) {
-          expect(r.stderr).toBe("");
-          const { error } = JSON.parse(r.stdout);
-          expect(error.code).toBe("INVALID_ARGS");
-          expect(error.message).toContain("UTF-8");
-        } else {
-          expect(r.stdout).toBe("");
-          expect(r.stderr).toContain("エラー（INVALID_ARGS）");
-          expect(r.stderr).toContain("UTF-8");
-        }
+        const unchanged = await expectUnchangedSjisOrRejected(sb, args, { json });
+        outcomes.push(unchanged ? "unchanged" : "rejected");
       }
+    }
+    console.info(`SJIS SSH reference: ${diagnostic.stdout.toString().trim()}, LC_ALL=${SJIS_LOCALE}: ${outcomes.join(", ")}`);
+  });
+
+  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で末尾のタイトルをそのまま渡せない場合は拒否する", async () => {
+    const sb = sandbox();
+    for (const title of ["え", "確認"]) {
+      await expectUnchangedSjisOrRejected(sb, ["--json", "issue", "create", "--title", title], { json: true });
     }
   });
 
-  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で再解釈すると変わる末尾のタイトルや安全に照合できない値は拒否する", async () => {
+  test.skipIf(!SJIS_LOCALE)("SJIS で安全に照合できない非 ASCII の値は SSH 前に拒否する", async () => {
     const sb = sandbox();
-    for (const title of ["え", "確認", "予定;メモ", "予定$(下書き)"]) {
+    for (const title of ["予定;メモ", "予定$(下書き)"]) {
       const r = await runWrapper(sb, ["--json", "issue", "create", "--title", title], {
         cwd: sb.home, env: { LC_ALL: SJIS_LOCALE },
       });
-      expect(r.exitCode).toBe(1);
-      expect(r.sshCalls).toBe(0);
-      expect(r.nod).toBeNull();
-      expect(r.stderr).toBe("");
-      expect(JSON.parse(r.stdout).error.code).toBe("INVALID_ARGS");
+      expectSjisRejected(r, true);
     }
   });
 
-  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で呼び出し元の情報が変わる場合も SSH 前に拒否する", async () => {
-    const sb = sandbox();
-    const r = await runWrapper(sb, ["issue", "list"], {
-      cwd: sb.home, env: { LC_ALL: SJIS_LOCALE, NOD_ACTOR: "テスト" },
-    });
-    expect(r.exitCode).toBe(1);
-    expect(r.sshCalls).toBe(0);
-    expect(r.nod).toBeNull();
-    expect(r.stdout).toBe("");
-    expect(r.stderr).toContain("エラー（INVALID_ARGS）");
+  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で呼び出し元の情報をそのまま渡せない場合は拒否する", async () => {
+    await expectUnchangedSjisOrRejected(sandbox(), ["issue", "list"], { json: false, actor: "テスト" });
   });
 
   test("attach add の代わりの方法は、' を含む名前やパスでも、そのまま貼ればそのファイルをその名前で標準入力に渡す bash のコマンドになる", async () => {
