@@ -82,17 +82,21 @@ is_workspace_ref() {
   return 1
 }
 
-# 値を bash の1語にして SQ に入れる。制御文字を含まなければ単引用符で囲む（' は '\'' にする）。置換の前後は変数で渡して二重引用符の中で展開する。
-# 置換に引用符を直に書くと bash 3.2 と 4 以降で引用の扱いが違い、引用しない置換は 5.2 で \ と & が特別な意味を持つため。
+# 値を単引用符で囲み、' を '\'' にして SQ に入れる。Bash の版による違いを避け、引用の前後は変数で渡す
+single_quote() {
+  local q="'" e="'\\''"
+  SQ="'${1//$q/$e}'"
+}
+
 # 制御文字は $'…' で囲んで \xHH で書く。SJIS の bash に貼る場合は ASCII のソースで同じバイト列を作れるよう非 ASCII も変換する
 sq_word() {
-  local q="'" e="'\\''"
   escape_chars "$1" "'" '\\x%02x' "$SJIS"
-  if ((ESC_CODED)); then
-    SQ="\$'$ESC'"
-  else
-    SQ="'${1//$q/$e}'"
-  fi
+  if ((ESC_CODED)); then SQ="\$'$ESC'"; else single_quote "$1"; fi
+}
+
+# C の %q は非表示バイトを $'…' に入れる。表示可能な ASCII だけの場合には、古い bash の %q が引用しない ~ も単引用符で囲む
+ssh_word() {
+  if ((SJIS)) && [[ $1 != *[![:print:]]* ]]; then single_quote "$1"; else printf -v SQ %q "$1"; fi
 }
 
 # 拒否するファイル入力ごとの代わりの方法
@@ -129,7 +133,7 @@ alternative() {
 
 reject_file() {
   alternative "$1" "$2"
-  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別ファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
+  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
 }
 
 reject_workspace() {
@@ -298,7 +302,12 @@ while ((${#ops[@]})); do
   fi
 done
 
-if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
+restore_locale() {
+  if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
+}
+
+# SJIS では "$@" までロケールの影響を受けるため、SSH に渡すコマンドを組み立てる間も C にする
+if ((! SJIS)); then restore_locale; fi
 
 repo_root="" wt_root="" branch=""
 if wt_root=$(git rev-parse --show-toplevel 2>/dev/null); then
@@ -318,8 +327,27 @@ if [[ -z $actor ]]; then
   fi
 fi
 
-envs="NOD_ORCA=0 NOD_WORKTREE=$(printf %q "$wt_root") NOD_BRANCH=$(printf %q "$branch")"
-if [[ -n $actor ]]; then envs+=" NOD_ACTOR=$(printf %q "$actor")"; fi
-cmd="cd $(printf %q "$target_dir") && $envs exec ~/.local/bin/nod"
-for a in "$@"; do cmd+=" $(printf %q "$a")"; done
+ssh_word "$wt_root"
+envs="NOD_ORCA=0 NOD_WORKTREE=$SQ"
+ssh_word "$branch"
+envs+=" NOD_BRANCH=$SQ"
+if [[ -n $actor ]]; then
+  ssh_word "$actor"
+  envs+=" NOD_ACTOR=$SQ"
+fi
+ssh_word "$target_dir"
+cmd="cd $SQ"
+if ((SJIS)); then
+  # Air 側も SJIS なら展開中だけ C にし、nod の起動環境には Air 側のロケールを戻す
+  cmd='if [ "${LC_ALL+x}" ]; then set -- "LC_ALL=$LC_ALL"; else set -- -u LC_ALL; fi; LC_ALL=C; '"$cmd"
+  cmd+=' && exec env "$@" '
+  cmd+="$envs ~/.local/bin/nod"
+else
+  cmd+=" && $envs exec ~/.local/bin/nod"
+fi
+for a in "$@"; do
+  ssh_word "$a"
+  cmd+=" $SQ"
+done
+if ((SJIS)); then restore_locale; fi
 exec ssh -o BatchMode=yes "$AIR" "$cmd"

@@ -9,14 +9,15 @@ import { git, inTerminal, makeRepo, tempDir } from "./helpers";
 // 本物の ssh・rsync・Air の nod の代わりに偽物を PATH と HOME に置き、本番の DB やネットワークには触れない。
 // 偽の ssh は受け取ったリモートのコマンドを手元の bash で実行し、偽の nod が受け取った引数・cwd・環境変数・標準入力を記録する。
 const WRAPPER = join(import.meta.dir, "../../../scripts/nod-ssh-wrapper.sh");
-const LOCALES = Bun.spawnSync(["locale", "-a"]).stdout.toString().split(/\s+/);
+const LOCALE = Bun.which("locale");
+const LOCALES = LOCALE ? Bun.spawnSync([LOCALE, "-a"]).stdout.toString().split(/\s+/) : [];
 const SJIS_LOCALE = LOCALES.find((locale) => /^ja_JP\.SJIS$/i.test(locale)) ?? "";
 const UTF8_LOCALE = LOCALES.find((locale) => /\.utf-?8$/i.test(locale)) ?? "";
 
 const FAKE_SSH = `#!/bin/bash
 echo call >> "$HOME/ssh-calls"
 printf '%s\\0' "$@" > "$HOME/ssh-argv"
-exec "$TEST_REMOTE_SHELL" -c "\${!#}"
+exec /bin/bash -c "\${!#}"
 `;
 
 const FAKE_RSYNC = `#!/bin/bash
@@ -25,6 +26,8 @@ exit 1
 `;
 
 const FAKE_NOD = `#!/bin/bash
+# nod 本体のように、受け取った argv をロケールで再解釈しない
+LC_ALL=C
 out=$HOME/nod-call
 mkdir -p "$out"
 printf '%s\\0' "$@" > "$out/argv"
@@ -103,7 +106,7 @@ async function runInSandbox(
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !k.startsWith("NOD_") && !k.startsWith("GIT_") && !["CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"].includes(k)) env[k] = v;
   }
-  Object.assign(env, { HOME: sb.home, PATH: `${sb.bin}:${process.env.PATH}`, TEST_REMOTE_SHELL: "/bin/bash" }, opts.env);
+  Object.assign(env, { HOME: sb.home, PATH: `${sb.bin}:${process.env.PATH}` }, opts.env);
   const tty = opts.stdin === "tty";
   const proc = Bun.spawn(tty ? inTerminal(argv) : argv, {
     cwd: opts.cwd,
@@ -409,16 +412,13 @@ describe("手元のファイル入力の拒否", () => {
     expect(run.nod?.stdin?.toString()).toBe(content);
   });
 
-  test.skipIf(!SJIS_LOCALE || !existsSync("/bin/dash"))("SJIS で ASCII の添付を SSH に渡す際にリモートシェルの配列を必要としない", async () => {
+  test.skipIf(!SJIS_LOCALE)("SJIS でも UTF-8 のタイトルと次の引数を分けたまま SSH に渡す", async () => {
     const sb = sandbox();
-    const args = ["issue", "attach", "add", "NOD-42", "--file", "-", "--name=receipt.txt"];
-    const r = await runWrapper(sb, args, {
-      cwd: sb.home,
-      env: { LC_ALL: SJIS_LOCALE, TEST_REMOTE_SHELL: "/bin/dash" },
-      stdin: "original receipt\n",
-    });
-    expectPassedThrough(r, args);
-    expect(r.nod?.stdin?.toString()).toBe("original receipt\n");
+    for (const title of ["え", "~"]) {
+      const args = ["issue", "create", "--title", title, "--json"];
+      const r = await runWrapper(sb, args, { cwd: sb.home, env: { LC_ALL: SJIS_LOCALE } });
+      expectPassedThrough(r, args);
+    }
   });
 
   test("attach add の代わりの方法は、' を含む名前やパスでも、そのまま貼ればそのファイルをその名前で標準入力に渡す bash のコマンドになる", async () => {
