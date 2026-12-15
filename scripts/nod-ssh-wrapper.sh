@@ -95,47 +95,31 @@ sq_word() {
   fi
 }
 
-# JSON は UTF-8 で返す。SJIS ロケールでも UTF-8 のパスはそのまま表示する。
-# 実際の SJIS 入力は表示だけを変換し、読めないバイト列は落とさずシェル引用で示す。
-# 末尾の改行がコマンド置換で消えないよう、変換には終端の . を付けてから外す
-display_path() {
-  DISPLAY_PATH=$1
-  if ((JSON && SJIS)) && ! printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-    # CP932 は SJIS の文字を読めて、ASCII の \ や ~ を別の文字に変えない
-    if DISPLAY_PATH=$(printf '%s.' "$1" | iconv -f CP932 -t UTF-8 2>/dev/null); then
-      DISPLAY_PATH=${DISPLAY_PATH%.}
-    else
-      sq_word "$1"
-      DISPLAY_PATH=$SQ
-    fi
-  fi
-}
-
-# 拒否するファイル入力ごとの代わりの方法。$3 はリダイレクトに使うパスの一語
+# 拒否するファイル入力ごとの代わりの方法
 alternative() {
   case "$LEAF|$1" in
     "issue doc add|<path>")
-      ALT="nod doc create <名前>.md --body - --issue <Issue の ID> < $3 で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
+      ALT="nod doc create <名前>.md --body - --issue <Issue の ID> < '$2' で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
     "project doc add|<path>")
-      ALT="nod doc create <名前>.md --body - --project <Project> < $3 で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
+      ALT="nod doc create <名前>.md --body - --project <Project> < '$2' で内容を標準入力から渡して Air に作り、そのままリンクしてください" ;;
     "issue doc remove|<path>" | "project doc remove|<path>")
       ALT="nod doc list で Document の id を確かめ、nod doc unlink <id> --issue <Issue の ID>（Project なら --project <Project>）で外してください" ;;
     "issue plan|--from")
-      ALT="nod doc create plans/<名前>.md --body - < $3 で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
+      ALT="nod doc create plans/<名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを --from に指定してください（Task のタイトルだけなら --step を使えます）" ;;
     "issue attach add|--file")
       sq_word "${2##*/}"
       local name=$SQ
       sq_word "$2"
       ALT="nod issue attach add <Issue の ID> --file - --name=$name < $SQ"
-      # SJIS ではリダイレクトの展開でもバイトが変わり得る。貼り付け先のシェル全体のロケールは変えない
-      if ((SJIS)); then ALT="(LC_ALL=C; $ALT)"; fi
+      # リダイレクトと呼び直すラッパーには C を使う。貼り付け先のシェル全体のロケールは変えない
+      if ((SJIS)); then ALT="(export LC_ALL=C; $ALT)"; fi
       ALT+=" で内容を標準入力から渡して添付してください（リンクなら --url で添付できます）" ;;
     "issue publish|--body-file" | "template add|--from")
-      ALT="nod doc create <名前>.md --body - < $3 で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
+      ALT="nod doc create <名前>.md --body - < '$2' で内容を標準入力から渡して Air に作り、表示された絶対パスを $1 に指定してください（先頭に # 見出しが付きます）" ;;
     "workspace rules set|--from")
-      ALT="--text \"\$(cat $3)\" で本文を渡してください" ;;
+      ALT="--text \"\$(cat '$2')\" で本文を渡してください" ;;
     *"|--input")
-      ALT="--input - < $3 で内容を標準入力から渡してください" ;;
+      ALT="--input - < '$2' で内容を標準入力から渡してください" ;;
     "ui|--web-dir")
       ALT="--web-dir を省いて Air の既定の web を使うか、Air で直接 nod ui を実行してください" ;;
     *)
@@ -144,19 +128,12 @@ alternative() {
 }
 
 reject_file() {
-  display_path "$2"
-  local word="'$2'"
-  if [[ $DISPLAY_PATH != "$2" ]]; then
-    sq_word "$2"
-    word=$SQ
-  fi
-  alternative "$1" "$2" "$word"
-  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$DISPLAY_PATH' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別のファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
+  alternative "$1" "$2"
+  fail LOCAL_PATH_REJECTED "nod $LEAF の $1 に指定された '$2' は手元のファイルとして使えません。このラッパーはファイルを Air へ転送しないため、Air では同じパスの別ファイルを読むか、見つからずに失敗します。代わりに: ${ALT}。Air の Documents（${DOCS_DIR}）にあるファイルは、その絶対パスで指定できます"
 }
 
 reject_workspace() {
-  display_path "$2"
-  fail LOCAL_PATH_REJECTED "${LEAF:+nod $LEAF の }$1 に指定された '$DISPLAY_PATH' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
+  fail LOCAL_PATH_REJECTED "${LEAF:+nod $LEAF の }$1 に指定された '$2' は相対パスです。Air では別のディレクトリを基準に解決され、別の Workspace を指すおそれがあるため実行しませんでした。Workspace のキー（例: -w NOD。nod workspace list で確かめられます）か、Air 上の絶対パスを指定してください"
 }
 
 # ラッパーは SSH に端末を割り当てないので、Air の nod の標準入力は端末にならず、Air の nod では止まらない
@@ -321,15 +298,7 @@ while ((${#ops[@]})); do
   fi
 done
 
-restore_locale() {
-  if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
-}
-
-ssh_word() {
-  if ((SJIS)); then sq_word "$1"; else printf -v SQ %q "$1"; fi
-}
-
-if ((! SJIS)); then restore_locale; fi
+if [[ $had_lc_all ]]; then LC_ALL=$saved_lc_all; else unset LC_ALL; fi
 
 repo_root="" wt_root="" branch=""
 if wt_root=$(git rev-parse --show-toplevel 2>/dev/null); then
@@ -349,25 +318,8 @@ if [[ -z $actor ]]; then
   fi
 fi
 
-ssh_word "$wt_root"
-envs="NOD_ORCA=0 NOD_WORKTREE=$SQ"
-ssh_word "$branch"
-envs+=" NOD_BRANCH=$SQ"
-if [[ -n $actor ]]; then
-  ssh_word "$actor"
-  envs+=" NOD_ACTOR=$SQ"
-fi
-ssh_word "$target_dir"
-cmd="cd $SQ"
-if ((SJIS)); then
-  # Air のシェルでも、引用したバイト列の展開だけを C で行い、nod 自身には Air 側のロケールを渡す。
-  cmd='if [ "${LC_ALL+x}" ]; then nod_lc=("LC_ALL=$LC_ALL"); else nod_lc=(-u LC_ALL); fi; LC_ALL=C; '"$cmd"' && exec env "${nod_lc[@]}" '"$envs"' ~/.local/bin/nod'
-else
-  cmd+=" && $envs exec ~/.local/bin/nod"
-fi
-for a in "$@"; do
-  ssh_word "$a"
-  cmd+=" $SQ"
-done
-if ((SJIS)); then restore_locale; fi
+envs="NOD_ORCA=0 NOD_WORKTREE=$(printf %q "$wt_root") NOD_BRANCH=$(printf %q "$branch")"
+if [[ -n $actor ]]; then envs+=" NOD_ACTOR=$(printf %q "$actor")"; fi
+cmd="cd $(printf %q "$target_dir") && $envs exec ~/.local/bin/nod"
+for a in "$@"; do cmd+=" $(printf %q "$a")"; done
 exec ssh -o BatchMode=yes "$AIR" "$cmd"

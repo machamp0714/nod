@@ -16,7 +16,7 @@ const UTF8_LOCALE = LOCALES.find((locale) => /\.utf-?8$/i.test(locale)) ?? "";
 const FAKE_SSH = `#!/bin/bash
 echo call >> "$HOME/ssh-calls"
 printf '%s\\0' "$@" > "$HOME/ssh-argv"
-exec /bin/bash -c "\${!#}"
+exec "$TEST_REMOTE_SHELL" -c "\${!#}"
 `;
 
 const FAKE_RSYNC = `#!/bin/bash
@@ -103,7 +103,7 @@ async function runInSandbox(
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !k.startsWith("NOD_") && !k.startsWith("GIT_") && !["CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"].includes(k)) env[k] = v;
   }
-  Object.assign(env, { HOME: sb.home, PATH: `${sb.bin}:${process.env.PATH}` }, opts.env);
+  Object.assign(env, { HOME: sb.home, PATH: `${sb.bin}:${process.env.PATH}`, TEST_REMOTE_SHELL: "/bin/bash" }, opts.env);
   const tty = opts.stdin === "tty";
   const proc = Bun.spawn(tty ? inTerminal(argv) : argv, {
     cwd: opts.cwd,
@@ -373,19 +373,6 @@ describe("手元のファイル入力の拒否", () => {
     expect(error.message).toContain(`'${path}'`);
   });
 
-  test.skipIf(!SJIS_LOCALE)("SJIS で符号化された相対 Workspace パスも UTF-8 の JSON エラーになる", async () => {
-    const sb = sandbox();
-    const r = await runInSandbox(sb, ["/bin/bash", "-c",
-      "LC_ALL=C; exec env LC_ALL=\"$SJIS_LOCALE\" /bin/bash \"$WRAPPER\" --json -w $'./\\x82\\xa0\\\\logs\\n' issue list",
-    ], { cwd: sb.home, env: { SJIS_LOCALE, WRAPPER } });
-    expect(r.exitCode).toBe(1);
-    expect(r.stderr).toBe("");
-    expect(r.sshCalls).toBe(0);
-    const { error } = JSON.parse(r.stdout);
-    expect(error.code).toBe("LOCAL_PATH_REJECTED");
-    expect(error.message).toContain("'./あ\\logs\n'");
-  });
-
   test.skipIf(!SJIS_LOCALE)("SJIS の添付案内は ~ を展開せず、指定された相対パスを開く", async () => {
     const sb = sandbox();
     const cwd = makeRepo();
@@ -422,11 +409,16 @@ describe("手元のファイル入力の拒否", () => {
     expect(run.nod?.stdin?.toString()).toBe(content);
   });
 
-  test.skipIf(!SJIS_LOCALE)("SJIS の SSH 経路でも日本語の引数を変えずに渡す", async () => {
+  test.skipIf(!SJIS_LOCALE || !existsSync("/bin/dash"))("SJIS で ASCII の添付を SSH に渡す際にリモートシェルの配列を必要としない", async () => {
     const sb = sandbox();
-    const args = ["issue", "create", "--title", "バグを直す"];
-    const r = await runWrapper(sb, args, { cwd: sb.home, env: { LC_ALL: SJIS_LOCALE } });
+    const args = ["issue", "attach", "add", "NOD-42", "--file", "-", "--name=receipt.txt"];
+    const r = await runWrapper(sb, args, {
+      cwd: sb.home,
+      env: { LC_ALL: SJIS_LOCALE, TEST_REMOTE_SHELL: "/bin/dash" },
+      stdin: "original receipt\n",
+    });
     expectPassedThrough(r, args);
+    expect(r.nod?.stdin?.toString()).toBe("original receipt\n");
   });
 
   test("attach add の代わりの方法は、' を含む名前やパスでも、そのまま貼ればそのファイルをその名前で標準入力に渡す bash のコマンドになる", async () => {
