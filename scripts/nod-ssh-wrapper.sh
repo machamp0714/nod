@@ -15,8 +15,9 @@ set -euo pipefail
 # 引数の検査とエラーの生成はバイト単位で行い、SSH で実行する経路では呼び出し元のロケールを戻す。
 saved_lc_all=${LC_ALL-}
 had_lc_all=${LC_ALL+x}
+caller_ctype=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
 SJIS=0
-case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *.[sS][jJ][iI][sS]) SJIS=1 ;; esac
+case "$caller_ctype" in *.[sS][jJ][iI][sS]) SJIS=1 ;; esac
 LC_ALL=C
 AIR=air
 DOCS_DIR=$HOME/.local/share/nod/documents
@@ -67,6 +68,27 @@ fail() {
     printf 'エラー（%s）: %s\n' "$1" "$2" >&2
   fi
   exit 1
+}
+
+reject_sjis_args() {
+  LC_ALL=C
+  fail INVALID_ARGS "SJIS ロケールでは引数が元のまま届くことを確認できないため実行しませんでした。UTF-8 のロケールで実行してください"
+}
+
+# SSH と同じ %q の一語を、同じロケールの Bash で読み直す。cd や exec を含むコマンド全体は実行しない
+sjis_word_unchanged() {
+  local LC_ALL=C word text syntax=$'\'"`$;&|<>(){}*?[]~\r\n'
+  [[ $1 == *[$'\x80'-$'\xff']* ]] || return 0
+  LC_ALL=$caller_ctype
+  word=$(printf %q "$1")
+  LC_ALL=C
+
+  # $'…' の外枠以外に、引用符・演算子・置換の記号・制御文字があれば Bash に読ませない
+  text=$word
+  if [[ $word == \$\'*\' ]]; then text=${word:2:${#word}-3}; fi
+  if [[ $text == *["$syntax"]* || $text == *[$'\x01'-$'\x1f'$'\x7f']* ]]; then return 1; fi
+  /usr/bin/env -i LC_ALL="$caller_ctype" /bin/bash --noprofile --norc -c "printf '%s\\0' $word" 2>/dev/null \
+    | /usr/bin/cmp -s - <(printf '%s\0' "$1")
 }
 
 # Air の nod doc create が作った Document の絶対パスか。.. で Documents ディレクトリの外へ出るものは含めない
@@ -302,10 +324,7 @@ if ((SJIS)); then
     if ((i >= $#)) || [[ $a != "${checked_argv[i]}" ]]; then i=-1; break; fi
     i=$((i + 1))
   done
-  if ((i != $#)); then
-    LC_ALL=C
-    fail INVALID_ARGS "SJIS ロケールでは引数を元のまま SSH に渡せないため実行しませんでした。UTF-8 のロケールで実行してください"
-  fi
+  if ((i != $#)); then reject_sjis_args; fi
 fi
 
 repo_root="" wt_root="" branch=""
@@ -324,6 +343,12 @@ if [[ -z $actor ]]; then
   elif [[ ${CLAUDECODE:-} == 1 ]]; then actor=claude-code
   elif [[ -n ${CODEX_THREAD_ID:-} ]]; then actor=codex
   fi
+fi
+
+if ((SJIS)); then
+  for a in "$target_dir" "$wt_root" "$branch" "$actor" "$@"; do
+    sjis_word_unchanged "$a" || reject_sjis_args
+  done
 fi
 
 envs="NOD_ORCA=0 NOD_WORKTREE=$(printf %q "$wt_root") NOD_BRANCH=$(printf %q "$branch")"

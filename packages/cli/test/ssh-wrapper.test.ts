@@ -453,6 +453,32 @@ describe("手元のファイル入力の拒否", () => {
     }
   });
 
+  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で再解釈すると変わる末尾のタイトルや安全に照合できない値は拒否する", async () => {
+    const sb = sandbox();
+    for (const title of ["え", "確認", "予定;メモ", "予定$(下書き)"]) {
+      const r = await runWrapper(sb, ["--json", "issue", "create", "--title", title], {
+        cwd: sb.home, env: { LC_ALL: SJIS_LOCALE },
+      });
+      expect(r.exitCode).toBe(1);
+      expect(r.sshCalls).toBe(0);
+      expect(r.nod).toBeNull();
+      expect(r.stderr).toBe("");
+      expect(JSON.parse(r.stdout).error.code).toBe("INVALID_ARGS");
+    }
+  });
+
+  test.skipIf(!SJIS_LOCALE)("同じ SJIS の Bash で呼び出し元の情報が変わる場合も SSH 前に拒否する", async () => {
+    const sb = sandbox();
+    const r = await runWrapper(sb, ["issue", "list"], {
+      cwd: sb.home, env: { LC_ALL: SJIS_LOCALE, NOD_ACTOR: "テスト" },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.sshCalls).toBe(0);
+    expect(r.nod).toBeNull();
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("エラー（INVALID_ARGS）");
+  });
+
   test("attach add の代わりの方法は、' を含む名前やパスでも、そのまま貼ればそのファイルをその名前で標準入力に渡す bash のコマンドになる", async () => {
     const sb = sandbox();
     const repo = makeRepo();
