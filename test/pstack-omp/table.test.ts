@@ -63,13 +63,13 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(body).toContain("stop and tell your parent");
   });
 
-  test("issue-implementer は役割 task のモデルと thinking-level medium で動き、task-implementer と interrogate-reviewer と spec-conformance-reviewer だけを起動でき、autoload-skills・advisor・tools を持たない", () => {
+  test("issue-implementer は役割 task と thinking-level medium を使い、実装とレビューの4担当だけを起動できる", () => {
     const text = readFileSync(join(REPO_CONTENT, "agents", "issue-implementer.md"), "utf8");
     const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
     const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
 
     expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "spawns", "thinking-level"]);
-    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer", "spec-conformance-reviewer"] });
+    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer", "spec-conformance-reviewer", "best-practice-reviewer"] });
   });
 
   test("task-implementer は役割 implement-task のモデルで動き、名前だけの tdd を自動で読み、task も eval も持たず、spawns・thinking-level・advisor を持たない", () => {
@@ -134,7 +134,7 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
 // 上限は決まりが増えたことを差分に出すためのもので、上限内であることは品質の合格条件ではない。
 // 決まりを別の定義・解説・計画の雛形に移して上限に収めても、決まりを減らしたことにはならない。
 const SIZE_LIMITS: Record<string, number> = {
-  "issue-implementer": 19030,
+  "issue-implementer": 23088,
   "task-implementer": 2481,
   "spec-conformance-reviewer": 2431,
   "best-practice-reviewer": 2620,

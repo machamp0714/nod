@@ -20,7 +20,7 @@ extensions:
 
 | 定義名 | `model` | そのほかのキー |
 |---|---|---|
-| `issue-implementer` | `"@task"` | `thinking-level: medium`、`spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer]` |
+| `issue-implementer` | `"@task"` | `thinking-level: medium`、`spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer, best-practice-reviewer]` |
 | `task-implementer` | `"@implement-task"` | `tools: read, write, edit, bash, grep, glob, lsp, ast_edit`、`autoload-skills: tdd` |
 | `spec-conformance-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
 | `best-practice-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
@@ -64,7 +64,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 - 「0. 共通の決まり」: 対象の Issue、禁止操作、PR と提出、止まり方、nod の使い方、nod に残す記録（issue-retro が読む作業ログの種類と指摘の一覧の Document の約束を含む）、担当とロール、上流のスキルと使わないもの。
 - 「1. 着手」: 着手の前に確かめる順。
 - 「2. Task ごとの実装」: 進める順、委任、Task の完了条件、進められない Task。
-- 「3. 仕上げ」: レビューの回、指摘の扱い、指摘の一覧、指摘への対応、設計の見直しへの切り替え、提出、CI、仕上げの再開、親に返すもの。
+- 「3. 仕上げ」: レビューの範囲、コードのレビューの回と指摘への対応、準拠確認、提出、CI、仕上げの再開、親に返すもの。
 
 ### task-implementer
 
@@ -99,6 +99,8 @@ modelRoles:
 
 公式の指針、字数の上限、説明と定義の一致、動作確認の記録を確認する。
 要求の充足を照合する担当ではないため、Issue 本文や仕様、計画は渡さない。
+エージェント定義とスキルの側だけの PR では、`/interrogate` や Spec の照合に代えて、動作確認を済ませてから提出前に1回起動する。
+計画に検証の Task があればその結果を使い、無ければ変えた振る舞いを代表する1件を隔離環境で動かす。
 定義は [`best-practice-reviewer.md`](../omp/content/agents/best-practice-reviewer.md) にあり、`spec-conformance-reviewer` と同じ `review-spec` ロールを参照する。
 
 ### ロールの解決
@@ -115,7 +117,7 @@ modelRoles:
 定義の決まりのうち、仕組みで確かめているのは次だけである。ほかの決まりは定義の指示で守らせている（[残る危険](#残る危険)）。
 
 - **`/interrogate` のルートの拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `interrogate_check_routes` は、3つの専用ロールの値を読み、値が `provider/model:effort` の形か、OMP がそのモデルにそのとおり解決できるか、そのモデルが指定の effort を扱えるかを返す。`interrogate-reviewer` は最初にこれを呼び、問題があればレビューを始めない（これは定義の指示）。フック `before_subagent_spawn` は、`interrogate-reviewer` の起動のたびに、起動の名前に対応するロールのモデルを割り当てる。名前が3つのどれでもないときと、ロールに問題があるときは、起動を止める。
-- **frontmatter の `spawns`**: `issue-implementer` が `task` で起動できる担当は `spawns` の3つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので `task` では agent を起動できないが、bash から `omp` を実行して agent を起動することは止めない（[残る危険](#残る危険)）。
+- **frontmatter の `spawns`**: `issue-implementer` が `task` で起動できる担当は `spawns` の4つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので `task` では agent を起動できないが、bash から `omp` を実行して agent を起動することは止めない（[残る危険](#残る危険)）。
 - **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`task-implementer` はキーの集合と `name`・`model`、`autoload-skills` に `tdd` を含むこと、`tools` に `task` と `eval` を含まないことを固定している。`spec-conformance-reviewer` と `best-practice-reviewer` はキーの集合と `name`・`model`・`tools` の集合を固定している。`task-implementer` の `tools` のそのほかの値と、`interrogate-reviewer` の frontmatter は固定していない。
 - **定義の字数の上限のテスト**: 対象の定義（`issue-implementer`、`task-implementer`、`spec-conformance-reviewer`、`best-practice-reviewer`、`interrogate-reviewer`）ごとに字数の上限をテストで置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。
 - **nod の CLI の検査**:

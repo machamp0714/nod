@@ -34,7 +34,8 @@ CLIの基本的な操作手引きは、nodスキル（[`skills/nod`](../skills/n
 バックログの起票の手順は、`backlog`スキル（[`skills/backlog`](../skills/backlog/SKILL.md)）にまとまっています。
 どちらのスキルも、利用者のスキルの置き場からsymlinkで読ませます（READMEの[スキルの入れ方](../README.md#スキルの入れ方)）。
 仕様と計画はagentの`spec-planner`が、決定のマップはagentの`wayfinder`が、実装はagentの`issue-implementer`が作ります。
-仕上げのレビューは、`/interrogate`と、仕様の充足を照合するagentの`spec-conformance-reviewer`が行います。
+エージェント定義やスキルの側だけの変更は、`best-practice-reviewer`が提出前に1回確認します。
+コードの側の変更には、`/interrogate`と`spec-conformance-reviewer`による仕様の照合を使います。
 これらのagentはリポジトリのOmpのagents（[`omp/content/agents`](../omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)、[決定のマップを作るエージェントの配置](wayfinder-agents.md)、[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
 nodスキルと`backlog`スキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
 利用するモデルの選択は、Ompのrole側で管理します。

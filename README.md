@@ -123,7 +123,8 @@ Claude Code・Codex向けに配布していたnodプラグイン（`nod@nod`）�
 3つの定義はリポジトリには無く、利用者の置き場にあるので、利用者が下のOmpの手順で消します。
 
 Issueの実装は、Ompのagentの`issue-implementer`が行います。
-仕上げのレビューは、`/interrogate`と、仕様の充足を照合する`spec-conformance-reviewer`が行います。
+エージェント定義やスキルの側だけを変えるPRでは、仕上げに`best-practice-reviewer`がベストプラクティスへの準拠を1回確認します。
+コードの変更には、`/interrogate`と`spec-conformance-reviewer`による仕様の照合を使います。
 配置は[Issueを実装するエージェントの配置](docs/issue-implementer-agents.md)を参照してください。
 プラグインを外すと、Mac Studioなどのほかの機械でも、旧`nod:implement`は使えなくなります。
 実装はOmpの`issue-implementer`から始めてください。
@@ -160,6 +161,6 @@ Codexでは、設定ファイル`~/.codex/config.toml`から、プラグイン�
 
 Ompの利用者の置き場（`~/.omp/agent/agents`）に、古い`implementer`と3つのレビュー担当の定義（`implementer.md`・`code-reviewer-standards.md`・`code-reviewer-spec.md`・`code-reviewer-refute.md`）を置いていた場合は、それも消します。
 Ompの設定の`modelRoles`からは、使われなくなった`review-standards`・`review-refute`を消します。
-`review-spec`は`spec-conformance-reviewer`が使うので残します。
+`review-spec`は`spec-conformance-reviewer`と`best-practice-reviewer`が共有するので残します。
 
 配布していた頃の版ごとの変更点は、[プラグインの過去の版](docs/plugin-history.md)に残しています。
