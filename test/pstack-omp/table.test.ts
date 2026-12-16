@@ -63,13 +63,13 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(body).toContain("stop and tell your parent");
   });
 
-  test("issue-implementer は役割 task のモデルと thinking-level medium で動き、task-implementer と interrogate-reviewer と spec-conformance-reviewer だけを起動でき、autoload-skills・advisor・tools を持たない", () => {
+  test("issue-implementer は役割 task と thinking-level medium を使い、実装とレビューの4担当だけを起動できる", () => {
     const text = readFileSync(join(REPO_CONTENT, "agents", "issue-implementer.md"), "utf8");
     const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
     const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
 
     expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "spawns", "thinking-level"]);
-    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer", "spec-conformance-reviewer"] });
+    expect(frontmatter).toMatchObject({ name: "issue-implementer", model: "@task", "thinking-level": "medium", spawns: ["task-implementer", "interrogate-reviewer", "spec-conformance-reviewer", "best-practice-reviewer"] });
   });
 
   test("task-implementer は役割 implement-task のモデルで動き、名前だけの tdd を自動で読み、task も eval も持たず、spawns・thinking-level・advisor を持たない", () => {
@@ -98,6 +98,17 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(tools.sort()).toEqual(["bash", "glob", "grep", "read"]);
   });
 
+  test("best-practice-reviewer は役割 review-spec のモデルと閲覧用のツールだけを持つ", () => {
+    const text = readFileSync(join(REPO_CONTENT, "agents", "best-practice-reviewer.md"), "utf8");
+    const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
+    const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
+    const tools = String(frontmatter.tools).split(",").map((tool) => tool.trim());
+
+    expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "tools"]);
+    expect(frontmatter).toMatchObject({ name: "best-practice-reviewer", model: "@review-spec" });
+    expect(tools.sort()).toEqual(["glob", "grep", "read"]);
+  });
+
   test("issue-retro は役割 plan のモデルと thinking-level high で動き、issue-retro-reader だけを起動でき、tools を持たない", () => {
     const text = readFileSync(join(REPO_CONTENT, "agents", "issue-retro.md"), "utf8");
     const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
@@ -123,9 +134,10 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
 // 上限は決まりが増えたことを差分に出すためのもので、上限内であることは品質の合格条件ではない。
 // 決まりを別の定義・解説・計画の雛形に移して上限に収めても、決まりを減らしたことにはならない。
 const SIZE_LIMITS: Record<string, number> = {
-  "issue-implementer": 19030,
+  "issue-implementer": 24804,
   "task-implementer": 2481,
   "spec-conformance-reviewer": 2431,
+  "best-practice-reviewer": 2973,
   "interrogate-reviewer": 1978,
   "spec-planner": 19880,
   "spec-consultant": 1426,

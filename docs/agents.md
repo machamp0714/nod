@@ -20,7 +20,8 @@ agentからroleを参照する仕組みになっているため、作業手順�
 ロールの値がどう解決されるかは、[ロールの解決](issue-implementer-agents.md#ロールの解決)を参照してください。
 仕様と計画を作るagent（`spec-planner`）と照会役のagent（`spec-consultant`）、照会用のrole（`@spec-consult`）の配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)を参照してください。
 決定のマップを作るagent（`wayfinder`）の配置は[決定のマップを作るエージェントの配置](wayfinder-agents.md)を参照してください。
-Issueを実装するagent（`issue-implementer`）とTaskごとに実装する担当のagent（`task-implementer`）、担当用のrole（`@implement-task`）、仕上げで仕様の充足を照合する担当のagent（`spec-conformance-reviewer`。`@review-spec`を参照）の配置は[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
+Issueを実装するagent（`issue-implementer`）とTaskごとに実装する担当（`task-implementer`、`@implement-task`）の配置は、[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
+仕様の充足を照合する`spec-conformance-reviewer`と、エージェント定義やスキルのベストプラクティスへの準拠を確認する`best-practice-reviewer`は、`@review-spec`を共有します。
 Issueの実装を振り返るagent（`issue-retro`。`@plan`を参照）と記録を読むagent（`issue-retro-reader`。`@task`を参照）の配置は[Issueの実装を振り返るエージェントの配置](issue-retro-agents.md)を参照してください。
 
 スプリントの振り返りでは、機能の完成度だけでなく、エージェントがどこで判断に迷ったか、手戻りがなぜ起きたかを確認します。
@@ -33,7 +34,10 @@ CLIの基本的な操作手引きは、nodスキル（[`skills/nod`](../skills/n
 バックログの起票の手順は、`backlog`スキル（[`skills/backlog`](../skills/backlog/SKILL.md)）にまとまっています。
 どちらのスキルも、利用者のスキルの置き場からsymlinkで読ませます（READMEの[スキルの入れ方](../README.md#スキルの入れ方)）。
 仕様と計画はagentの`spec-planner`が、決定のマップはagentの`wayfinder`が、実装はagentの`issue-implementer`が作ります。
-仕上げのレビューは、`/interrogate`と、仕様の充足を照合するagentの`spec-conformance-reviewer`が行います。
+エージェント定義やスキルの側の変更は、`best-practice-reviewer`が提出前に1回確認します。
+コードの変更と混ざっていてもPRは分けず、コードの側だけを`/interrogate`と`spec-conformance-reviewer`でレビューします。
+混ざったPR、または差分にコードがなくてもコードの変更が明示されているPRでは、本文や仕様、計画を削らずにSpecの担当へ渡し、コードの側の要求だけを照合します。
+差分にコードが無い場合は、`/interrogate`や自動の往復は行いません。
 これらのagentはリポジトリのOmpのagents（[`omp/content/agents`](../omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)、[決定のマップを作るエージェントの配置](wayfinder-agents.md)、[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
 nodスキルと`backlog`スキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
 利用するモデルの選択は、Ompのrole側で管理します。
