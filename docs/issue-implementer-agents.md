@@ -54,7 +54,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 | `issue-implementer` | 着手して Task ごとに実装・コミットし、nod に記録し、仕上げでレビューして PR を作る主担当 | `@task` |
 | `task-implementer` | `issue-implementer` が任せた Task か指摘を1つ、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
 | `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動される3体のレビュー担当 | `/interrogate` の専用ロール3つ |
-| `spec-conformance-reviewer` | 仕上げのレビューの回ごとに、PR 全体を Issue 本文・仕様・計画と照らす Spec の担当 | `@review-spec` |
+| `spec-conformance-reviewer` | 仕上げで、固定した PR の範囲を Issue 本文、仕様、計画と照らす Spec の担当 | `@review-spec` |
 | `best-practice-reviewer` | エージェント定義とスキルの側の変更を、ベストプラクティスに照らして1回確認する担当 | `@review-spec` |
 
 ### issue-implementer
@@ -89,7 +89,11 @@ modelRoles:
 
 ### spec-conformance-reviewer
 
-仕上げのレビューの回ごとに、`/interrogate` のあとで `issue-implementer` が新しく起動する。上流の `code-review`（mattpocock）の2軸のうち Spec の軸だけを行う。決まりの正本は [`spec-conformance-reviewer.md`](../omp/content/agents/spec-conformance-reviewer.md) である。
+Spec の照合が必要な回に、`issue-implementer` が新しく起動する。
+上流の `code-review`（mattpocock）の2軸のうち Spec の軸だけを行う。
+コードだけの PR では渡された材料の全要求を照合する。
+混ざった PR と、コードの差分が無く明示のコード要求がある PR では、同じ材料のうちコードの側が負う要求だけを照合する。
+決まりの正本は [`spec-conformance-reviewer.md`](../omp/content/agents/spec-conformance-reviewer.md) である。
 
 - 既存のロール `review-spec` を参照し、新しいロールは作らない。
 - 設定の値だけでは担当の実際のモデルを保証できない（[ロールの解決](#ロールの解決)）ので、実際のモデルは回ごとの指摘の一覧の記録で確かめる。
@@ -99,8 +103,10 @@ modelRoles:
 
 公式の指針、字数の上限、説明と定義の一致、動作確認の記録を確認する。
 要求の充足を照合する担当ではないため、Issue 本文や仕様、計画は渡さない。
-エージェント定義とスキルの側だけの PR では、`/interrogate` や Spec の照合に代えて、動作確認を済ませてから提出前に1回起動する。
-計画に検証の Task があればその結果を使い、無ければ変えた振る舞いを代表する1件を隔離環境で動かす。
+エージェント定義とスキルの側は、動作確認を済ませてから提出前に1回確認する。
+混ざった PR は分けず、固定した差分をファイルで分けて、コードの側だけを `/interrogate` と Spec の照合にかける。
+コード側の往復を終えた後に、エージェント定義とスキルの側を準拠確認する。
+計画に検証の Task があればその結果を使い、無ければ実装者が変えた振る舞いを代表する1件を隔離環境で動かす。
 定義は [`best-practice-reviewer.md`](../omp/content/agents/best-practice-reviewer.md) にあり、`spec-conformance-reviewer` と同じ `review-spec` ロールを参照する。
 
 ### ロールの解決
