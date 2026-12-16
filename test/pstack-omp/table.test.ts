@@ -106,7 +106,7 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
 
     expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "tools"]);
     expect(frontmatter).toMatchObject({ name: "best-practice-reviewer", model: "@review-spec" });
-    expect(tools.sort()).toEqual(["bash", "glob", "grep", "read"]);
+    expect(tools.sort()).toEqual(["glob", "grep", "read"]);
   });
 
   test("issue-retro は役割 plan のモデルと thinking-level high で動き、issue-retro-reader だけを起動でき、tools を持たない", () => {
@@ -137,7 +137,7 @@ const SIZE_LIMITS: Record<string, number> = {
   "issue-implementer": 24470,
   "task-implementer": 2481,
   "spec-conformance-reviewer": 2431,
-  "best-practice-reviewer": 2620,
+  "best-practice-reviewer": 2672,
   "interrogate-reviewer": 1978,
   "spec-planner": 19880,
   "spec-consultant": 1426,

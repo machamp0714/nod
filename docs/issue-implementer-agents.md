@@ -23,7 +23,7 @@ extensions:
 | `issue-implementer` | `"@task"` | `thinking-level: medium`、`spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer, best-practice-reviewer]` |
 | `task-implementer` | `"@implement-task"` | `tools: read, write, edit, bash, grep, glob, lsp, ast_edit`、`autoload-skills: tdd` |
 | `spec-conformance-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
-| `best-practice-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
+| `best-practice-reviewer` | `"@review-spec"` | `tools: read, grep, glob` |
 | `interrogate-reviewer` | `"@interrogate-unrouted"` | `tools: [interrogate_check_routes, read, grep, glob, bash, edit, write, lsp]` |
 
 frontmatter について、OMP の振る舞いで知っておくことは次のとおり。
@@ -106,7 +106,8 @@ Spec の照合が必要な回に、`issue-implementer` が新しく起動する�
 エージェント定義とスキルの側は、動作確認を済ませてから提出前に1回確認する。
 混ざった PR は分けず、固定した差分をファイルで分けて、コードの側だけを `/interrogate` と Spec の照合にかける。
 コード側の往復を終えた後に、エージェント定義とスキルの側を準拠確認する。
-計画に検証の Task があればその結果を使い、無ければ実装者が変えた振る舞いを代表する1件を隔離環境で動かす。
+agent 定義もスキルも変わらず、説明と定義のテストだけが変わった場合は、準拠確認の動作確認は「対象なし」とする。計画の検証 Task は省かない。
+agent 定義かスキルが変わった場合、計画に検証の Task があればその結果を使い、無ければ実装者が変えた振る舞いを代表する1件を隔離環境で動かす。
 定義は [`best-practice-reviewer.md`](../omp/content/agents/best-practice-reviewer.md) にあり、`spec-conformance-reviewer` と同じ `review-spec` ロールを参照する。
 
 ### ロールの解決
@@ -155,6 +156,10 @@ extensions:
 omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新しいディレクトリ> "<issue-implementer を task で起動する依頼>"
 ```
 
+共有スキルを OMP で確かめる場合は、一時オーバーレイの `skills.customDirectories` の先頭に `<作業ツリーの絶対パス>/skills` を置く。
+既に使うカスタムディレクトリがあればその後ろに残し、同じ設定で `omp skill list --json` の `filePath` が固定した作業ツリーにあることを確かめる。
+専用のメタデータは、それを読むハーネスを隔離して確認する。たとえば Codex の `agents/openai.yaml` の変更は、OMP がスキルを読めるだけでは確認できない。
+
 検証で動かす nod と git の置き場は、利用者のものと分ける。
 
 - nod は、verify-nod スキル（[`.omp/skills/verify-nod`](../.omp/skills/verify-nod/SKILL.md)）で作業ツリーのソースから隔離して起動する。エージェントは名前で `nod` を呼ぶので、その run の CLI を呼ぶ `nod` の shim を PATH の先頭に置く。PATH の `nod` は利用者の DB に書くためである。shim は、1行目を `#!/bin/sh` にし、run を `launch` した作業ツリーの補助スクリプトを絶対パスで書いた `exec <作業ツリーの絶対パス>/.omp/skills/verify-nod/scripts/verify-nod.ts cli <runId> -- "$@"` を続けた実行可能なファイルで、どのディレクトリから呼んでも動く。`cli` は呼んだ場所によらず run の `repo` を cwd にして nod を実行するので、`-w` を省いた Workspace はいつも `launch` が登録した run の Workspace になる。`runId` は `VERIFY_NOD_ROOT` の下で探すので、`launch` のときと違う値の環境から呼ぶなら `runDir` の絶対パスを書く。shim の書き手は `cli --actor` で決まり（省くと `verify-nod`）、エージェント環境からの自動の判定は確かめられない。
@@ -182,7 +187,7 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - 子の `task-implementer` のコミット・push・nod の操作・外部への書き込みも、担当の定義の本文と `issue-implementer` が渡す依頼の本文の指示で禁じるだけである。担当は bash を持つので、技術的には `git push` や `nod` を実行できる。
 - レビュー担当（`interrogate-reviewer`）も、push・PR・外部への書き込みを定義の指示で禁じる。担当ごとの worktree は書き込み先を分けるもので、権限を分けるものではない。
 - 子の担当が agent を起動しないことも、定義の指示で禁じるだけである。`task` を持たなくても bash から `omp` などを実行して起動できるので、セッションの記録の `task` の起動だけを見ても気づけない。
-- `spec-conformance-reviewer` と `best-practice-reviewer` の、ファイルの変更、git の状態の変更、push、PR、nod の操作、外部への書き込みの禁止も、定義の本文の指示である。`tools` を閲覧用に限り `spawns` を書かないが、担当は bash を持ち、OMP が拡張のツールを足すこともあるので、読み取りしかできないことは仕組みでは保証していない。
+- `spec-conformance-reviewer` と `best-practice-reviewer` は、ファイルの変更、git の状態の変更、push、PR、nod の操作、外部への書き込みを定義の本文で禁じる。準拠確認の担当には bash を渡さないが、Spec の担当には閲覧用に渡している。OMP は拡張のツールを足すこともあるので、定義だけでは読み取りしかできないことを保証しない。
 - OMP の agent 定義は deny を持てず、deny はプロセスの設定で効く（ソースで確認）。利用者の設定に deny が無いことは確かめた。
 - task で起動した子に親のセッションの deny がそのまま効くことは推測で、確かめていない。
 - 禁止操作を仕組みで止めることは NOD-173 で扱う。
