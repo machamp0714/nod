@@ -16,13 +16,14 @@ extensions:
 
 同じ名前の定義が利用者の置き場 `~/.omp/agent/agents/` にあると、そちらが `extensions` の置き場の定義より先に使われる。利用者の置き場に、この置き場と同じ名前の定義を置かない。
 
-各定義の frontmatter は次のとおり。`test/pstack-omp/table.test.ts` が、`interrogate-reviewer` を除く3つの定義の値の一部を固定している（固定している値は[仕組み](#仕組み)）。
+各定義の frontmatter は次のとおり。`test/pstack-omp/table.test.ts` が、`interrogate-reviewer` を除く4つの定義の値の一部を固定している（固定している値は[仕組み](#仕組み)）。
 
 | 定義名 | `model` | そのほかのキー |
 |---|---|---|
 | `issue-implementer` | `"@task"` | `thinking-level: medium`、`spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer]` |
 | `task-implementer` | `"@implement-task"` | `tools: read, write, edit, bash, grep, glob, lsp, ast_edit`、`autoload-skills: tdd` |
 | `spec-conformance-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
+| `best-practice-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
 | `interrogate-reviewer` | `"@interrogate-unrouted"` | `tools: [interrogate_check_routes, read, grep, glob, bash, edit, write, lsp]` |
 
 frontmatter について、OMP の振る舞いで知っておくことは次のとおり。
@@ -54,6 +55,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 | `task-implementer` | `issue-implementer` が任せた Task か指摘を1つ、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
 | `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動される3体のレビュー担当 | `/interrogate` の専用ロール3つ |
 | `spec-conformance-reviewer` | 仕上げのレビューの回ごとに、PR 全体を Issue 本文・仕様・計画と照らす Spec の担当 | `@review-spec` |
+| `best-practice-reviewer` | エージェント定義とスキルの側の変更を、ベストプラクティスに照らして1回確認する担当 | `@review-spec` |
 
 ### issue-implementer
 
@@ -93,6 +95,12 @@ modelRoles:
 - 設定の値だけでは担当の実際のモデルを保証できない（[ロールの解決](#ロールの解決)）ので、実際のモデルは回ごとの指摘の一覧の記録で確かめる。
 - `spawns` を書かず、`tools` に `task` と `eval` を含めないのは、上流で、サブエージェントが `/code-review` を再び呼んで agent が増える不具合が知られているためでもある。
 
+### best-practice-reviewer
+
+公式の指針、字数の上限、説明と定義の一致、動作確認の記録を確認する。
+要求の充足を照合する担当ではないため、Issue 本文や仕様、計画は渡さない。
+定義は [`best-practice-reviewer.md`](../omp/content/agents/best-practice-reviewer.md) にあり、`spec-conformance-reviewer` と同じ `review-spec` ロールを参照する。
+
 ### ロールの解決
 
 各定義の `model` が参照するロールの値は、利用者が `~/.omp/agent/config.yml` の `modelRoles` で設定し、OMP が起動のたびに解決する。
@@ -100,7 +108,7 @@ modelRoles:
 - ロールの解決には、`task.agentModelOverrides` などエージェント別の上書き（定義の `model` より優先される）、ロールが解決できないときの親モデルへのフォールバック、認証失敗時の親セッションのモデルへのフォールバック、拡張のフックによる置き換え（`interrogate-reviewer` のロールの差し替えなど）が関わる。そのため、ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある。
 - これとは別に、OMP 18.18.8 では、`retry.modelFallback` が有効（既定）で `retry.fallbackChains` に切り替え先の鎖があると、provider のエラーのあとの再試行で別モデルへ切り替わる。`default` の鎖は、自分の鎖を持たないロールにも及ぶ。認証が無いときの親モデルへのフォールバックは、`retry.modelFallback` を無効にしても止まらない。
 - 設定だけでは、各実行が意図したモデルで動いたとは保証できない。担当が申告するモデルは実際のモデルの証明ではないので、実際に使われたモデルは担当のセッションの記録で確かめる。
-- ロール `review-spec` は `spec-conformance-reviewer` が使うので、`modelRoles` から消さずに残す。
+- ロール `review-spec` は `spec-conformance-reviewer` と `best-practice-reviewer` が共有する。`modelRoles` から消さずに残す。
 
 ## 仕組み
 
@@ -108,8 +116,8 @@ modelRoles:
 
 - **`/interrogate` のルートの拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `interrogate_check_routes` は、3つの専用ロールの値を読み、値が `provider/model:effort` の形か、OMP がそのモデルにそのとおり解決できるか、そのモデルが指定の effort を扱えるかを返す。`interrogate-reviewer` は最初にこれを呼び、問題があればレビューを始めない（これは定義の指示）。フック `before_subagent_spawn` は、`interrogate-reviewer` の起動のたびに、起動の名前に対応するロールのモデルを割り当てる。名前が3つのどれでもないときと、ロールに問題があるときは、起動を止める。
 - **frontmatter の `spawns`**: `issue-implementer` が `task` で起動できる担当は `spawns` の3つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので `task` では agent を起動できないが、bash から `omp` を実行して agent を起動することは止めない（[残る危険](#残る危険)）。
-- **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`task-implementer` はキーの集合と `name`・`model`、`autoload-skills` に `tdd` を含むこと、`tools` に `task` と `eval` を含まないことを、`spec-conformance-reviewer` はキーの集合と `name`・`model`・`tools` の集合を固定している。`task-implementer` の `tools` のそのほかの値と、`interrogate-reviewer` の frontmatter は固定していない。
-- **定義の字数の上限のテスト**: 対象の定義（`issue-implementer`・`task-implementer`・`spec-conformance-reviewer`・`interrogate-reviewer`）ごとに字数の上限をテストで置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。
+- **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`task-implementer` はキーの集合と `name`・`model`、`autoload-skills` に `tdd` を含むこと、`tools` に `task` と `eval` を含まないことを固定している。`spec-conformance-reviewer` と `best-practice-reviewer` はキーの集合と `name`・`model`・`tools` の集合を固定している。`task-implementer` の `tools` のそのほかの値と、`interrogate-reviewer` の frontmatter は固定していない。
+- **定義の字数の上限のテスト**: 対象の定義（`issue-implementer`、`task-implementer`、`spec-conformance-reviewer`、`best-practice-reviewer`、`interrogate-reviewer`）ごとに字数の上限をテストで置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。
 - **nod の CLI の検査**:
   - `nod issue log` は、作業ログの種類（`progress`・`plan`・`rationale`・`command`・`test`・`blocker`）以外と、4000 字を超える本文と、既知の形の秘密値（GitHub のトークンなど）を含む本文を拒む。
   - `nod issue start` は、仕様判定の未完了（Workspace で有効で、`suspended` でも `recordOnly` でもないとき）、未回答の確認依頼、未完了のブロック元、Triage、完了か取り消し済みの Issue を拒む。`needs-spec` のラベルと、今のブランチがデフォルトのブランチであることは拒まない。この2つで止まるのは定義の指示による。
@@ -165,8 +173,8 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - 指示を受けたことと、できないことは別である。マージ・force push・ブランチの削除や、外部への書き込みは、技術的には実行できる。
 - 子の `task-implementer` のコミット・push・nod の操作・外部への書き込みも、担当の定義の本文と `issue-implementer` が渡す依頼の本文の指示で禁じるだけである。担当は bash を持つので、技術的には `git push` や `nod` を実行できる。
 - レビュー担当（`interrogate-reviewer`）も、push・PR・外部への書き込みを定義の指示で禁じる。担当ごとの worktree は書き込み先を分けるもので、権限を分けるものではない。
-- 子の担当（`task-implementer`・`spec-conformance-reviewer`・`interrogate-reviewer`）が agent を起動しないことも、定義の指示で禁じるだけである。`task` を持たなくても bash から `omp` などを実行して起動できるので、セッションの記録の `task` の起動だけを見ても気づけない。
-- Spec の担当 `spec-conformance-reviewer` の、ファイルの変更・git の状態の変更・push・PR・nod の操作・外部への書き込みの禁止も、定義の本文の指示である。`tools` を読むためのツールに限り `spawns` を書かないが、担当は bash を持ち、OMP が拡張のツールを足すこともあるので、読み取りしかできないことは仕組みでは保証していない。
+- 子の担当が agent を起動しないことも、定義の指示で禁じるだけである。`task` を持たなくても bash から `omp` などを実行して起動できるので、セッションの記録の `task` の起動だけを見ても気づけない。
+- `spec-conformance-reviewer` と `best-practice-reviewer` の、ファイルの変更、git の状態の変更、push、PR、nod の操作、外部への書き込みの禁止も、定義の本文の指示である。`tools` を閲覧用に限り `spawns` を書かないが、担当は bash を持ち、OMP が拡張のツールを足すこともあるので、読み取りしかできないことは仕組みでは保証していない。
 - OMP の agent 定義は deny を持てず、deny はプロセスの設定で効く（ソースで確認）。利用者の設定に deny が無いことは確かめた。
 - task で起動した子に親のセッションの deny がそのまま効くことは推測で、確かめていない。
 - 禁止操作を仕組みで止めることは NOD-173 で扱う。
