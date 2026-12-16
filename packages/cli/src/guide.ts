@@ -77,7 +77,7 @@ Workspace の自動判定は既定 OFF で、\`nod workspace spec-assessment\` �
 \`suspended\` による制限解除と、初回判定完了後の \`recordOnly\` の再評価は、履歴上の未完了・失敗で着手を妨げない。LLM が設定を OFF にして制限を回避しない。
 needs-spec があれば実装を始めず、\`nod issue start\` もしない。対象の Issue ID を添えて OMP の agent \`spec-planner\` に仕様づくりを引き渡す。\`spec-planner\` は仕様書を作って同じ Issue に添付し、承認後に計画を作る。\`spec-planner\` を起動できないセッションでは、Issue ID を添えて mado に仕様づくりを依頼する。初回判定後のラベル管理は原則として人間が行う。needs-spec は仕様書の作成・添付を確かめるまで外さない。\`spec-planner\` は仕様書の作成・添付を確かめてから \`nod issue update <id> --remove-label needs-spec\` で外す。本文変更や仕様 Document の添付だけではシステムによる自動更新・解除は行わない。
 needs-spec がなく判定完了済みか対象外・制限解除済みなら、独立した仕様書・計画書・事前の計画づくりは必須にしない。既存 spec・plan は使い、なければ本文の要求と完了条件を正本に必要な軽い Task・Step だけを記録する。
-仕様書がなくても Spec の照合は行う。\`issue-implementer\` が \`spec-conformance-reviewer\` に委ねる照合は、仕様書が無ければ Issue 本文と計画で照合する。見出しやチェックボックスがないことだけで仕様不足と決めない。
+要求も変更も agents・skills の側だけなら Spec の担当を起動せず、Spec の照合が必要な経路では仕様書がなくても照合する。\`issue-implementer\` が \`spec-conformance-reviewer\` に委ねる照合は、仕様書が無ければ Issue 本文と計画で照合する。見出しやチェックボックスがないことだけで仕様不足と決めない。
 
 ## 追加指示を受け取る
 
