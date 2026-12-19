@@ -17,7 +17,8 @@ Ompでは、**agent**に役割ごとの指示と使用できるツールを定�
 agentからroleを参照する仕組みになっているため、作業手順や指示を保ったまま、割り当てるモデルだけを切り替えることができます。
 たとえば、Issueを実装するagentは`@task`を、Taskごとに実装する担当のagentは`@implement-task`を、仕様の充足を照合する担当のagentは`@review-spec`を参照して、それぞれの特性に合ったモデルをあらかじめ割り当てて運用します。
 仕上げのレビューの`/interrogate`は、レビュー担当にそれぞれの専用ロールを割り当てます（[pstackをOMPで使う](#pstack-を-omp-で使う移行中)）。
-初回とPR全体の再レビューは3体で、往復やCIの修正のあとの差分の再レビューは InterrogateAstra の1体で行います（[interrogate-reviewer](issue-implementer-agents.md#interrogate-reviewer)）。
+初回のレビューは、変更が重要な箇所（お金、認証・認可、プロジェクトのコア、既存のデータの消失・破壊）に触れれば3体で行い、触れなければ`/interrogate`を省いて`spec-conformance-reviewer`の照合だけで行います。要求の変更によるPR全体の再レビューも同じ判定をやり直して3体か0体、往復やCIの修正のあとの差分の再レビューは InterrogateAstra の1体です。
+プロジェクトのコアは、リポジトリの`CLAUDE.md`か`AGENTS.md`の「レビューで重要な箇所」の節で宣言でき、宣言があればそこに書いた範囲だけがコアになります。この節を変えるPRは3体でレビューします（[interrogate-reviewer](issue-implementer-agents.md#interrogate-reviewer)）。
 ロールの値がどう解決されるかは、[ロールの解決](issue-implementer-agents.md#ロールの解決)を参照してください。
 仕様と計画を作るagent（`spec-planner`）と照会役のagent（`spec-consultant`）、照会用のrole（`@spec-consult`）の配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)を参照してください。
 決定のマップを作るagent（`wayfinder`）の配置は[決定のマップを作るエージェントの配置](wayfinder-agents.md)を参照してください。
