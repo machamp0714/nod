@@ -3,7 +3,7 @@
 nod の Issue の実装は、OMP の agent `issue-implementer` が進める。着手の条件を確かめて着手し、Task ごとに実装してコミットし、nod に記録し、仕上げでレビューして、最終成果物として PR を作る。
 この文書は運用者向けに、定義の置き場、起動の仕方と渡すもの、担当とロール、決まりを確かめている仕組み、作業ツリーの定義の確かめ方、指示だけで守らせている残る危険をまとめる。決まりの中身（着手の条件、Task ごとの実装と記録、止まり方、仕上げのレビュー・指摘への対応・提出・CI、禁止操作）の正本は [`omp/content/agents/`](../omp/content/agents/) の定義で、この文書には書き写さない。
 
-出典は NOD-170 の仕様（Document 2010。着手と実装）、NOD-155 の仕様（レビューから CI の確認まで）、NOD-195 の仕様（Document 2235。Spec の照合）、NOD-240 の仕様（Document 2445。原因の系統と設計の見直しへの切り替え）、NOD-308 の仕様（Document 2886。`/interrogate` の指摘の merge-base との比較と起票）、NOD-331 の仕様（Document 2903。定義の決まりを3種に絞って書き直し、字数に上限を置いた）、NOD-374 の仕様（Document 3119。PR のタイトルと本文を `create-pr` に従わせる）である。
+出典は NOD-170 の仕様（Document 2010。着手と実装）、NOD-155 の仕様（レビューから CI の確認まで）、NOD-195 の仕様（Document 2235。Spec の照合）、NOD-240 の仕様（Document 2445。原因の系統と設計の見直しへの切り替え）、NOD-308 の仕様（Document 2886。`/interrogate` の指摘の merge-base との比較と起票）、NOD-331 の仕様（Document 2903。定義の決まりを3種に絞って書き直し、字数に上限を置いた）、NOD-374 の仕様（Document 3119。PR のタイトルと本文を `create-pr` に従わせる）、NOD-376 の仕様（Document 3143。回の種類と変更箇所の重要度で `/interrogate` の担当の数を決める）である。
 
 ## 置き場
 
@@ -53,7 +53,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 |---|---|---|
 | `issue-implementer` | 着手して Task ごとに実装・コミットし、nod に記録し、仕上げでレビューして PR を作る主担当 | `@task` |
 | `task-implementer` | `issue-implementer` が任せた Task か指摘を1つ、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
-| `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動される3体のレビュー担当 | `/interrogate` の専用ロール3つ |
+| `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動されるレビュー担当（回の種類で3体か1体） | `/interrogate` の専用ロール3つ |
 | `spec-conformance-reviewer` | 仕上げで、固定した PR の範囲を Issue 本文、仕様、計画と照らす Spec の担当 | `@review-spec` |
 | `best-practice-reviewer` | エージェント定義とスキルの側の変更を、ベストプラクティスに照らして1回確認する担当 | `@review-spec` |
 
@@ -83,7 +83,17 @@ modelRoles:
 
 ### interrogate-reviewer
 
-`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の3つの名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)にある。
+`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)にある。
+
+レビューの回ごとに起動する担当の数は、回の種類で決まる。Spec の照合（`spec-conformance-reviewer` の1体）は、どの回でも PR 全体を対象に行う。起動した担当の名前と数は、指摘の一覧の回の節に残る。
+
+| 回の種類 | 起動する `/interrogate` の担当 |
+|---|---|
+| 初回（merge-base から head まで） | 3体 |
+| 要求の変更による PR 全体の再レビュー | 3体 |
+| 要求が変わらない差分の再レビュー（自動の往復・人の依頼の往復・CI の修正のあと） | InterrogateAstra（ロール `interrogate-astra`）の1体だけ |
+
+- 1体の回も、`interrogate_check_routes` の事前確認は3つのロールすべてに求める。InterrogateAstra が使えないときは、ほかの担当に振り替えずに止まる。
 
 定義の `model` の `@interrogate-unrouted` は、拡張が起動のたびに名前に応じたロールへ差し替える（[仕組み](#仕組み)）。ロールが未設定か、設定した `provider/model:effort` を OMP がそのとおりに解決できなければ、拡張が起動を止める。拡張が読み込まれていないときは差し替えも止めることも起きず、担当は定義の指示で、レビューを始めずに `extensions` の登録を親に求めて止まる。
 
