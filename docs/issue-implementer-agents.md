@@ -3,7 +3,7 @@
 nod の Issue の実装は、OMP の agent `issue-implementer` が進める。着手の条件を確かめて着手し、Task ごとに実装してコミットし、nod に記録し、仕上げでレビューして、最終成果物として PR を作る。
 この文書は運用者向けに、定義の置き場、起動の仕方と渡すもの、担当とロール、決まりを確かめている仕組み、作業ツリーの定義の確かめ方、指示だけで守らせている残る危険をまとめる。決まりの中身（着手の条件、Task ごとの実装と記録、止まり方、仕上げのレビュー・指摘への対応・提出・CI、禁止操作）の正本は [`omp/content/agents/`](../omp/content/agents/) の定義で、この文書には書き写さない。
 
-出典は NOD-170 の仕様（Document 2010。着手と実装）、NOD-155 の仕様（レビューから CI の確認まで）、NOD-195 の仕様（Document 2235。Spec の照合）、NOD-240 の仕様（Document 2445。原因の系統と設計の見直しへの切り替え）、NOD-308 の仕様（Document 2886。`/interrogate` の指摘の merge-base との比較と起票）、NOD-331 の仕様（Document 2903。定義の決まりを3種に絞って書き直し、字数に上限を置いた）、NOD-374 の仕様（Document 3119。PR のタイトルと本文を `create-pr` に従わせる）である。
+出典は NOD-170 の仕様（Document 2010。着手と実装）、NOD-155 の仕様（レビューから CI の確認まで）、NOD-195 の仕様（Document 2235。Spec の照合）、NOD-240 の仕様（Document 2445。原因の系統と設計の見直しへの切り替え）、NOD-308 の仕様（Document 2886。`/interrogate` の指摘の merge-base との比較と起票）、NOD-331 の仕様（Document 2903。定義の決まりを3種に絞って書き直し、字数に上限を置いた）、NOD-374 の仕様（Document 3119。PR のタイトルと本文を `create-pr` に従わせる）、NOD-376 の仕様（Document 3143。回の種類と変更箇所の重要度で `/interrogate` の担当の数を決める）である。
 
 ## 置き場
 
@@ -53,7 +53,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 |---|---|---|
 | `issue-implementer` | 着手して Task ごとに実装・コミットし、nod に記録し、仕上げでレビューして PR を作る主担当 | `@task` |
 | `task-implementer` | `issue-implementer` が任せた Task か指摘を1つ、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
-| `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動される3体のレビュー担当 | `/interrogate` の専用ロール3つ |
+| `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動されるレビュー担当（回の種類と変更箇所の重要度で0〜3体） | `/interrogate` の専用ロール3つ |
 | `spec-conformance-reviewer` | 仕上げで、固定した PR の範囲を Issue 本文、仕様、計画と照らす Spec の担当 | `@review-spec` |
 | `best-practice-reviewer` | エージェント定義とスキルの側の変更を、ベストプラクティスに照らして1回確認する担当 | `@review-spec` |
 
@@ -83,7 +83,26 @@ modelRoles:
 
 ### interrogate-reviewer
 
-`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の3つの名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)にある。
+`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)にある。
+
+レビューの回ごとに起動する担当の数は、回の種類で決まる。Spec の照合（`spec-conformance-reviewer` の1体）は、どの回でも PR 全体を対象に行う。起動した担当の名前と数は、指摘の一覧の回の節に残る。
+
+| 回の種類 | 起動する `/interrogate` の担当 |
+|---|---|
+| 初回（merge-base から head まで） | 変更が重要な箇所に触れれば3体。触れなければ起動せず、Spec の照合だけで回を完了にする |
+| 要求の変更による PR 全体の再レビュー | 初回と同じ判定を、今の要求と今の範囲でやり直す（3体か0体） |
+| 要求が変わらない差分の再レビュー（自動の往復・人の依頼の往復・CI の修正のあと） | InterrogateAstra（ロール `interrogate-astra`）の1体だけ。初回が0体だった Issue でも同じ |
+
+- 重要な箇所は、お金（請求・課金・決済・料金の計算）、認証・認可（ログイン・権限・トークンや秘密値の扱い）、プロジェクトのコア、既存のデータの消失・破壊につながる変更である。判定は `issue-implementer` が固定した差分と要求から行い、判断がつかなければ重要とする。選んだ経路と判定の根拠も、指摘の一覧の回の節に残る。
+- 1体の回も、`interrogate_check_routes` の事前確認は3つのロールすべてに求める。InterrogateAstra が使えないときは、ほかの担当に振り替えずに止まる。
+- プロジェクトのコアは、リポジトリの `CLAUDE.md` か `AGENTS.md` に見出しが「レビューで重要な箇所」の節を置いて宣言できる。宣言があれば、コアはそこに書いた範囲だけになる（両方のファイルにあれば、どちらかに書いた範囲）。宣言が無ければ、`issue-implementer` が要求とリポジトリの文書と差分から判断する。お金・認証認可・データの消失・破壊は、宣言によらず重要とする。この節を足す・変える・消す PR は、初回（と要求の変更による PR 全体の再レビュー）を3体で行う。宣言の書き方の例（このリポジトリには宣言を置いていない）:
+
+```markdown
+## レビューで重要な箇所
+
+- `packages/core/src/ops/` の Issue の状態の遷移
+- 着手の条件の判定（`nod issue start`）
+```
 
 定義の `model` の `@interrogate-unrouted` は、拡張が起動のたびに名前に応じたロールへ差し替える（[仕組み](#仕組み)）。ロールが未設定か、設定した `provider/model:effort` を OMP がそのとおりに解決できなければ、拡張が起動を止める。拡張が読み込まれていないときは差し替えも止めることも起きず、担当は定義の指示で、レビューを始めずに `extensions` の登録を親に求めて止まる。
 
@@ -206,5 +225,6 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - 原因の系統の判定は `issue-implementer` の判断に頼るので、同じ系統とするか別の系統とするかが揺れることがある。同じとする理由は指摘の一覧に残るので、あとから確かめられる。
 - 1つの系統への個別の修正を、オーナーの判断を経ずに続けるのは1往復までとすることで、切り替えが早すぎたり遅すぎたりしないかは、実績で測っていない（未実測）。
 - `/interrogate` の指摘の merge-base との比較と、経路の新設の判定も `issue-implementer` の判断による。
+- 変更箇所の重要度の判定（とくに「レビューで重要な箇所」の宣言が無いリポジトリのコア）も `issue-implementer` の判断による。重要でないと判定した初回は `/interrogate` を行わないので、その判定の誤りは Spec の照合でしか補えない。判定の根拠は指摘の一覧に残るので、あとから確かめられる。
 - Task を `task-implementer` に任せるかは `issue-implementer` が決める。自分で実装したときは、実装した担当と、差分を確かめて Step の完了とコミットと記録を決める担当が同じになる。また、`task-implementer` は `autoload-skills` で上流の `tdd` を読むが、`issue-implementer` が自分で実装するときに読むことは定義の指示だけによる。
 - 字数の上限は、決まりが増えたことを差分に出すだけで、残した決まりが守られることも、上限に収めた定義の品質も保証しない。
