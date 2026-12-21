@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as core from "@nod/core";
+import { prepareSprint, acceptPreparedSprint, sprintTestClock } from "../../core/test/fixtures/sprint-start";
 import { makeRepo, registerRepo, runNod, tempDb } from "./helpers";
 
 function setup() {
@@ -94,9 +96,12 @@ test("CLI のテキストと Activity の起票の行に要否だけが出て、
   const multilineShow = await run(["issue", "show", "API-2"]);
   expect(multilineShow.stdout).toContain("起票時の仕様要否: 要らない（理由: 一行目 二行目\ufffd[31m）  書き手: mado");
   expect((await run(["issue", "show", "API-2", "--json"])).json.specDecision.reason).toBe("一行目\n二行目\u001b[31m");
+  // 書き手の改行も同じく行全体で畳む
+  const actorLines = await run(["issue", "create", "書き手", "--needs-spec"], "Alex\nChen");
+  expect(actorLines.stdout).toContain("起票時の仕様要否: 要る  書き手: Alex Chen  日時: ");
 
   await run(["issue", "create", "指定なし", "--requested"], "mado");
-  const plain = (await run(["issue", "show", "API-3"])).stdout.split("\n").find(l => l.includes("起票した"))!;
+  const plain = (await run(["issue", "show", "API-4"])).stdout.split("\n").find(l => l.includes("起票した"))!;
   expect(plain).toContain("mado が me の依頼で起票した（状態: Todo）");
   expect(plain).not.toContain("仕様:");
 });
@@ -135,4 +140,21 @@ test("指定済みの Issue へのあとの assess は記録のみで、jev が 
     expect(assessed.json.labels).not.toContain("needs-spec");
     expect(assessed.json.specDecision).toEqual(issue.specDecision);
   }
+});
+
+test("CLI で要否を指定した Issue は、明示の判定が失敗しても Sprint の実行可否で止まらない", async () => {
+  const { db: path, run } = setup();
+  await run(["workspace", "spec-assessment", "set", "on"]);
+  const decided = (await run(["issue", "create", "採択する", "--requested", "--no-needs-spec", "--json"])).json;
+  const unspecified = (await run(["issue", "create", "指定なし", "--requested", "--json"])).json;
+  expect((await run(["issue", "assess", decided.id, "--json"])).json.specAssessment).toMatchObject({ status: "failed", recordOnly: true });
+  const db = core.openDb(path);
+  const me = { db, actor: "me" }, llm = { db, actor: "codex" };
+  const prepared = prepareSprint(me, "API", [decided.id, unspecified.id]);
+  const ready = acceptPreparedSprint(me, prepared);
+  const sprint = core.activateSprint(me, ready.sprint.id, { expectedVersion: ready.sprint.version, requestKey: "開始" }, sprintTestClock);
+  const check = (index: number) => core.getSprintIssueEligibility(llm, sprint.id, prepared.items[index]!.id, sprintTestClock);
+  expect(check(0)).toMatchObject({ eligible: true, reason: null });
+  expect(check(1)).toMatchObject({ eligible: false, reason: { code: "SPEC_ASSESSMENT_REQUIRED" } });
+  db.close();
 });

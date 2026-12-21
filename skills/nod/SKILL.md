@@ -23,7 +23,7 @@ description: >-
 書き手は `NOD_ACTOR` → `OMPCODE=1`（omp）→ `CLAUDECODE=1`（claude-code）→ `CODEX_THREAD_ID`（codex）→ me の順で決まる。
 明示指定が必要なら `NOD_ACTOR` を使う。未設定でも書き込みは止まらず、書き手は記録用で操作の許可や人の承認の証明には使わない。
 CLI 起票は既定 Triage、利用者の依頼に `--requested` を付けると Todo。Web 起票、複製、定期 Issue は Todo に入る。
-起票するときに仕様の要否を決められるなら `--needs-spec`（要る）か `--no-needs-spec`（要らない）で指定し、判断が分かれるときは `--spec-reason "<理由>"` を付ける。指定すると jev を呼ばず、省くと Workspace の設定どおり jev が判定する。
+起票するときに仕様の要否を決められるなら `--needs-spec`（要る。起票時の `-l needs-spec` も同じ）か `--no-needs-spec`（要らない）で指定し、判断が分かれるときは `--spec-reason "<理由>"` を付ける。指定すると jev を呼ばず、省くと Workspace の設定どおり jev が判定する。
 戻せない CLI 削除と公開の結果不明の解除には `--yes` が必要。公開は `--yes` があれば非対話でも送れ、なければ TTY で [y/N]、非対話では NOT_INTERACTIVE で止まる。
 通知、購読、リマインダーは me の分を対象にし、操作者を別に記録する。`nod notification history` で操作履歴を読む。
 

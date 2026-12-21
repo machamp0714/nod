@@ -147,10 +147,10 @@ nod issue ask API-12 -- "--force を外してよいか"
 作業中に別の不具合や追加の作業を見つけたら、自分で着手せずに起票する。
 
 \`\`\`sh
-nod issue create "<タイトル>" [-d "<説明>" | --template <名前>] [--project <名前>] [--parent <id>] [--discovered-from <id>] [--requested] [-p <優先度>] [--estimate 1-100] [--due YYYY-MM-DD] [-l <label>] [--needs-spec | --no-needs-spec [--spec-reason "<理由>"]]
+nod issue create "<タイトル>" [-d "<説明>" | --template <名前>] [--project <名前>] [--parent <id>] [--discovered-from <id>] [--requested] [-p <優先度>] [--estimate 1-100] [--due YYYY-MM-DD] [-l <label>] [--needs-spec | --no-needs-spec] [--spec-reason "<理由>"]
 \`\`\`
 
-起票するときに仕様が要るかを決められるなら、\`--needs-spec\`（要る。needs-spec を付ける）か \`--no-needs-spec\`（要らない）で指定する。判断が分かれるときは \`--spec-reason "<理由>"\` で理由も残す。\`--template\` とも一緒に使える。起票時の \`-l needs-spec\` も「要る」の指定になる。
+起票するときに仕様が要るかを決められるなら、\`--needs-spec\`（要る。needs-spec を付ける）か \`--no-needs-spec\`（要らない）で指定する。判断が分かれるときは \`--spec-reason "<理由>"\` で理由も残す。\`--template\` とも一緒に使える。起票時の \`-l needs-spec\` も「要る」の指定になり、\`-l needs-spec --spec-reason "<理由>"\` は理由付きの「要る」になる。
 指定すると、Workspace の自動判定が有効でも jev を呼ばず、判定待ちで着手が止まらない。要否・理由・書き手・日時は \`specDecision\` に残る。起票したあとで要否を変えるときは \`nod issue update <id> --add-label|--remove-label needs-spec\` を使う（起票時の記録は変わらない）。
 省くと今までどおり Workspace の設定に従い、有効なら jev が本文で判定する。\`--needs-spec\` と \`--no-needs-spec\`、\`--no-needs-spec\` と \`-l needs-spec\` の同時指定と、要否なしの \`--spec-reason\` だけの指定は起票せずにエラーになる。
 

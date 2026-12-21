@@ -79,4 +79,6 @@ test("手引きの起票の節は、仕様の要否の指定の書き方と、�
   expect(section).toMatch(/決められるなら.*--needs-spec.*--no-needs-spec.*で指定する/);
   expect(section).toMatch(/指定すると.*jev を呼ばず/);
   expect(section).toMatch(/省くと今までどおり Workspace の設定に従い/);
+  expect(section).toContain('[--needs-spec | --no-needs-spec] [--spec-reason "<理由>"]');
+  expect(section).toContain('`-l needs-spec --spec-reason "<理由>"` は理由付きの「要る」になる');
 });
