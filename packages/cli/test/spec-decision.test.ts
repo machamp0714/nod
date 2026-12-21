@@ -1,0 +1,106 @@
+import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeRepo, registerRepo, runNod, tempDb } from "./helpers";
+
+function setup() {
+  const db = tempDb(), cwd = makeRepo();
+  registerRepo(db, cwd, "API");
+  const opts = { cwd, db, env: { TYPESAFE_API_KEY: "" } };
+  return { cwd, run: (args: string[], actor?: string) => runNod(args, { ...opts, ...(actor ? { actor } : {}) }) };
+}
+
+test("起票時に要らないと指定すると、有効な Workspace でも jev を呼ばずに記録し、着手できる", async () => {
+  const { run } = setup();
+  await run(["workspace", "spec-assessment", "set", "on"]);
+  const created = await run(["issue", "create", "要らない", "--requested", "--no-needs-spec", "--spec-reason", "手順書を1か所直すだけ", "--json"], "mado");
+  expect(created.exitCode).toBe(0);
+  expect(created.json).toMatchObject({ specAssessment: null, specDecision: { needsSpec: false, reason: "手順書を1か所直すだけ", actor: "mado" } });
+  expect(created.json.labels).not.toContain("needs-spec");
+  expect(Date.parse(created.json.specDecision.decidedAt)).not.toBeNaN();
+  expect((await run(["issue", "show", created.json.id, "--json"])).json.specDecision).toEqual(created.json.specDecision);
+  expect((await run(["issue", "next", "--json"], "codex")).json).toMatchObject({ id: created.json.id, status: "in_progress" });
+
+  const unspecified = await run(["issue", "create", "指定なし", "--requested", "--json"]);
+  expect(unspecified.json).toMatchObject({ specDecision: null, specAssessment: { status: "failed", failureKind: "missing_key" } });
+  expect((await run(["issue", "start", unspecified.json.id])).exitCode).not.toBe(0);
+});
+
+test("要ると指定する3つの書き方は、どれも needs-spec を付けて理由ごと記録し、jev を呼ばない", async () => {
+  const { cwd, run } = setup();
+  await run(["workspace", "spec-assessment", "set", "on"]);
+  writeFileSync(join(cwd, "template.md"), "## 目的");
+  expect((await run(["template", "add", "雛形", "--from", join(cwd, "template.md")])).exitCode).toBe(0);
+  const flag = await run(["issue", "create", "A", "--needs-spec", "--json"]);
+  const label = await run(["issue", "create", "B", "-l", "needs-spec", "--spec-reason", "設計の論点がある", "--json"]);
+  const template = await run(["issue", "create", "C", "--template", "雛形", "--needs-spec", "--json"]);
+  for (const r of [flag, label, template]) {
+    expect(r.exitCode).toBe(0);
+    expect(r.json.labels).toContain("needs-spec");
+    expect(r.json.specAssessment).toBeNull();
+    expect(r.json.specDecision.needsSpec).toBe(true);
+  }
+  expect(flag.json.specDecision.reason).toBeNull();
+  expect(label.json.specDecision.reason).toBe("設計の論点がある");
+  expect(template.json.description).toBe("## 目的");
+});
+
+test("食い違う指定と理由だけの指定は、起票せずにエラーになる", async () => {
+  const { run } = setup();
+  for (const args of [
+    ["--no-needs-spec", "-l", "needs-spec"],
+    ["--needs-spec", "--no-needs-spec"],
+    ["--no-needs-spec", "--needs-spec"],
+    ["--spec-reason", "理由"],
+  ]) {
+    const r = await run(["issue", "create", "食い違い", ...args, "--json"]);
+    expect(r.exitCode).not.toBe(0);
+    expect(r.json.error.code).toBe("INVALID_ARGS");
+  }
+  expect((await run(["issue", "list", "--json"])).json).toEqual([]);
+});
+
+test("自動判定が無効の Workspace でも指定を記録してラベルに反映し、無効中の assess は今までどおり拒む", async () => {
+  const { run } = setup();
+  const no = await run(["issue", "create", "無効で要らない", "--no-needs-spec", "--json"]);
+  const yes = await run(["issue", "create", "無効で要る", "--needs-spec", "--json"]);
+  expect(no.json).toMatchObject({ specAssessment: null, specDecision: { needsSpec: false, reason: null } });
+  expect(no.json.labels).not.toContain("needs-spec");
+  expect(yes.json.specDecision.needsSpec).toBe(true);
+  expect(yes.json.labels).toContain("needs-spec");
+  const assess = await run(["issue", "assess", no.json.id, "--json"]);
+  expect(assess.exitCode).not.toBe(0);
+  expect(assess.json.error).toMatchObject({ code: "INVALID_ARGS", message: "Workspace の自動仕様判定は無効です" });
+});
+
+test("CLI のテキストと Activity の起票の行に要否だけが出て、指定なしの起票の行は変わらない", async () => {
+  const { run } = setup();
+  const created = await run(["issue", "create", "テキスト確認", "--requested", "--no-needs-spec", "--spec-reason", "自明"], "mado");
+  expect(created.exitCode).toBe(0);
+  expect(created.stdout).toContain("起票時の仕様要否: 要らない（理由: 自明）  書き手: mado");
+  const shown = await run(["issue", "show", "API-1"]);
+  expect(shown.stdout).toContain("起票時の仕様要否: 要らない（理由: 自明）");
+  expect(shown.stdout).toContain("仕様判定: jev の判定は実行していません");
+  const createdLine = shown.stdout.split("\n").find(l => l.includes("起票した"))!;
+  expect(createdLine).toContain("mado が me の依頼で起票した（仕様: 要らない）");
+  expect(createdLine).not.toContain("自明");
+  const json = await run(["issue", "show", "API-1", "--json"]);
+  const event = json.json.activity.find((a: { type?: string }) => a.type === "created");
+  expect(event.data).toEqual({ status: "todo", requested_by: "me", needs_spec: false });
+
+  await run(["issue", "create", "指定なし", "--requested"], "mado");
+  const plain = (await run(["issue", "show", "API-2"])).stdout.split("\n").find(l => l.includes("起票した"))!;
+  expect(plain).toContain("mado が me の依頼で起票した（状態: Todo）");
+  expect(plain).not.toContain("仕様:");
+});
+
+test("複製は needs-spec を引き継ぐが起票時の要否は写さず、jev は Workspace の設定どおり動く", async () => {
+  const { run } = setup();
+  await run(["workspace", "spec-assessment", "set", "on"]);
+  const source = await run(["issue", "create", "元", "--needs-spec", "--json"]);
+  const copied = await run(["issue", "copy", source.json.id, "--json"]);
+  expect(copied.exitCode).toBe(0);
+  expect(copied.json.specDecision).toBeNull();
+  expect(copied.json.labels).toContain("needs-spec");
+  expect(copied.json.specAssessment).toMatchObject({ status: "failed", failureKind: "missing_key" });
+});

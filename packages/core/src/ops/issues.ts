@@ -33,7 +33,7 @@ import {
 import { branchNameFor } from "../branch-naming";
 import { setColumn } from "../mutate";
 import { readTriageProposalNotifications } from "../notify";
-import { type ActivityItem, type AgentInstruction, type Comment, type Issue, type IssueDetail, type RelationState, type RelationType, type Relations, type Status, STATUSES } from "../types";
+import { type ActivityItem, type AgentInstruction, type Comment, type Issue, type IssueDetail, type RelationState, type RelationType, type Relations, type SpecDecision, type Status, STATUSES } from "../types";
 import { resolveMilestone } from "./milestones";
 import { sprintIssueScope } from "./sprints";
 import type { SprintClock } from "../sprint-types";
@@ -86,6 +86,24 @@ export interface CreateIssueInput {
   labels?: string[];
   status?: Status; // 経路が選ぶ初期状態。省略時は Todo（CLI は Triage を明示）
   requested?: boolean; // me の依頼による起票。status より優先して Todo にし、依頼者を記録する
+  needsSpec?: boolean; // 起票者が決めた仕様の要否。labels の needs-spec も「要る」の指定として扱う。省くと Workspace の設定どおり jev が判定する
+  specReason?: string; // 要否を決めた理由（要否の指定が要る）
+}
+
+// 起票の入力から、起票者の仕様の要否の指定を読む。指定が無ければ null
+function specDecisionInput(input: CreateIssueInput): NewIssueRow["specDecision"] {
+  const labeled = (input.labels ?? []).includes("needs-spec");
+  if (input.needsSpec === false && labeled) {
+    throw new NodError("INVALID_ARGS", "--no-needs-spec と -l needs-spec は同時に指定できません。どちらか一方にしてください");
+  }
+  const needsSpec = input.needsSpec ?? (labeled ? true : undefined);
+  if (needsSpec === undefined) {
+    if (input.specReason !== undefined) {
+      throw new NodError("INVALID_ARGS", "--spec-reason は仕様の要否の指定（--needs-spec か --no-needs-spec）と一緒に指定してください");
+    }
+    return null;
+  }
+  return { needsSpec, reason: input.specReason === undefined ? null : requireText(input.specReason, "仕様の要否の理由（--spec-reason）") };
 }
 
 export function createIssue(ctx: OpCtx, input: CreateIssueInput): Issue {
@@ -103,6 +121,7 @@ export function createIssue(ctx: OpCtx, input: CreateIssueInput): Issue {
   if (input.milestoneRef !== undefined && !input.milestoneRef.trim()) {
     throw new NodError("INVALID_ARGS", "Milestone を指定してください。付けないときは --milestone を省きます（空文字で外せるのは更新だけです）");
   }
+  const specDecision = specDecisionInput(input);
   return tx(ctx.db, () => {
     const source = input.discoveredFromRef === undefined ? null : findIssueRow(ctx.db, requireText(input.discoveredFromRef, "起票元"));
     const parent = input.parentRef ? findWritableIssueRow(ctx.db, input.parentRef) : null;
@@ -120,8 +139,9 @@ export function createIssue(ctx: OpCtx, input: CreateIssueInput): Issue {
       parentId: parent?.id ?? null,
       projectId: project?.id ?? null,
       milestoneId: milestone?.id ?? null,
-      labels: input.labels ?? [],
+      labels: specDecision?.needsSpec ? [...(input.labels ?? []), "needs-spec"] : (input.labels ?? []),
       status: requested ? "todo" : (input.status ?? "todo"),
+      specDecision,
       origin: {
         ...(requested ? { requested_by: HUMAN_ACTOR } : {}),
         ...(source ? { discovered_from: formatIssueId(source.ws_key, source.number) } : {}),
@@ -145,6 +165,8 @@ export interface NewIssueRow {
   status: Status; // 呼び出し経路が選ぶ初期状態（取り込みでは取り込み元の状態）
   closeReason?: string | null; // done・canceled で作るときの完了・キャンセルの理由（取り込みだけが使う）
   origin: Record<string, string | number>; // created の event に残す由来（発見元、複製元、定期Issue）
+  // 起票者が起票時に決めた仕様の要否（CLI の起票だけが渡す）。渡すと jev の判定を準備せず、書き手と日時を添えて記録する
+  specDecision?: { needsSpec: boolean; reason: string | null } | null;
 }
 
 // 起票・複製・定期Issueで共通の行の追加。初期ステータスは呼び出し側が決め、呼び出し側の tx の中で使う
@@ -188,10 +210,15 @@ export function insertIssue(ctx: OpCtx, input: NewIssueRow): Issue {
   for (const label of new Set(input.labels)) {
     ctx.db.query("INSERT INTO issue_labels (issue_id, label) VALUES (?, ?)").run(id, label);
   }
-  if (!closed) prepareCreatedIssueAssessment(ctx, id, ws.id, input.description);
+  const decision = input.specDecision;
+  if (decision) {
+    const record: SpecDecision = { needsSpec: decision.needsSpec, reason: decision.reason, actor: ctx.actor, decidedAt: ts };
+    ctx.db.query("UPDATE issues SET spec_decision = ? WHERE id = ?").run(JSON.stringify(record), id);
+  } else if (!closed) prepareCreatedIssueAssessment(ctx, id, ws.id, input.description);
   recordEvent(ctx.db, id, ctx.actor, "created", {
     status,
     ...input.origin,
+    ...(decision ? { needs_spec: decision.needsSpec } : {}),
   });
   return toIssue(issueRowById(ctx.db, id));
 }

@@ -17,5 +17,6 @@ test("CLIの複製・定期・自動化は判定失敗でも作成済みIDと状
     const id = command === "recurring" ? result.json.items[0].issueId : result.json.recurring.items[0].issueId;
     const shown = await run(["issue", "show", id]);
     expect(shown.json.specAssessment).toMatchObject({ status: "failed", failureKind: "missing_key" });
+    expect(shown.json.specDecision).toBeNull();
   }
 });

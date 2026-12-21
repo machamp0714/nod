@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { setup, codeOf } from "./helpers";
-import { createIssue, getIssue, listIssues } from "../src/ops/issues";
+import { copyIssue, createIssue, getIssue, listIssues } from "../src/ops/issues";
 import { setWorkspaceSpecAssessment, findWorkspace } from "../src/ops/workspaces";
 import { assessCreatedIssue } from "../src/ops/spec-assessment";
 import { startIssue, suggestIssue, nextIssue } from "../src/ops/agent";
@@ -77,8 +77,9 @@ test("無効時は外部呼出しをせず、閾値未満でも既存ラベル�
   await assessCreatedIssue(me, disabled.id, async () => { throw new Error("呼ばれてはいけない"); });
   expect(disabled.specAssessment).toBeNull();
   setWorkspaceSpecAssessment(me, ws.key, true);
+  // 起票時の -l needs-spec は起票者の指定になり jev を呼ばないので、ラベルを引き継ぐ複製で既存ラベルを持たせる
   for (const labels of [[], ["needs-spec"]]) {
-    const created = createIssue(me, { workspaceId: ws.id, title: "小修正", labels });
+    const created = copyIssue(me, createIssue(me, { workspaceId: ws.id, title: "小修正", labels }).id);
     const assessed = await assessCreatedIssue(me, created.id, async () => ({ kind: "success", probability: 0.49, model: "jev-1.13.0", inputTokens: 1, elapsedMs: 1 }));
     expect(assessed.labels).toEqual(labels);
     expect(assessed.specAssessment?.status).toBe("completed");

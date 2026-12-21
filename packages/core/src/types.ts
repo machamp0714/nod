@@ -53,8 +53,17 @@ export interface SpecAssessment {
   failureKind: import("./ops/jev-client").JevFailureKind | "stale" | "disabled" | "inactive" | null;
 }
 
+// 起票者が起票時に決めた仕様の要否。jev の判定（SpecAssessment）とは別に持ち、起票のあとは書き換えない
+export interface SpecDecision {
+  needsSpec: boolean;
+  reason: string | null;
+  actor: string; // 実際に起票した書き手（--requested の依頼者 me ではない）
+  decidedAt: string; // 起票の日時
+}
+
 export interface Issue {
   specAssessment?: SpecAssessment | null;
+  specDecision?: SpecDecision | null;
   id: string;
   workspace: string;
   number: number;

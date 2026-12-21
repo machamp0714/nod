@@ -7,6 +7,7 @@ import {
   type Issue,
   type IssueAttachment,
   type IssueDetail,
+  type SpecDecision,
   attachmentName,
   isOverdue,
   localDate,
@@ -292,6 +293,7 @@ export function formatIssueDetail(d: IssueDetail, prStatusLine: string | null = 
     `ステータス: ${statusText(d.status, d.id)}${shownAgentState(d) ? `（作業状況: ${shownAgentState(d)}）` : ""}`,
     `優先度: ${PRIORITY_LABEL[d.priority] ?? d.priority}${d.parentId ? `  親: ${d.parentId}` : ""}`,
   ];
+  if (d.specDecision) lines.push(formatSpecDecision(d.specDecision));
   lines.push(formatSpecAssessment(d));
   if (d.completionCandidate) lines.push(formatCompletionCandidate(d));
   if (d.estimate !== null) lines.push(`見積もり: ${d.estimate} pt`);
@@ -546,9 +548,14 @@ export function formatPrDiffFile(f: PrDiffFile): string {
   return `${head}\n${bidi ? `${BIDI_WARNING}\n` : ""}${f.patch ? safe(f.patch, "\n\t") : "（内容の変更はありません）"}`;
 }
 
+// 起票者が起票時に決めた仕様の要否の1行
+export function formatSpecDecision(d: SpecDecision): string {
+  return `起票時の仕様要否: ${d.needsSpec ? "要る" : "要らない"}${d.reason === null ? "" : `（理由: ${d.reason}）`}  書き手: ${d.actor}  日時: ${localMinute(d.decidedAt)}`;
+}
+
 export function formatSpecAssessment(issue: Issue): string {
   const a = issue.specAssessment;
-  if (!a) return "仕様判定: 対象外";
+  if (!a) return issue.specDecision ? "仕様判定: jev の判定は実行していません" : "仕様判定: 対象外";
   const state = a.status === "pending" ? "判定待ち" : a.status === "completed" ? "判定済み" : `判定失敗（${a.failureKind}）`;
   return `仕様判定: ${state}\n  確率: ${a.probability ?? "—"}  閾値: ${a.threshold}  モデル: ${a.model}  基準: ${a.criteriaVersion}\n  対象本文: ${a.bodyHash}  要求世代: ${a.generation}\n  要求: ${a.requestedAt}  終了: ${a.finishedAt ?? "—"}  入力token: ${a.inputTokens ?? "—"}  所要時間: ${a.elapsedMs ?? "—"}ms`;
 }

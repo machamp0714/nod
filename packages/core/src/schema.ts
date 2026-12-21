@@ -806,4 +806,6 @@ export const MIGRATIONS: MigrationStep[][] = [
     id INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT NOT NULL, actor TEXT NOT NULL, recipient TEXT NOT NULL,
     input TEXT NOT NULL, result TEXT NOT NULL, recorded_at TEXT NOT NULL
   )`],
+  // 版57: 起票者が起票時に決めた仕様の要否。既存の Issue は NULL のままで埋め戻さない。
+  [`ALTER TABLE issues ADD COLUMN spec_decision TEXT`],
 ];

@@ -18,6 +18,7 @@ import type {
 
 export interface IssueRow {
   spec_assessment: string | null;
+  spec_decision: string | null;
   id: number;
   workspace_id: number;
   number: number;
@@ -155,6 +156,7 @@ export function issueRowById(db: Database, id: number): IssueRow {
 export function toIssue(r: IssueRow): Issue {
   return {
     specAssessment: r.spec_assessment ? JSON.parse(r.spec_assessment) : null,
+    specDecision: r.spec_decision ? JSON.parse(r.spec_decision) : null,
     id: formatIssueId(r.ws_key, r.number),
     workspace: r.ws_key,
     number: r.number,
