@@ -19,7 +19,7 @@ test("起票時に要らないと指定すると、有効な Workspace でも je
   expect(created.exitCode).toBe(0);
   expect(created.json).toMatchObject({ specAssessment: null, specDecision: { needsSpec: false, reason: "手順書を1か所直すだけ", actor: "mado" } });
   expect(created.json.labels).not.toContain("needs-spec");
-  expect(Date.parse(created.json.specDecision.decidedAt)).not.toBeNaN();
+  expect(created.json.specDecision.decidedAt).toBe(created.json.createdAt);
   expect((await run(["issue", "show", created.json.id, "--json"])).json.specDecision).toEqual(created.json.specDecision);
   expect((await run(["issue", "next", "--json"], "codex")).json).toMatchObject({ id: created.json.id, status: "in_progress" });
 
