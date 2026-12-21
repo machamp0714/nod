@@ -133,8 +133,9 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
 // 上限は、決まりを3種に絞って書き直したあと（issue-implementer と担当は NOD-331、spec-planner・wayfinder・issue-retro とそれぞれが起動する spec-consultant・wayfinder-researcher・issue-retro-reader は NOD-332）の字数に1割を足して切り上げた値。実行時に数えた値から作らず定数で書くので、上限を上げると PR の差分に出る。
 // 上限は決まりが増えたことを差分に出すためのもので、上限内であることは品質の合格条件ではない。
 // 決まりを別の定義・解説・計画の雛形に移して上限に収めても、決まりを減らしたことにはならない。
+// issue-implementer の上限は、NOD-383 で task-implementer に任せる目安と任せたあとに確かめる範囲を足したので、足したあとの字数に上げた。
 const SIZE_LIMITS: Record<string, number> = {
-  "issue-implementer": 24804,
+  "issue-implementer": 25126,
   "task-implementer": 2481,
   "spec-conformance-reviewer": 2431,
   "best-practice-reviewer": 2973,
