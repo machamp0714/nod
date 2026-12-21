@@ -249,7 +249,7 @@ function SpecAssessmentSettings({ workspace, onSaved }: { workspace: Workspace; 
   return <section className={s.section} aria-label="仕様要否の自動判定">
     <div className={s.sectionHeader}>
       <h2 className={s.sectionTitle}>仕様要否の自動判定</h2>
-      <p className={s.description}>起票時に仕様の要否が指定されなかった新しいIssueの本文をJevで判定し、仕様整理が必要ならneeds-specを付けます。起票者が要否を指定したIssueの本文は送りません。判定後のラベルは人間が管理します。既存Issueの一括判定は行いません。</p>
+      <p className={s.description}>起票時に仕様の要否が指定されなかった新しいIssueの本文をJevで判定し、仕様整理が必要ならneeds-specを付けます。起票者が要否を指定したIssueの本文は、自動判定では送りません（あとから明示して判定したときは送ります）。判定後のラベルは人間が管理します。既存Issueの一括判定は行いません。</p>
     </div>
     <RadioPills label="仕様要否の自動判定" name={`spec-assessment-${workspace.key}`} items={[{ value: "off", label: "無効" }, { value: "on", label: "有効" }]}
       value={chosen} disabled={save.isPending} onChange={value => void choose(value)} />

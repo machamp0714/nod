@@ -550,7 +550,9 @@ export function formatPrDiffFile(f: PrDiffFile): string {
 
 // 起票者が起票時に決めた仕様の要否の1行
 export function formatSpecDecision(d: SpecDecision): string {
-  return `起票時の仕様要否: ${d.needsSpec ? "要る" : "要らない"}${d.reason === null ? "" : `（理由: ${d.reason}）`}  書き手: ${d.actor}  日時: ${localMinute(d.decidedAt)}`;
+  // 理由の改行や制御文字で1行が崩れないよう、空白の並びを1つの空白にし、残る制御文字は置き換える
+  const reason = d.reason === null ? "" : `（理由: ${safe(d.reason.replace(/\s+/g, " ").trim())}）`;
+  return `起票時の仕様要否: ${d.needsSpec ? "要る" : "要らない"}${reason}  書き手: ${d.actor}  日時: ${localMinute(d.decidedAt)}`;
 }
 
 export function formatSpecAssessment(issue: Issue): string {

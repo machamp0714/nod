@@ -72,7 +72,7 @@ CLI の書き手は、\`NOD_ACTOR\` → \`OMPCODE=1\`（omp）→ \`CLAUDECODE=1
 
 Workspace の自動判定は既定 OFF で、\`nod workspace spec-assessment\` で設定する。有効時の新規未完了 Issue のうち、起票時に仕様の要否を指定しなかったものは本文だけで判定され、必要な場合に needs-spec が付く。
 \`nod issue show <id> --json\` の \`specAssessment\` で状態を確認する。null または省略なら対象外である。
-初回判定が \`pending\` または \`failed\` なら Ready・next・suggest から除外され、start は拒否される。
+初回判定が \`pending\` または \`failed\` なら Ready・next・suggest から除外され、start は拒否される（\`suspended\` か \`recordOnly\` の判定を除く）。
 実装を始める agent（今は OMP の \`issue-implementer\`）は、Workspace の判定が有効で、初回判定が \`pending\` か \`failed\` で、\`suspended\` でも \`recordOnly\` でもないときだけ、start より先に \`nod issue assess <id>\` で同じ Issue の判定を1回だけ再試行し、再確認しても解消しなければ、安全な失敗種別を報告して止める。Issue を再作成しない。
 \`suspended\` による制限解除と、初回判定完了後の \`recordOnly\` の再評価は、履歴上の未完了・失敗で着手を妨げない。LLM が設定を OFF にして制限を回避しない。
 起票者が \`--needs-spec\`・\`--no-needs-spec\`（\`-l needs-spec\` も「要る」）で要否を指定した Issue は jev を呼ばず、\`specAssessment\` は null のまま着手を止めない。起票時の要否は \`nod issue show <id> --json\` の \`specDecision\`（\`needsSpec\`・\`reason\`・\`actor\`・\`decidedAt\`）で読み、起票のあとは変わらない。指定済みの Issue に \`nod issue assess <id>\` を実行すると、最初の判定から記録のみ（\`recordOnly\`）で、結果・失敗・判定待ちのどれもラベルと着手を変えない。

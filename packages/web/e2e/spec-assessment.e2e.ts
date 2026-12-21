@@ -40,7 +40,7 @@ test("起票時に要否を指定した Issue は、起票時の仕様要否と 
   await page.goto("/workspaces/API/settings");
   const setting = page.getByRole("region", { name: "仕様要否の自動判定", exact: true });
   await expect(setting.getByText("起票時に仕様の要否が指定されなかった新しいIssueの本文をJevで判定")).toBeVisible();
-  await expect(setting.getByText(/起票者が要否を指定したIssueの本文は送りません/)).toBeVisible();
+  await expect(setting.getByText(/起票者が要否を指定したIssueの本文は、自動判定では送りません（あとから明示して判定したときは送ります）/)).toBeVisible();
   await setting.getByRole("radio", { name: "有効", exact: true }).check();
   await expect(page.getByRole("status")).toHaveText("保存しました");
   const ws = (await nod.me.listWorkspaces()).find(w => w.key === "API")!;

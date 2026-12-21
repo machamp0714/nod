@@ -145,7 +145,7 @@ export function registerIssueCommands(program: Command): void {
       .argParser((_v: unknown, prev: SpecFlag | undefined) => (prev === false || prev === "both" ? "both" : true)))
     .addOption(new Option("--no-needs-spec", "仕様が要らないと起票時に決める（needs-spec を付けず、jev の判定を呼ばない）")
       .argParser((_v: unknown, prev: SpecFlag | undefined) => (prev === true || prev === "both" ? "both" : false)))
-    .option("--spec-reason <text>", "仕様の要否を決めた理由（--needs-spec か --no-needs-spec と一緒に使う）")
+    .option("--spec-reason <text>", "仕様の要否を決めた理由（--needs-spec・--no-needs-spec・-l needs-spec のどれかと一緒に使う）")
     .action(
       actAsync(
         async (
@@ -173,7 +173,8 @@ export function registerIssueCommands(program: Command): void {
             needsSpec: o.needsSpec,
             specReason: o.specReason,
           });
-          const assessed = await assessCreatedIssue(cli.ctx, created.id);
+          // 要否を指定した起票は jev を呼ばない。起票の直後に別の明示の判定が始まっていても、その判定待ちをここで送らない
+          const assessed = created.specDecision ? created : await assessCreatedIssue(cli.ctx, created.id);
           const lines = [`起票しました: ${formatIssueLine(assessed)}`];
           if (assessed.specDecision) lines.push(formatSpecDecision(assessed.specDecision));
           if (assessed.specAssessment) lines.push(formatSpecAssessment(assessed));

@@ -99,7 +99,7 @@ function specDecisionInput(input: CreateIssueInput): NewIssueRow["specDecision"]
   const needsSpec = input.needsSpec ?? (labeled ? true : undefined);
   if (needsSpec === undefined) {
     if (input.specReason !== undefined) {
-      throw new NodError("INVALID_ARGS", "--spec-reason は仕様の要否の指定（--needs-spec か --no-needs-spec）と一緒に指定してください");
+      throw new NodError("INVALID_ARGS", "--spec-reason は仕様の要否の指定（--needs-spec・--no-needs-spec・-l needs-spec のどれか）と一緒に指定してください");
     }
     return null;
   }

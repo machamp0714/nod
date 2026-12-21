@@ -88,8 +88,15 @@ test("CLI のテキストと Activity の起票の行に要否だけが出て、
   const event = json.json.activity.find((a: { type?: string }) => a.type === "created");
   expect(event.data).toEqual({ status: "todo", requested_by: "me", needs_spec: false });
 
+  // 理由に改行や制御文字があっても、起票時の仕様要否は1行で出る
+  const multiline = await run(["issue", "create", "複数行", "--no-needs-spec", "--spec-reason", "一行目\n二行目\u001b[31m"], "mado");
+  expect(multiline.stdout).toContain("起票時の仕様要否: 要らない（理由: 一行目 二行目\ufffd[31m）  書き手: mado");
+  const multilineShow = await run(["issue", "show", "API-2"]);
+  expect(multilineShow.stdout).toContain("起票時の仕様要否: 要らない（理由: 一行目 二行目\ufffd[31m）  書き手: mado");
+  expect((await run(["issue", "show", "API-2", "--json"])).json.specDecision.reason).toBe("一行目\n二行目\u001b[31m");
+
   await run(["issue", "create", "指定なし", "--requested"], "mado");
-  const plain = (await run(["issue", "show", "API-2"])).stdout.split("\n").find(l => l.includes("起票した"))!;
+  const plain = (await run(["issue", "show", "API-3"])).stdout.split("\n").find(l => l.includes("起票した"))!;
   expect(plain).toContain("mado が me の依頼で起票した（状態: Todo）");
   expect(plain).not.toContain("仕様:");
 });
