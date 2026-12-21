@@ -57,8 +57,8 @@ description: "要望や会話、PRD から nod のバックログ Issue を作�
 - 手順1で作成まで依頼されていることを確認できた場合に、整理できた Story から個別に起票する。各 Story に対して以下の作成・本文反映を繰り返し、Story と返った Issue ID の対応を保持する。
 - Story ごとに、仕様書を作ってから実装すべきか（仕様が要るか）を本文と未決事項から決める。最初の `nod issue create` に、要るなら `--needs-spec`、要らないなら `--no-needs-spec` を必ず付ける。決めきれないときは「要る」にする。判断が分かれるときは `--spec-reason "<理由>"` も付ける。指定すると jev の判定は呼ばれない。
 - ユーザーに依頼された起票には `--requested` を付ける。Workspace・Project・親子関係・優先度・依存関係は依頼または確認できた内容だけを反映し、独自に Sprint へ採択しない。Story 一覧の P0（最優先）と nod の 0（優先度なし）は意味が異なるため、数値をそのまま渡さず `nod issue create --help` の意味に合わせる。
-- 登録済みテンプレートを使うときは `nod issue create "<タイトル>" --template "<名前>" --needs-spec|--no-needs-spec --requested --json` で作成し、返った ID に対して `nod issue update <id> -d "<空欄を埋めた本文>"` を実行する。要否はあとの `update` ではなく、この最初の `create` で指定する。`--template` と `-d` は同時に渡せない。
-- 標準テンプレートの場合は `nod issue create "<タイトル>" -d "<完成した本文>" --needs-spec|--no-needs-spec --requested --json` を使う。本文は構造化引数か安全に引用した引数で渡し、シェルに本文中の記号を実行させない。
+- 登録済みテンプレートを使うときは `nod issue create "<タイトル>" --template "<名前>" --needs-spec --requested --json`（要らないなら `--needs-spec` を `--no-needs-spec` に置き換える）で作成し、返った ID に対して `nod issue update <id> -d "<空欄を埋めた本文>"` を実行する。要否はあとの `update` ではなく、この最初の `create` で指定する。`--template` と `-d` は同時に渡せない。
+- 標準テンプレートの場合は `nod issue create "<タイトル>" -d "<完成した本文>" --needs-spec --requested --json`（要らないなら `--needs-spec` を `--no-needs-spec` に置き換える）を使う。本文は構造化引数か安全に引用した引数で渡し、シェルに本文中の記号を実行させない。
 - 必要なオプションは上記のコマンドに追加する。依存先から作り、確定したブロック関係は `nod issue relate <先に終えるID> --blocks <待つID>` で記録する。単なる関連や未確認の依存をブロック関係にしない。
 - 利用者がその依存を待たなくてよいと判断したら、同じ向きの `nod issue unrelate <先に終えるID> --blocks <待つID>` で外す。
 

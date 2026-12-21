@@ -4,7 +4,7 @@ nod のいくつかの機能は外部のサービスを使う。仕様要否判�
 
 ## Sub-features
 
-- `ext-spec-assessment` 仕様要否判定。成功（判定の確率や「仕様が要る」の結果）は到達できない。確かめられるのは、Workspace の自動判定が無効のときの「対象外（未判定）」、`issue assess` の拒否、自動判定を有効にしたときの「判定失敗：APIキーが未設定です」（`failureKind: "missing_key"`）。これらは起票時に要否を指定しない Issue の場合で、起票時に `--needs-spec`・`--no-needs-spec` で指定した Issue は jev を呼ばないので、「起票時の仕様要否」と「jev の判定は実行していません」の表示を外部の API なしで確かめられる。
+- `ext-spec-assessment` 仕様要否判定。成功（判定の確率や「仕様が要る」の結果）は到達できない。確かめられるのは、Workspace の自動判定が無効のときの「対象外（未判定）」、`issue assess` の拒否、自動判定を有効にしたときの「判定失敗：APIキーが未設定です」（`failureKind: "missing_key"`）。起票時に `--needs-spec`・`--no-needs-spec` で要否を指定した Issue は、起票時の自動判定を呼ばない。その Issue の詳細では、`specAssessment` が `null` でも「対象外（未判定）」と「このIssueを判定」ではなく、「起票時の仕様要否」「jev の判定は実行していません」と記録のみのボタン「jev で判定（記録のみ・ラベルは変更しません）」が出て、外部の API なしで確かめられる。指定した Issue でも、自動判定が無効なら `issue assess` は拒まれ、有効なら手動の判定は記録のみ（`recordOnly`）で `missing_key` の判定失敗になる。
 - `ext-github-pr` GitHub の PR の状態。取得の成功（レビュー・CI・マージの状態）は到達できない。確かめられるのは、PR の URL を記録した Issue の詳細の「PR 状態」の「未取得」と、「PR の状態を更新」（server の経路）・`issue pr-status --refresh`（CLI の経路）がどちらも「gh が見つかりません」で失敗すること。
 - `ext-github-issue` GitHub Issue の作成（`issue publish`）・紐付け（`issue link-github`、詳細の GitHub の「紐付ける」）・取り込み（`import`）。到達できない。外部への書き込みの経路なので、この手順では実行しない。
 - `ext-toggl` Toggl の打刻。到達できない。確かめられるのは、Issue の詳細の「Toggl 打刻」の「未設定」、無効の「打刻を開始」、トークンを書くファイルとして run の `config/toggl.json` が案内されること。
@@ -113,7 +113,7 @@ Preconditions:
 ## Gotchas
 
 - 未設定・無効の表示を確かめても、その機能が動くことの証明にはならない。「判定失敗」「gh が見つかりません」「未設定」「Orca との連携が無効です」は、隔離が効いていることの観測であって、外部サービスとの連携の成否ではない。
-- 仕様要否判定は、run の Workspace では自動判定が無効で始まる（起票しても判定しない。`specAssessment` は `null`）。`missing_key` の表示を見るには `workspace spec-assessment set on` を先に実行する。有効にした後の、起票時に要否を指定しない起票はすべて判定を試みる（キーが無いので外には出ない。要否を指定した起票は判定せず、`specAssessment` は `null` のまま）。詳細の表示は今の Workspace の設定で決まり、有効にした後は未判定の Issue も「対象外（未判定）」と「このIssueを判定」のボタンになって「Workspace の自動判定は無効です。」が消える（2026-11-25 に確かめた）。無効の表示は有効にする前に確かめる。
+- 仕様要否判定は、run の Workspace では自動判定が無効で始まる（起票しても判定しない。`specAssessment` は `null`）。`missing_key` の表示を見るには `workspace spec-assessment set on` を先に実行する。有効にした後の、起票時に要否を指定しない起票はすべて判定を試みる（キーが無いので外には出ない。要否を指定した起票は判定せず、`specAssessment` は `null` のまま）。詳細の表示は今の Workspace の設定で決まり、有効にした後は、起票時に要否を指定しなかった未判定の Issue も「対象外（未判定）」と「このIssueを判定」のボタンになって「Workspace の自動判定は無効です。」が消える（2026-11-25 に確かめた）。無効の表示は有効にする前に確かめる。
 - `issue link-pr` は作業中（In Progress）の Issue にだけ使える。URL は記録されるだけで、外には出ない。PR の欄のリンク（`#1`）は github.com を指すので押さない（押しても `browser` が止め、`blocked` に残る）。
 - PR の状態の取得は2つの経路がある。Web の「PR の状態を更新」は server が固定の名前の `gh` を実行し（`PATH` で見つからない）、CLI の `--refresh` は `NOD_GH` を実行する（無いファイル）。どちらも `GH_NOT_INSTALLED` で失敗する。片方の失敗を、もう片方の経路の観測として報告しない。CLI で先に `--refresh` すると失敗が保存され、Web の「PR 状態」にもその `alert` が出るので、Web の経路を確かめるときは CLI の `--refresh` より先に Web の「PR の状態を更新」を押す。
 - `issue publish`・`issue link-github`・`import` は GitHub に書く・読む経路で、この手順では `--dry-run` も含めて実行しない。実行していないので「到達できない（試していない）」と報告する。
