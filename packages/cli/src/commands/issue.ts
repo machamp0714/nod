@@ -184,7 +184,7 @@ export function registerIssueCommands(program: Command): void {
 
   issue
     .command("assess <id>")
-    .description("仕様要否を明示判定・再試行する（判定済みの場合は記録のみ）")
+    .description("仕様要否を明示判定・再試行する（判定済みの場合と、起票者が起票時に要否を指定した場合は最初の判定から記録のみで、ラベルと着手を変えない）")
     .action(actAsync(async (cli, _cmd, id: string) => {
       const assessed = await retryIssueAssessment(cli.ctx, id);
       print(cli, assessed, () => formatSpecAssessment(assessed));

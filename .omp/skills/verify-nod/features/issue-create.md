@@ -66,7 +66,7 @@ Preconditions:
 
 - 起票の既定の状態は Triage。一覧の行・詳細の「状態」・プロパティの Status（`data-value="triage"`）は Triage を前提にしている。`--requested` で起票したときは `Todo`（`todo`）に読み替える。
 - `issue create` のタイトルは位置引数で、`--title` は無い。本文は `-d`（`--description`）。
-- 起票時の仕様要否判定は、検証の Workspace では自動判定が無効なので呼ばれず、`specAssessment` は `null`、詳細の「仕様要否判定」は「対象外（未判定）」になる。判定の成功の経路はこの隔離では確かめられない（Typesafe の API につながらない）。
+- 起票時の仕様要否判定は、要否を指定しない起票（この手順の起票）では、検証の Workspace の自動判定が無効なので呼ばれず、`specAssessment` は `null`、詳細の「仕様要否判定」は「対象外（未判定）」になる。判定の成功の経路はこの隔離では確かめられない（Typesafe の API につながらない）。
 - 行の `{"role": "row", "name": "$ID"}` は name の部分一致なので、Issue が10件以上ある run では `V…-1` が `V…-10` の行にも当たる。そのときは `"hasText"` やセルの `exact` で絞る。
 - ヒアドキュメントの JSON に値を展開するので、タイトルと本文に `"` や `\` を入れない。
 - 詳細の見出し（`heading` level 1）は中に同じ名前の編集用のボタンを持つ。`{"role": "button", "name": "<タイトル>"}` で探すと見出しのボタンに当たる。
