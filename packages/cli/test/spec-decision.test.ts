@@ -99,6 +99,9 @@ test("CLI のテキストと Activity の起票の行に要否だけが出て、
   // 書き手の改行も同じく行全体で畳む
   const actorLines = await run(["issue", "create", "書き手", "--needs-spec"], "Alex\nChen");
   expect(actorLines.stdout).toContain("起票時の仕様要否: 要る  書き手: Alex Chen  日時: ");
+  // 「要る」と指定した起票の Activity には「仕様: 要る」が出る
+  expect((await run(["issue", "show", "API-3"])).stdout).toContain("が起票した（仕様: 要る）");
+  expect((await run(["issue", "show", "API-3", "--json"])).json.activity.find((a: { type?: string }) => a.type === "created").data).toEqual({ status: "triage", needs_spec: true });
 
   await run(["issue", "create", "指定なし", "--requested"], "mado");
   const plain = (await run(["issue", "show", "API-4"])).stdout.split("\n").find(l => l.includes("起票した"))!;
