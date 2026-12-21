@@ -70,13 +70,14 @@ CLI の書き手は、\`NOD_ACTOR\` → \`OMPCODE=1\`（omp）→ \`CLAUDECODE=1
 
 ## 仕様要否判定と実装
 
-Workspace の自動判定は既定 OFF で、\`nod workspace spec-assessment\` で設定する。有効時の新規未完了 Issue は本文だけで判定され、必要な場合に needs-spec が付く。
+Workspace の自動判定は既定 OFF で、\`nod workspace spec-assessment\` で設定する。有効時の新規未完了 Issue のうち、起票時に仕様の要否を指定しなかったものは本文だけで判定され、必要な場合に needs-spec が付く。
 \`nod issue show <id> --json\` の \`specAssessment\` で状態を確認する。null または省略なら対象外である。
-初回判定が \`pending\` または \`failed\` なら Ready・next・suggest から除外され、start は拒否される。
+初回判定が \`pending\` または \`failed\` なら Ready・next・suggest から除外され、start は拒否される（\`suspended\` か \`recordOnly\` の判定を除く）。
 実装を始める agent（今は OMP の \`issue-implementer\`）は、Workspace の判定が有効で、初回判定が \`pending\` か \`failed\` で、\`suspended\` でも \`recordOnly\` でもないときだけ、start より先に \`nod issue assess <id>\` で同じ Issue の判定を1回だけ再試行し、再確認しても解消しなければ、安全な失敗種別を報告して止める。Issue を再作成しない。
 \`suspended\` による制限解除と、初回判定完了後の \`recordOnly\` の再評価は、履歴上の未完了・失敗で着手を妨げない。LLM が設定を OFF にして制限を回避しない。
+起票者が \`--needs-spec\`・\`--no-needs-spec\`（\`-l needs-spec\` も「要る」）で要否を指定した Issue は jev を呼ばず、\`specAssessment\` は null のまま着手を止めない。起票時の要否は \`nod issue show <id> --json\` の \`specDecision\`（\`needsSpec\`・\`reason\`・\`actor\`・\`decidedAt\`）で読み、起票のあとは変わらない。指定済みの Issue に \`nod issue assess <id>\` を実行すると、最初の判定から記録のみ（\`recordOnly\`）で、結果・失敗・判定待ちのどれもラベルと着手を変えない。
 needs-spec があれば実装を始めず、\`nod issue start\` もしない。対象の Issue ID を添えて OMP の agent \`spec-planner\` に仕様づくりを引き渡す。\`spec-planner\` は仕様書を作って同じ Issue に添付し、承認後に計画を作る。\`spec-planner\` を起動できないセッションでは、Issue ID を添えて mado に仕様づくりを依頼する。初回判定後のラベル管理は原則として人間が行う。needs-spec は仕様書の作成・添付を確かめるまで外さない。\`spec-planner\` は仕様書の作成・添付を確かめてから \`nod issue update <id> --remove-label needs-spec\` で外す。本文変更や仕様 Document の添付だけではシステムによる自動更新・解除は行わない。
-needs-spec がなく判定完了済みか対象外・制限解除済みなら、独立した仕様書・計画書・事前の計画づくりは必須にしない。既存 spec・plan は使い、なければ本文の要求と完了条件を正本に必要な軽い Task・Step だけを記録する。
+needs-spec がなく判定完了済みか対象外・制限解除済み・起票時に要否を指定済みなら、独立した仕様書・計画書・事前の計画づくりは必須にしない。既存 spec・plan は使い、なければ本文の要求と完了条件を正本に必要な軽い Task・Step だけを記録する。
 要求も変更も agents・skills の側だけなら Spec の担当を起動せず、Spec の照合が必要な経路では仕様書がなくても照合する。\`issue-implementer\` が \`spec-conformance-reviewer\` に委ねる照合は、仕様書が無ければ Issue 本文と計画で照合する。見出しやチェックボックスがないことだけで仕様不足と決めない。
 
 ## 追加指示を受け取る
@@ -146,8 +147,12 @@ nod issue ask API-12 -- "--force を外してよいか"
 作業中に別の不具合や追加の作業を見つけたら、自分で着手せずに起票する。
 
 \`\`\`sh
-nod issue create "<タイトル>" [-d "<説明>" | --template <名前>] [--project <名前>] [--parent <id>] [--discovered-from <id>] [--requested] [-p <優先度>] [--estimate 1-100] [--due YYYY-MM-DD] [-l <label>]
+nod issue create "<タイトル>" [-d "<説明>" | --template <名前>] [--project <名前>] [--parent <id>] [--discovered-from <id>] [--requested] [-p <優先度>] [--estimate 1-100] [--due YYYY-MM-DD] [-l <label>] [--needs-spec | --no-needs-spec] [--spec-reason "<理由>"]
 \`\`\`
+
+起票するときに仕様が要るかを決められるなら、\`--needs-spec\`（要る。needs-spec を付ける）か \`--no-needs-spec\`（要らない）で指定する。判断が分かれるときは \`--spec-reason "<理由>"\` で理由も残す。\`--template\` とも一緒に使える。起票時の \`-l needs-spec\` も「要る」の指定になり、\`-l needs-spec --spec-reason "<理由>"\` は理由付きの「要る」になる。
+指定すると、Workspace の自動判定が有効でも jev を呼ばず、判定待ちで着手が止まらない。要否・理由・書き手・日時は \`specDecision\` に残る。起票したあとで要否を変えるときは \`nod issue update <id> --add-label|--remove-label needs-spec\` を使う（起票時の記録は変わらない）。
+省くと今までどおり Workspace の設定に従い、有効なら jev が本文で判定する。\`--needs-spec\` と \`--no-needs-spec\`、\`--no-needs-spec\` と \`-l needs-spec\` の同時指定と、要否なしの \`--spec-reason\` だけの指定は起票せずにエラーになる。
 
 別のIssueの作業中に発見した場合は \`--discovered-from <id>\` で起票元を明示する。親子関係の \`--parent\` とは別に記録され、未指定の起票元は推測されない。
 
@@ -213,7 +218,7 @@ Sub-issue がすべて完了した親は「完了候補」になる（\`nod issu
 - \`nod workspace labels add <name> --color <#RRGGBB> [-d <説明>]\`：ラベルを定義する。\`update <name> [--name <新しい名前>] [--color <#RRGGBB>] [-d <説明>]\` で変更し、改名時は Issue のラベルも置き換わる。\`remove <name> --yes\` で定義を削除する
 - \`nod workspace status-names show\`：ステータスの表示名を見る。\`set|reset\` で変更する。変更した名前はテキストで「表示名 (内部値)」と出る。\`--status\` と \`--json\` は常に内部値を使う
 - \`nod workspace transitions show\`：許可しない遷移を見る。\`set|reset\` で変更する。すべての書き手と自動化がルールに従う
-- \`nod issue show <id>\` の Activity は「誰が何をしたか」の文で出る。event に残る補足は文の後ろの（）に付く：起票は（状態: <起票時の状態>、起票元: <ID>、取り込み元: <URL>）、自動化による変更は（自動化: auto_close|auto_archive）。起票元は本体にも「起票元: <ID>」と出る。「関係」の相手がアーカイブ済みなら（アーカイブ済み）、ブロック元が done・canceled なら（Done）（Canceled）のようにその状態が付き（表示名を変えた Workspace では「表示名 (内部値)」）、これらは着手を妨げない。event の data をそのまま読むときは \`--json\` の \`activity\` を使う
+- \`nod issue show <id>\` の Activity は「誰が何をしたか」の文で出る。event に残る補足は文の後ろの（）に付く：起票は（状態: <起票時の状態>、起票元: <ID>、取り込み元: <URL>）、自動化による変更は（自動化: auto_close|auto_archive）。起票時に仕様の要否を指定した Issue は、起票の文に（仕様: 要る|要らない）が付く（理由は \`specDecision\` で読む）。起票元は本体にも「起票元: <ID>」と出る。「関係」の相手がアーカイブ済みなら（アーカイブ済み）、ブロック元が done・canceled なら（Done）（Canceled）のようにその状態が付き（表示名を変えた Workspace では「表示名 (内部値)」）、これらは着手を妨げない。event の data をそのまま読むときは \`--json\` の \`activity\` を使う
 - \`--project\` は名前の全体か ID で指定する。名前の一部では解決せず、近い名前の候補（名前と ID）がエラーに出る
 - \`nod notification history\`：通知・購読・リマインダーの操作履歴を公開参照する。どの書き手からも me の通知を既読・未読・スヌーズ・削除・復元でき、購読者とリマインダーの宛先も me になる。履歴には操作した actor と対象 recipient を別々に残す
 

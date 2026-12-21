@@ -35,7 +35,7 @@ test("版42からの更新はDone・open PR・旧履歴・保存ビュー・関�
     }
     if (table !== "issues") return row;
     const { cycle_id: _cycleId, assignee: _assignee, ...kept } = row as Record<string, unknown>;
-    return kept;
+    return { ...kept, spec_decision: null };
   }));
   old.close();
   const db = openDb(path);

@@ -19,7 +19,7 @@ Tauri側がsidecarの起動、終了、異常終了時の再起動を管理し�
 | --- | --- | --- |
 | Claude Code / Codex / Google Antigravity | Ompでroleに割り当てたモデルへ接続 | エージェントに渡した依頼や、作業で参照する文脈をもとに推論する |
 | GitHub | nodの共通処理からGitHub CLI（`gh`）を実行 | Issueの取り込みと公開、PRの状態と差分の取得を行う。公開時はIssueのタイトルと本文を送る |
-| TypeSafe / Jev | nodの共通処理からHTTPSで接続 | 仕様要否判定が有効な場合にIssue本文を送る |
+| TypeSafe / Jev | nodの共通処理からHTTPSで接続 | 仕様要否判定が有効な場合に、起票時に仕様の要否が指定されなかった新しいIssueの本文を送る。起票者が要否を指定したIssueの本文は起票時には送らず、あとから明示して判定したとき（`nod issue assess`、Web の判定のボタン）に送る |
 | Toggl Track | nodの共通処理からHTTPSで接続 | 打刻の取得、開始、停止などの時間記録を操作する |
 
 Orcaはローカル側の連携ツールとして図示しています。

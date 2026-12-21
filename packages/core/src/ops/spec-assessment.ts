@@ -58,6 +58,7 @@ export async function assessCreatedIssue(ctx: OpCtx, ref: string, client: JevCli
 }
 
 // 明示再試行だけが新しい要求を開始する。過去の結果は履歴として保持する。
+// 起票者が要否を指定した Issue は最初の判定から記録のみにし、結果・失敗・判定待ちのどれもラベルと着手を変えない。
 export async function retryIssueAssessment(ctx: OpCtx, ref: string, client: JevClient = jevClient) {
   tx(ctx.db, () => {
     const row = findIssueRow(ctx.db, ref);
@@ -71,7 +72,7 @@ export async function retryIssueAssessment(ctx: OpCtx, ref: string, client: JevC
       threshold: JEV_THRESHOLD, requestedAt: now(), finishedAt: null,
       probability: null, inputTokens: null, elapsedMs: null, failureKind: null,
       history: old ? [...history, previous as Omit<SpecAssessment, "history">] : [],
-      recordOnly: old?.recordOnly || old?.status === "completed",
+      recordOnly: old?.recordOnly || old?.status === "completed" || row.spec_decision !== null,
       labelEdited: old?.labelEdited,
     };
     ctx.db.query("UPDATE issues SET spec_assessment = ? WHERE id = ?").run(JSON.stringify(next), row.id);

@@ -24,14 +24,23 @@ export function SpecAssessmentSection({ issue }: { issue: Issue }) {
     try { await assess.mutateAsync(); } catch (err) { setError(errorMessage(err)); }
   }
   const canAssess = enabled && !issue.archivedAt && !["done", "canceled"].includes(issue.status);
+  const decision = issue.specDecision;
+  // 起票者が要否を指定した Issue の jev の判定は参考の記録で、起票時の要否と並べて出し、食い違っても警告しない
   return <section className={s.section} aria-label="仕様要否判定">
     <h2 className={s.sectionTitle}>仕様要否判定</h2>
-    {assess.isPending ? <p role="status">判定の応答を待っています…</p> : !assessment ? <p className={s.muted}>対象外（未判定）</p> :
+    {decision && <div role="group" aria-label="起票時の仕様要否">
+      <h3 className={s.specSubTitle}>起票時の仕様要否</h3>
+      <p>{decision.needsSpec ? "要る" : "要らない"}</p>
+      {decision.reason !== null && <p className={s.description}>理由：{decision.reason}</p>}
+      <p className={s.muted}>書き手：{decision.actor} / 日時：{formatDateTime(decision.decidedAt)}</p>
+    </div>}
+    {decision && <h3 className={s.specSubTitle}>jev の判定</h3>}
+    {assess.isPending ? <p role="status">判定の応答を待っています…</p> : !assessment ? <p className={s.muted}>{decision ? "jev の判定は実行していません" : "対象外（未判定）"}</p> :
       <AssessmentRecord assessment={assessment} />}
     {!enabled && <p className={s.muted}>Workspace の自動判定は無効です。記録とラベルは保持されます。</p>}
     {assessment?.status === "completed" && <p className={s.muted}>判定は記録時の本文に対する結果です。現在のラベルは人間が管理します。</p>}
     {canAssess && <Button disabled={assess.isPending} onClick={() => void retry()}>
-      {assessment?.status === "completed" || assessment?.recordOnly ? "判定を再評価（ラベルは変更しません）" : assessment ? "判定を再試行" : "このIssueを判定"}
+      {assessment?.status === "completed" || assessment?.recordOnly ? "判定を再評価（ラベルは変更しません）" : assessment ? "判定を再試行" : decision ? "jev で判定（記録のみ・ラベルは変更しません）" : "このIssueを判定"}
     </Button>}
     {error && <p role="alert">{error}</p>}
     {!!assessment?.history?.length && <details><summary>過去の判定記録（{assessment.history.length}件）</summary>

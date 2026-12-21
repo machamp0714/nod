@@ -72,8 +72,10 @@ export function describeEvent(item: ActivityEvent, labels: ActivityLabels): Even
       if (typeof data.recurring_id === "number" && typeof data.occurrence === "string") {
         return line(`${actor} が定期Issue #${data.recurring_id}（${data.occurrence} 分）から起票した`, detail);
       }
-      if (data.requested_by === "me") return line(`${actor} が me の依頼で起票した`, detail);
-      return line(`${actor} が起票した`, detail);
+      // 起票者が決めた仕様の要否。Web は本文だけを出すので detail ではなく本文に足す
+      const spec = typeof data.needs_spec === "boolean" ? `（仕様: ${data.needs_spec ? "要る" : "要らない"}）` : "";
+      if (data.requested_by === "me") return line(`${actor} が me の依頼で起票した${spec}`, detail);
+      return line(`${actor} が起票した${spec}`, detail);
     }
     case "archived":
       return line(withReason(`${actor} がアーカイブした`, data), automationOf(data));

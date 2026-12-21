@@ -82,6 +82,7 @@ import {
   formatAttachment,
   formatIssueDetail,
   formatSpecAssessment,
+  formatSpecDecision,
   formatIssueLine,
   formatIssueLines,
   formatIssueListLines,
@@ -115,6 +116,9 @@ function heldQuestionCount(i: Issue): number {
   return i.questionCount.total - i.questionCount.answered;
 }
 
+// --needs-spec・--no-needs-spec の解析中の値。両方が来たら "both"
+type SpecFlag = boolean | "both";
+
 function rejectAssigneeOption(): never {
   throw new NodError("INVALID_ARGS", "担当は廃止されました。--assignee は使えません");
 }
@@ -136,14 +140,21 @@ export function registerIssueCommands(program: Command): void {
     .option("--estimate <1-100>", "見積もり（ポイント）")
     .option("--due <YYYY-MM-DD>", "期限（日付。1900-01-01 以降）")
     .option("-l, --label <label>", "ラベル（繰り返し可）", collect)
+    // 正負の対は commander では同じ値に後勝ちで入るので、もう一方が先に来たことを解析中に覚えて、引数の順によらずエラーにする
+    .addOption(new Option("--needs-spec", "仕様が要ると起票時に決める（needs-spec を付け、jev の判定を呼ばない。-l needs-spec も同じ）")
+      .argParser((_v: unknown, prev: SpecFlag | undefined) => (prev === false || prev === "both" ? "both" : true)))
+    .addOption(new Option("--no-needs-spec", "仕様が要らないと起票時に決める（needs-spec を付けず、jev の判定を呼ばない）")
+      .argParser((_v: unknown, prev: SpecFlag | undefined) => (prev === true || prev === "both" ? "both" : false)))
+    .option("--spec-reason <text>", "仕様の要否を決めた理由（--needs-spec・--no-needs-spec・-l needs-spec のどれかと一緒に使う）")
     .action(
       actAsync(
         async (
           cli,
           cmd,
           title: string,
-          o: { template?: string; description?: string; project?: string; milestone?: string; parent?: string; discoveredFrom?: string; requested?: boolean; priority?: string; estimate?: string; due?: string; label?: string[] },
+          o: { template?: string; description?: string; project?: string; milestone?: string; parent?: string; discoveredFrom?: string; requested?: boolean; priority?: string; estimate?: string; due?: string; label?: string[]; needsSpec?: SpecFlag; specReason?: string },
         ) => {
+          if (o.needsSpec === "both") throw new NodError("INVALID_ARGS", "--needs-spec と --no-needs-spec は同時に指定できません。どちらか一方にしてください");
           const created = createIssue(cli.ctx, {
             workspaceId: currentWorkspace(cli, cmd).id,
             title,
@@ -159,16 +170,22 @@ export function registerIssueCommands(program: Command): void {
             estimate: o.estimate === undefined ? undefined : parseEstimate(o.estimate),
             dueDate: o.due,
             labels: o.label,
+            needsSpec: o.needsSpec,
+            specReason: o.specReason,
           });
-          const assessed = await assessCreatedIssue(cli.ctx, created.id);
-          print(cli, assessed, () => `起票しました: ${formatIssueLine(assessed)}${assessed.specAssessment ? `\n${formatSpecAssessment(assessed)}` : ""}`);
+          // 要否を指定した起票は jev を呼ばない。起票の直後に別の明示の判定が始まっていても、その判定待ちをここで送らない
+          const assessed = created.specDecision ? created : await assessCreatedIssue(cli.ctx, created.id);
+          const lines = [`起票しました: ${formatIssueLine(assessed)}`];
+          if (assessed.specDecision) lines.push(formatSpecDecision(assessed.specDecision));
+          if (assessed.specAssessment) lines.push(formatSpecAssessment(assessed));
+          print(cli, assessed, () => lines.join("\n"));
         },
       ),
     );
 
   issue
     .command("assess <id>")
-    .description("仕様要否を明示判定・再試行する（判定済みの場合は記録のみ）")
+    .description("仕様要否を明示判定・再試行する（判定済みの場合と、起票者が起票時に要否を指定した場合は最初の判定から記録のみで、ラベルと着手を変えない）")
     .action(actAsync(async (cli, _cmd, id: string) => {
       const assessed = await retryIssueAssessment(cli.ctx, id);
       print(cli, assessed, () => formatSpecAssessment(assessed));

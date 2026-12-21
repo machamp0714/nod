@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { setup, codeOf } from "./helpers";
-import { createIssue, getIssue, listIssues } from "../src/ops/issues";
+import { copyIssue, createIssue, getIssue, listIssues } from "../src/ops/issues";
 import { setWorkspaceSpecAssessment, findWorkspace } from "../src/ops/workspaces";
 import { assessCreatedIssue } from "../src/ops/spec-assessment";
 import { startIssue, suggestIssue, nextIssue } from "../src/ops/agent";
@@ -77,8 +77,9 @@ test("無効時は外部呼出しをせず、閾値未満でも既存ラベル�
   await assessCreatedIssue(me, disabled.id, async () => { throw new Error("呼ばれてはいけない"); });
   expect(disabled.specAssessment).toBeNull();
   setWorkspaceSpecAssessment(me, ws.key, true);
+  // 起票時の -l needs-spec は起票者の指定になり jev を呼ばないので、ラベルを引き継ぐ複製で既存ラベルを持たせる
   for (const labels of [[], ["needs-spec"]]) {
-    const created = createIssue(me, { workspaceId: ws.id, title: "小修正", labels });
+    const created = copyIssue(me, createIssue(me, { workspaceId: ws.id, title: "小修正", labels }).id);
     const assessed = await assessCreatedIssue(me, created.id, async () => ({ kind: "success", probability: 0.49, model: "jev-1.13.0", inputTokens: 1, elapsedMs: 1 }));
     expect(assessed.labels).toEqual(labels);
     expect(assessed.specAssessment?.status).toBe("completed");
@@ -196,4 +197,18 @@ test("OFF→ONでは既に失敗した判定による着手制限も復活させ
   setWorkspaceSpecAssessment(me, ws.key, false);
   setWorkspaceSpecAssessment(me, ws.key, true);
   expect(startIssue(me, issue.id).status).toBe("in_progress");
+});
+
+test("起票者が要否を指定した Issue は、明示の判定の応答待ちでも着手・Ready・next を止めない", async () => {
+  const { db, ws, me } = setup();
+  setWorkspaceSpecAssessment(me, ws.key, true);
+  const issue = createIssue(me, { workspaceId: ws.id, title: "指定済み", requested: true, needsSpec: false });
+  const { retryIssueAssessment } = await import("../src/ops/spec-assessment");
+  let respond!: (r: JevResult) => void;
+  const pending = retryIssueAssessment(me, issue.id, () => new Promise<JevResult>(r => { respond = r; }));
+  expect(getIssue(db, issue.id).specAssessment).toMatchObject({ status: "pending", recordOnly: true });
+  expect(listIssues(db, { workspaceId: ws.id, ready: true }).map(i => i.id)).toEqual([issue.id]);
+  expect(startIssue(me, issue.id).status).toBe("in_progress");
+  respond({ kind: "success", probability: 0.9, model: "jev-1.13.0", inputTokens: 1, elapsedMs: 1 });
+  expect((await pending).labels).toEqual([]);
 });

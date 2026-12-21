@@ -58,7 +58,9 @@ test("履歴導入前の DB は CLI 起動で移行しても既存データを�
   expect(migrated.exitCode).toBe(0);
   expect(migrated.json).toEqual([]);
   const after = new Database(db);
-  expect(tables.map(t => after.query(`SELECT * FROM ${t}`).all())).toEqual(before);
+  // 版57で足した起票時の仕様要否の列は、既存の Issue では null のまま（埋め戻さない）
+  expect(tables.map(t => after.query(`SELECT * FROM ${t}`).all())).toEqual(before.map((rows, index) =>
+    tables[index] === "issues" ? rows.map(row => ({ ...(row as Record<string, unknown>), spec_decision: null })) : rows));
   expect(after.query("PRAGMA foreign_key_check").all()).toEqual([]);
   after.close();
 });

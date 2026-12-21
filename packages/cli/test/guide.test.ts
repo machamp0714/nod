@@ -70,3 +70,15 @@ test("手引きは PM を案内せず、計画にない追加の Issue が Sprin
   const sprintAdd = guide.stdout.split("\n").find((line) => line.startsWith("- `nod sprint add <sprint> <issue>`"));
   expect(sprintAdd).toMatch(/計画にない追加の Issue は Sprint 実行（[^）]*）の対象にならない/);
 });
+
+test("手引きの起票の節は、仕様の要否の指定の書き方と、指定すると jev を呼ばず省くと Workspace の設定どおりになることを伝える", async () => {
+  const guide = await runNod(["skills", "get", "nod"], { cwd: tempDir(), db: tempDb(), actor: "codex" });
+  expect(guide.exitCode).toBe(0);
+  const section = guide.stdout.slice(guide.stdout.indexOf("## 起票"));
+  for (const option of ["--needs-spec", "--no-needs-spec", "--spec-reason"]) expect(section).toContain(option);
+  expect(section).toMatch(/決められるなら.*--needs-spec.*--no-needs-spec.*で指定する/);
+  expect(section).toMatch(/指定すると.*jev を呼ばず/);
+  expect(section).toMatch(/省くと今までどおり Workspace の設定に従い/);
+  expect(section).toContain('[--needs-spec | --no-needs-spec] [--spec-reason "<理由>"]');
+  expect(section).toContain('`-l needs-spec --spec-reason "<理由>"` は理由付きの「要る」になる');
+});
