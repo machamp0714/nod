@@ -3,7 +3,7 @@
 nod の Issue の実装は、OMP の agent `issue-implementer` が進める。着手の条件を確かめて着手し、Task ごとに実装してコミットし、nod に記録し、仕上げでレビューして、最終成果物として PR を作る。
 この文書は運用者向けに、定義の置き場、起動の仕方と渡すもの、担当とロール、決まりを確かめている仕組み、作業ツリーの定義の確かめ方、指示だけで守らせている残る危険をまとめる。決まりの中身（着手の条件、Task ごとの実装と記録、止まり方、仕上げのレビュー・指摘への対応・提出・CI、禁止操作）の正本は [`omp/content/agents/`](../omp/content/agents/) の定義で、この文書には書き写さない。
 
-出典は NOD-170 の仕様（Document 2010。着手と実装）、NOD-155 の仕様（レビューから CI の確認まで）、NOD-195 の仕様（Document 2235。Spec の照合）、NOD-240 の仕様（Document 2445。原因の系統と設計の見直しへの切り替え）、NOD-308 の仕様（Document 2886。`/interrogate` の指摘の merge-base との比較と起票）、NOD-331 の仕様（Document 2903。定義の決まりを3種に絞って書き直し、字数に上限を置いた）、NOD-374 の仕様（Document 3119。PR のタイトルと本文を `create-pr` に従わせる）、NOD-376 の仕様（Document 3143。回の種類と変更箇所の重要度で `/interrogate` の担当の数を決める）である。
+出典は NOD-170 の仕様（Document 2010。着手と実装）、NOD-155 の仕様（レビューから CI の確認まで）、NOD-195 の仕様（Document 2235。Spec の照合）、NOD-240 の仕様（Document 2445。原因の系統と設計の見直しへの切り替え）、NOD-308 の仕様（Document 2886。`/interrogate` の指摘の merge-base との比較と起票）、NOD-331 の仕様（Document 2903。定義の決まりを3種に絞って書き直し、字数に上限を置いた）、NOD-374 の仕様（Document 3119。PR のタイトルと本文を `create-pr` に従わせる）、NOD-376 の仕様（Document 3143。回の種類と変更箇所の重要度で `/interrogate` の担当の数を決める）、NOD-383 の仕様（Document 3233。Task を `task-implementer` に任せる目安と、任せたあとに確かめる範囲）である。
 
 ## 置き場
 
@@ -52,7 +52,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 | 定義名 | 役目 | 参照するロール |
 |---|---|---|
 | `issue-implementer` | 着手して Task ごとに実装・コミットし、nod に記録し、仕上げでレビューして PR を作る主担当 | `@task` |
-| `task-implementer` | `issue-implementer` が任せた Task か指摘を1つ、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
+| `task-implementer` | `issue-implementer` が任せた Task 1つ、1往復で直す指摘、CI の修正1回のどれかを、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
 | `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動されるレビュー担当（回の種類と変更箇所の重要度で0〜3体） | `/interrogate` の専用ロール3つ |
 | `spec-conformance-reviewer` | 仕上げで、固定した PR の範囲を Issue 本文、仕様、計画と照らす Spec の担当 | `@review-spec` |
 | `best-practice-reviewer` | エージェント定義とスキルの側の変更を、ベストプラクティスに照らして1回確認する担当 | `@review-spec` |
@@ -68,7 +68,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 
 ### task-implementer
 
-`issue-implementer` が Task か指摘を任せたときだけ起動される。任せるかは `issue-implementer` が決め、自分で実装してもよい。決まりの正本は [`task-implementer.md`](../omp/content/agents/task-implementer.md) である。
+`issue-implementer` が Task 1つ、1往復で直す指摘、CI の修正1回のどれかを任せたときだけ起動される。任せるかは `issue-implementer` が決め、自分で実装してもよい。決まりの正本は [`task-implementer.md`](../omp/content/agents/task-implementer.md) である。
 
 ロール `implement-task` は、`~/.omp/agent/config.yml` の `modelRoles` に1行足す。既定の値は `anthropic/claude-opus-5-5:high` とする。
 
@@ -226,5 +226,6 @@ omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新し�
 - 1つの系統への個別の修正を、オーナーの判断を経ずに続けるのは1往復までとすることで、切り替えが早すぎたり遅すぎたりしないかは、実績で測っていない（未実測）。
 - `/interrogate` の指摘の merge-base との比較と、経路の新設の判定も `issue-implementer` の判断による。
 - 変更箇所の重要度の判定（とくに「レビューで重要な箇所」の宣言が無いリポジトリのコア）も `issue-implementer` の判断による。重要でないと判定した初回は `/interrogate` を行わないので、その判定の誤りは Spec の照合でしか補えない。判定の根拠は指摘の一覧に残るので、あとから確かめられる。
-- Task を `task-implementer` に任せるかは `issue-implementer` が決める。自分で実装したときは、実装した担当と、差分を確かめて Step の完了とコミットと記録を決める担当が同じになる。また、`task-implementer` は `autoload-skills` で上流の `tdd` を読むが、`issue-implementer` が自分で実装するときに読むことは定義の指示だけによる。
+- 定義に任せる目安があっても、Task・指摘の修正・CI の修正を `task-implementer` に任せるかは `issue-implementer` の判断による。自分で実装したときは、実装した担当と、差分を確かめて Step の完了とコミットと記録を決める担当が同じになる。また、`task-implementer` は `autoload-skills` で上流の `tdd` を読むが、`issue-implementer` が自分で実装するときに読むことは定義の指示だけによる。
+- 任せた作業の完了を確かめるとき、`issue-implementer` は定義に書いた条件に当たらない限り製品のコードを読み直さない。担当の誤りがテストで捕まらなければ、仕上げのレビューまで残りうる。そこで取り逃がす誤りはテストと仕上げのレビューで補うが、仕上げのレビューが必ず見つけるとは限らない。
 - 字数の上限は、決まりが増えたことを差分に出すだけで、残した決まりが守られることも、上限に収めた定義の品質も保証しない。
