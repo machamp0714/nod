@@ -62,6 +62,18 @@ test("食い違う指定と理由だけの指定は、起票せずにエラー�
   expect((await run(["issue", "list", "--json"])).json).toEqual([]);
 });
 
+test("改行を含むラベルも、読み出しと同じく改行で分けて needs-spec の指定として扱う", async () => {
+  const { run } = setup();
+  const conflict = await run(["issue", "create", "食い違い", "--no-needs-spec", "-l", "bug\nneeds-spec", "--json"]);
+  expect(conflict.exitCode).not.toBe(0);
+  expect(conflict.json.error.code).toBe("INVALID_ARGS");
+  expect((await run(["issue", "list", "--json"])).json).toEqual([]);
+  const needed = await run(["issue", "create", "要る", "-l", "bug\nneeds-spec", "--json"]);
+  expect(needed.exitCode).toBe(0);
+  expect(needed.json.labels).toEqual(["bug", "needs-spec"]);
+  expect(needed.json.specDecision).toMatchObject({ needsSpec: true, reason: null });
+});
+
 test("自動判定が無効の Workspace でも指定を記録してラベルに反映し、無効中の assess は今までどおり拒む", async () => {
   const { run } = setup();
   const no = await run(["issue", "create", "無効で要らない", "--no-needs-spec", "--json"]);

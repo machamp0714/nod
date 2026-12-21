@@ -90,9 +90,8 @@ export interface CreateIssueInput {
   specReason?: string; // 要否を決めた理由（要否の指定が要る）
 }
 
-// 起票の入力から、起票者の仕様の要否の指定を読む。指定が無ければ null
-function specDecisionInput(input: CreateIssueInput): NewIssueRow["specDecision"] {
-  const labeled = (input.labels ?? []).includes("needs-spec");
+// 起票の入力から、起票者の仕様の要否の指定を読む。labeled はラベルに needs-spec があるか。指定が無ければ null
+function specDecisionInput(input: CreateIssueInput, labeled: boolean): NewIssueRow["specDecision"] {
   if (input.needsSpec === false && labeled) {
     throw new NodError("INVALID_ARGS", "--no-needs-spec と -l needs-spec は同時に指定できません。どちらか一方にしてください");
   }
@@ -121,7 +120,9 @@ export function createIssue(ctx: OpCtx, input: CreateIssueInput): Issue {
   if (input.milestoneRef !== undefined && !input.milestoneRef.trim()) {
     throw new NodError("INVALID_ARGS", "Milestone を指定してください。付けないときは --milestone を省きます（空文字で外せるのは更新だけです）");
   }
-  const specDecision = specDecisionInput(input);
+  // ラベルは読み出しで改行ごとに分かれる（issue-query の group_concat）ので、同じ分け方で needs-spec を探す
+  const labeled = (input.labels ?? []).some(label => label.split("\n").includes("needs-spec"));
+  const specDecision = specDecisionInput(input, labeled);
   return tx(ctx.db, () => {
     const source = input.discoveredFromRef === undefined ? null : findIssueRow(ctx.db, requireText(input.discoveredFromRef, "起票元"));
     const parent = input.parentRef ? findWritableIssueRow(ctx.db, input.parentRef) : null;
@@ -139,7 +140,7 @@ export function createIssue(ctx: OpCtx, input: CreateIssueInput): Issue {
       parentId: parent?.id ?? null,
       projectId: project?.id ?? null,
       milestoneId: milestone?.id ?? null,
-      labels: specDecision?.needsSpec ? [...(input.labels ?? []), "needs-spec"] : (input.labels ?? []),
+      labels: specDecision?.needsSpec && !labeled ? [...(input.labels ?? []), "needs-spec"] : (input.labels ?? []),
       status: requested ? "todo" : (input.status ?? "todo"),
       specDecision,
       origin: {
