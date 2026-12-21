@@ -135,7 +135,7 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
 // 決まりを別の定義・解説・計画の雛形に移して上限に収めても、決まりを減らしたことにはならない。
 // issue-implementer の上限は、NOD-383 で task-implementer に任せる目安と任せたあとに確かめる範囲を足したので、足したあとの字数に上げた。
 const SIZE_LIMITS: Record<string, number> = {
-  "issue-implementer": 25126,
+  "issue-implementer": 25873,
   "task-implementer": 2481,
   "spec-conformance-reviewer": 2431,
   "best-practice-reviewer": 2973,
