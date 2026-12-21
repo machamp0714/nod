@@ -198,3 +198,17 @@ test("OFF→ONでは既に失敗した判定による着手制限も復活させ
   setWorkspaceSpecAssessment(me, ws.key, true);
   expect(startIssue(me, issue.id).status).toBe("in_progress");
 });
+
+test("起票者が要否を指定した Issue は、明示の判定の応答待ちでも着手・Ready・next を止めない", async () => {
+  const { db, ws, me } = setup();
+  setWorkspaceSpecAssessment(me, ws.key, true);
+  const issue = createIssue(me, { workspaceId: ws.id, title: "指定済み", requested: true, needsSpec: false });
+  const { retryIssueAssessment } = await import("../src/ops/spec-assessment");
+  let respond!: (r: JevResult) => void;
+  const pending = retryIssueAssessment(me, issue.id, () => new Promise<JevResult>(r => { respond = r; }));
+  expect(getIssue(db, issue.id).specAssessment).toMatchObject({ status: "pending", recordOnly: true });
+  expect(listIssues(db, { workspaceId: ws.id, ready: true }).map(i => i.id)).toEqual([issue.id]);
+  expect(startIssue(me, issue.id).status).toBe("in_progress");
+  respond({ kind: "success", probability: 0.9, model: "jev-1.13.0", inputTokens: 1, elapsedMs: 1 });
+  expect((await pending).labels).toEqual([]);
+});

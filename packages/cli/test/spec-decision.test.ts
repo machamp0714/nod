@@ -7,7 +7,7 @@ function setup() {
   const db = tempDb(), cwd = makeRepo();
   registerRepo(db, cwd, "API");
   const opts = { cwd, db, env: { TYPESAFE_API_KEY: "" } };
-  return { cwd, run: (args: string[], actor?: string) => runNod(args, { ...opts, ...(actor ? { actor } : {}) }) };
+  return { cwd, db, run: (args: string[], actor?: string) => runNod(args, { ...opts, ...(actor ? { actor } : {}) }) };
 }
 
 test("起票時に要らないと指定すると、有効な Workspace でも jev を呼ばずに記録し、着手できる", async () => {
@@ -103,4 +103,29 @@ test("複製は needs-spec を引き継ぐが起票時の要否は写さず、je
   expect(copied.json.specDecision).toBeNull();
   expect(copied.json.labels).toContain("needs-spec");
   expect(copied.json.specAssessment).toMatchObject({ status: "failed", failureKind: "missing_key" });
+});
+
+test("指定済みの Issue へのあとの assess は記録のみで、jev が 0.9 を返してもラベルを付けず、失敗のあとも着手できる", async () => {
+  const { cwd, db, run } = setup();
+  const failing = await run(["issue", "create", "失敗する", "--requested", "--no-needs-spec", "--json"]);
+  // 無効のときに起票し、あとで有効にして判定しても記録のみになる
+  await run(["workspace", "spec-assessment", "set", "on"]);
+  const failed = await run(["issue", "assess", failing.json.id, "--json"]);
+  expect(failed.json.specAssessment).toMatchObject({ status: "failed", failureKind: "missing_key", generation: 1, recordOnly: true });
+  expect(failed.json.specDecision).toEqual(failing.json.specDecision);
+  expect((await run(["issue", "start", failing.json.id, "--json"], "codex")).exitCode).toBe(0);
+
+  const no = await run(["issue", "create", "要らない", "--requested", "--no-needs-spec", "--json"]);
+  const yes = await run(["issue", "create", "要る", "--requested", "--needs-spec", "--json"]);
+  await run(["issue", "update", yes.json.id, "--remove-label", "needs-spec"]);
+  const preload = join(cwd, "fake-jev.ts");
+  writeFileSync(preload, 'globalThis.fetch = async () => Response.json({model:"jev-1.13.0", answers:{needs_spec:{type:"noul",noul:0.9}},usage:{input_tokens:2}});');
+  const fake = { cwd, db, env: { TYPESAFE_API_KEY: "test-key", BUN_OPTIONS: "--preload=" + preload } };
+  for (const issue of [no.json, yes.json]) {
+    const assessed = await runNod(["issue", "assess", issue.id, "--json"], fake);
+    expect(assessed.stderr).toBe("");
+    expect(assessed.json.specAssessment).toMatchObject({ status: "completed", probability: 0.9, recordOnly: true });
+    expect(assessed.json.labels).not.toContain("needs-spec");
+    expect(assessed.json.specDecision).toEqual(issue.specDecision);
+  }
 });
