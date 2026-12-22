@@ -745,7 +745,11 @@ rules:
     replace: |-
       4. **Spawn the candidates.** Before calling `task`, compare all workspace roots and artifact paths on the private launch list. If any are shared, do not dispatch until each run has its own. Give each candidate only its assigned workspace and artifact path, plus the same organic prompt. If a candidate cannot save its artifact, have it return the artifact in its result.
 
-         Apply arena Phase B, omitting `agent`, `model`, and `effort`. For configured runners, use each assigned seat's stem and a fresh opaque `r<ordinal>` that encodes neither the condition nor the model. Keep the run-to-condition mapping private. Do not share the preflight report, comparisons, condition or model labels, or evaluation instructions in shared `context` or a child brief. Dispatch, polling, and packing helpers use OMP's settings regardless of the candidate configuration.
+         Apply arena Phase B, omitting `agent`, `model`, and `effort`. For configured runners, use each assigned seat's stem and a fresh opaque `r<ordinal>` that encodes neither the condition nor the model.
+
+         Without an `arena runners` line, set `tasks[].name` to just `r<ordinal>` without a reserved routing stem. Use a distinct positive decimal ordinal for each run across all conditions. Do not encode a comparison role, condition, or model in the name.
+
+         Keep the run-to-condition mapping private. Do not share the preflight report, comparisons, condition or model labels, or evaluation instructions in shared `context` or a child brief. Dispatch, polling, and packing helpers use OMP's settings regardless of the candidate configuration.
   - id: model-eval-judge
     reason: "全条件の審査をまとめて1体にし、盲検の審査が成立しない場合を分ける"
     files: "^pstack/skills/poteto-mode/playbooks/eval\\.md$"

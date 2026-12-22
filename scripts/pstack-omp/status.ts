@@ -27,6 +27,7 @@
 //   読めなければ、名前を確かめられないことをそのファイルごとに出す。
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { inspect } from "node:util";
 import { INTERROGATE_ROUTES, parseInterrogateRoleValue } from "../../omp/content/interrogate/roles";
 import { readConfiguredRoleValue, readProjectConfig } from "../../omp/content/pstack/config";
 import { globalConfigPath, isMapping, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
@@ -220,14 +221,22 @@ export function status(ctx: Context, cwd: string): string[] {
   return lines;
 }
 
+function displayRoleValue(value: unknown): string {
+  // YAML anchors can make an invalid array or mapping refer to itself.
+  return value !== null && typeof value === "object"
+    ? inspect(value, { breakLength: Infinity, depth: 1 })
+    : JSON.stringify(value);
+}
+
 function showProjectRoutes(lines: string[], cwd: string, settings: OmpConfig | undefined): void {
   const config = readProjectConfig(cwd);
-  lines.push(`プロジェクトの pstack 設定: ${config.path ?? "ありません"}`);
-  if (config.path === null) return;
-
-  lines.push("  global の値の形のみを確認します（モデルの解決や対応する effort は確認しません）。");
-  if (settings === undefined) lines.push("  OMP の global の設定を読めないため、キーの値を確かめられません。");
+  lines.push(`プロジェクトの pstack 設定: ${config.path ?? (config.problems.length === 0 ? "ありません" : "特定できません")}`);
+  if (config.path !== null) {
+    lines.push("  global の値の形のみを確認します（モデルの解決や対応する effort は確認しません）。");
+    if (settings === undefined) lines.push("  OMP の global の設定を読めないため、キーの値を確かめられません。");
+  }
   for (const problem of config.problems) lines.push(`  ${problem}`);
+  if (config.path === null) return;
 
   const rawRoles = settings?.data.modelRoles;
   const modelRoles = isMapping(rawRoles) ? rawRoles : undefined;
@@ -239,7 +248,7 @@ function showProjectRoutes(lines: string[], cwd: string, settings: OmpConfig | u
         if (!key) continue;
         const { value, problem: keyProblem } = readConfiguredRoleValue(key, modelRoles);
         const problem = keyProblem ?? parseInterrogateRoleValue(value).problem;
-        const display = value === undefined ? "未設定" : JSON.stringify(value);
+        const display = value === undefined ? "未設定" : displayRoleValue(value);
         lines.push(`    modelRoles.${key}: ${display}${problem === undefined ? "" : `（${problem}）`}`);
       }
     }
@@ -259,7 +268,7 @@ function showTaskSettings(lines: string[], path: string, settings: OmpConfig | u
     const id = `modelRoles.${key}`;
     const value = valueAt(settings.data, id);
     const { problem } = parseInterrogateRoleValue(value);
-    const display = value === undefined ? problem : `${JSON.stringify(value)}${problem === undefined ? "" : `（${problem}）`}`;
+    const display = value === undefined ? problem : `${displayRoleValue(value)}${problem === undefined ? "" : `（${problem}）`}`;
     lines.push(`  ${id}: ${display}`);
   }
 

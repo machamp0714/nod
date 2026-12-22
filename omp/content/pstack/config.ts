@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -42,7 +42,7 @@ export function readConfiguredRoleValue(key: string, modelRoles: ModelRoles) {
 function parseConfig(path: string, text: string): ProjectConfig {
   const roles = new Map<PstackRole, ConfigRole>();
   const problems: string[] = [];
-  for (const [index, raw] of text.split(/\r?\n/).entries()) {
+  for (const [index, raw] of text.split(/\r\n|\r|\n/).entries()) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
     const number = index + 1;
@@ -83,11 +83,16 @@ function parseConfig(path: string, text: string): ProjectConfig {
 }
 
 function readConfigAt(root: string): ProjectConfig | undefined {
-  const path = join(root, ".pstack", "config.md");
+  const directory = join(root, ".pstack");
+  const path = join(directory, "config.md");
   let text: string;
   try {
     const entry = lstatSync(path, { throwIfNoEntry: false });
-    if (!entry) return;
+    if (!entry) {
+      // ENOENT at config.md can also mean that its parent symlink dangles.
+      if (lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink()) statSync(directory);
+      return;
+    }
     const file = entry.isSymbolicLink() ? statSync(path) : entry;
     if (!file.isFile()) {
       return { path, roles: new Map(), problems: [`${path}: 設定ファイルを読めません（通常のファイルではありません）。`] };
@@ -100,16 +105,57 @@ function readConfigAt(root: string): ProjectConfig | undefined {
   return parseConfig(path, text);
 }
 
+let localGitEnvVars: string[] | undefined;
+
+function noProjectConfig(problems: string[] = []): ProjectConfig {
+  return { path: null, roles: new Map(), problems };
+}
+
+function gitDiscoveryProblem(cwd: string, git: SpawnSyncReturns<string>): ProjectConfig {
+  const reason = git.error?.message || git.stderr.trim() || `git: ${git.signal ?? `exit ${git.status}`}`;
+  return noProjectConfig([`${cwd}: Git の作業ツリーを特定できません: ${reason}`]);
+}
+
+function outsideWorktree(stderr: string): boolean {
+  const message = stderr.trimEnd();
+  return message === "fatal: not a git repository (or any of the parent directories): .git"
+    || message === "fatal: this operation must be run in a work tree"
+    || (message.startsWith("fatal: not a git repository (or any parent up to mount point ")
+      && message.endsWith("\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set)."));
+}
+
 export function readProjectConfig(cwd: string): ProjectConfig {
-  const git = spawnSync("git", [
-    "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir",
-  ], { cwd, encoding: "utf8" });
-  const [worktree, gitDir, commonDir] = git.status === 0 ? git.stdout.split("\n") : [];
-  const current = readConfigAt(worktree || cwd);
-  if (current) return current;
-  if (commonDir && gitDir !== commonDir) {
-    const main = readConfigAt(dirname(commonDir));
-    if (main) return main;
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C" };
+  // As with pstack-omp's Git runner, use Git's repository-local list but
+  // retain Git configuration passed in the environment.
+  if (localGitEnvVars === undefined) {
+    const list = spawnSync("git", ["rev-parse", "--local-env-vars"], { cwd: "/", env, encoding: "utf8" });
+    if (list.status !== 0) return gitDiscoveryProblem(cwd, list);
+    localGitEnvVars = list.stdout.split("\n")
+      .filter((key) => key && key !== "GIT_CONFIG_PARAMETERS" && key !== "GIT_CONFIG_COUNT");
   }
-  return { path: null, roles: new Map(), problems: [] };
+  for (const key of localGitEnvVars) delete env[key];
+
+  // Query one path at a time; LF is also a valid character within a Git path.
+  const revParse = (flag: string) =>
+    spawnSync("git", ["rev-parse", "--path-format=absolute", flag], { cwd, env, encoding: "utf8" });
+  const top = revParse("--show-toplevel");
+  if (top.status !== 0) {
+    if (!top.error && top.status === 128 && outsideWorktree(top.stderr)) return readConfigAt(cwd) ?? noProjectConfig();
+    return gitDiscoveryProblem(cwd, top);
+  }
+  const worktree = top.stdout.slice(0, -1);
+  const current = readConfigAt(worktree);
+  if (current) return current;
+
+  const common = revParse("--git-common-dir");
+  if (common.status !== 0) return gitDiscoveryProblem(cwd, common);
+  const commonDir = common.stdout.slice(0, -1);
+  const main = dirname(commonDir);
+  if (main !== worktree) {
+    const git = revParse("--git-dir");
+    if (git.status !== 0) return gitDiscoveryProblem(cwd, git);
+    if (git.stdout.slice(0, -1) !== commonDir) return readConfigAt(main) ?? noProjectConfig();
+  }
+  return noProjectConfig();
 }

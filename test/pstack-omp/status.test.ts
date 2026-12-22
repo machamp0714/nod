@@ -154,6 +154,41 @@ describe("生成物・OMP の版・読み込みの設定", () => {
     expect(observedPaths.map((dir) => existsSync(dir) ? snapshot(dir) : undefined)).toEqual(before);
   });
 
+  test("Git が作業ツリーを特定できなければプロジェクトの pstack 設定が無いとは表示しない", async () => {
+    const sb = sandbox();
+    git(sb.root, sb.project, "init", "-q");
+    put(join(sb.project, ".git", "config"), "[broken\n");
+    const cwd = join(sb.project, "src");
+    put(join(cwd, ".pstack", "config.md"), "swarm workers: wrong-config\n");
+
+    const run = await sb.run("status", { cwd, env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("作業ツリーを特定できません");
+    expect(run.stdout).not.toContain("プロジェクトの pstack 設定: ありません");
+    expect(run.stdout).not.toContain("wrong-config");
+  });
+
+  test.each([
+    ["seat-cycle", "arena runners: seat-cycle, seat-good"],
+    ["interrogate-fable", "swarm workers: seat-good"],
+  ])("循環参照する modelRoles.%s を設定の問題として表示し、他の設定の表示を続ける", async (key, routing) => {
+    const sb = sandbox();
+    put(sb.configPath, `modelRoles:
+  ${key}: &cycle [*cycle]
+  seat-good: fixture/model:high
+`);
+    put(join(sb.project, ".pstack", "config.md"), routing);
+
+    const run = await sb.run("status", { cwd: sb.project, env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toMatch(new RegExp(`modelRoles\\.${key}:[^\\n]*候補列は使えません`));
+    expect(run.stdout).toContain('modelRoles.seat-good: "fixture/model:high"');
+    expect(run.stdout).toContain("プロジェクト（");
+  });
+
   test("プロジェクトに pstack 設定が無ければそう表示し、専用ロールの出力も残す", async () => {
     const sb = sandbox();
     const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });

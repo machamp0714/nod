@@ -61,6 +61,19 @@ async function load(roles = values, available = models, cwd = emptyCwd, model?: 
   };
 }
 
+async function withEnv<T>(env: Record<string, string>, run: () => Promise<T>): Promise<T> {
+  const previous = Object.keys(env).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, env);
+  try {
+    return await run();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 test("uses the first project config from a nested linked worktree without filling in missing role lines", async () => {
   using project = projectConfig("interrogate reviewers: interrogate-fable");
   const linked = join(project.cwd, "linked checkout");
@@ -107,6 +120,123 @@ test("uses the first project config from a nested linked worktree without fillin
   }
 });
 
+test("only falls back to main if a symlinked .pstack directory is readable and has no config", async () => {
+  using project = projectConfig("interrogate reviewers: interrogate-opus");
+  const linked = join(project.cwd, "linked");
+  git(project.cwd, project.cwd, "commit", "-qm", "Seed", "--allow-empty");
+  git(project.cwd, project.cwd, "worktree", "add", "--detach", linked);
+  const target = join(project.cwd, "shared config directory");
+  mkdirSync(target);
+  symlinkSync(target, join(linked, ".pstack"));
+
+  const session = await load(values, models, linked);
+  const fallback = JSON.parse((await session.check()).content[0]!.text);
+  expect(fallback.configPath).toBe(project.path);
+  expect(session.spawn(fallback.roles["interrogate reviewers"].seats[0].name)).toEqual({ model: "@interrogate-opus" });
+
+  rmSync(target, { recursive: true });
+  const blocked = JSON.parse((await session.check()).content[0]!.text);
+  expect(blocked.configPath).toBe(join(linked, ".pstack", "config.md"));
+  expect(blocked.problems).toEqual([expect.stringContaining("設定ファイルを読めません")]);
+  expect(session.spawn("InterrogateFable")).toMatchObject({ block: true, reason: blocked.problems[0] });
+});
+
+test.each(["broken local config", "dubious ownership", "invalid linked worktree", "missing Git"])(
+  "blocks pstack dispatch when Git discovery fails: %s",
+  async (failure) => {
+    using project = projectConfig("interrogate reviewers: interrogate-opus");
+    let root = project.cwd;
+    const env: Record<string, string> = {};
+    if (failure === "broken local config") {
+      writeFileSync(join(root, ".git", "config"), "[broken\n");
+    } else if (failure === "dubious ownership") {
+      env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1";
+      env.GIT_CONFIG_GLOBAL = join(project.cwd, "gitconfig");
+      env.GIT_CONFIG_NOSYSTEM = "1";
+    } else if (failure === "invalid linked worktree") {
+      root = join(project.cwd, "linked");
+      git(project.cwd, project.cwd, "commit", "-qm", "Seed", "--allow-empty");
+      git(project.cwd, project.cwd, "worktree", "add", "--detach", root);
+      writeFileSync(join(root, ".git"), `gitdir: ${join(project.cwd, "missing gitdir")}\n`);
+    } else {
+      const bin = join(root, "empty-bin");
+      mkdirSync(bin);
+      env.PATH = bin;
+    }
+
+    const cwd = join(root, "src");
+    mkdirSync(join(cwd, ".pstack"), { recursive: true });
+    writeFileSync(join(cwd, ".pstack", "config.md"), "interrogate reviewers: interrogate-astra");
+
+    const session = await load(values, models, cwd);
+    await withEnv(env, async () => {
+      const report = JSON.parse((await session.check()).content[0]!.text);
+      expect(report.configPath).toBeNull();
+      expect(report.problems).toEqual([expect.stringContaining("作業ツリーを特定できません")]);
+      expect(session.spawn("InterrogateFable")).toMatchObject({ block: true, reason: report.problems[0] });
+    });
+  },
+);
+
+test("uses the session checkout rather than a Git repository selected by inherited environment", async () => {
+  using project = projectConfig("interrogate reviewers: interrogate-opus");
+  using other = projectConfig("interrogate reviewers: interrogate-astra");
+  const cwd = join(project.cwd, "src");
+  mkdirSync(join(cwd, ".pstack"), { recursive: true });
+  writeFileSync(join(cwd, ".pstack", "config.md"), "interrogate reviewers: interrogate-fable");
+  const session = await load(values, models, cwd);
+
+  const gitDir = join(other.cwd, ".git");
+  const environments: Record<string, string>[] = [
+    { GIT_DIR: gitDir },
+    { GIT_DIR: gitDir, GIT_WORK_TREE: other.cwd },
+  ];
+  for (const env of environments) {
+    await withEnv(env, async () => {
+      const report = JSON.parse((await session.check()).content[0]!.text);
+      expect(report.configPath).toBe(project.path);
+      const [seat] = report.roles["interrogate reviewers"].seats;
+      expect(session.spawn(seat.name)).toEqual({ model: "@interrogate-opus" });
+    });
+  }
+});
+
+test("preserves newlines in checkout paths when choosing local and main config", async () => {
+  using project = projectConfig("interrogate reviewers: interrogate-fable");
+  const main = join(project.cwd, "main\ncheckout");
+  const decoy = join(project.cwd, "linked");
+  const linked = `${decoy}\n`;
+  mkdirSync(main);
+  mkdirSync(decoy);
+  git(project.cwd, main, "init", "-q");
+  git(project.cwd, decoy, "init", "-q");
+  git(project.cwd, main, "commit", "-qm", "Seed", "--allow-empty");
+  git(project.cwd, main, "worktree", "add", "--detach", linked);
+
+  const configIn = (root: string, key: string) => {
+    const dir = join(root, ".pstack");
+    mkdirSync(dir);
+    const path = join(dir, "config.md");
+    writeFileSync(path, `interrogate reviewers: ${key}`);
+    return path;
+  };
+  configIn(decoy, "interrogate-fable");
+  const mainPath = configIn(main, "interrogate-opus");
+  const localPath = configIn(linked, "interrogate-astra");
+  const cwd = join(linked, "src");
+  mkdirSync(cwd);
+  const session = await load(values, models, cwd);
+
+  const local = JSON.parse((await session.check()).content[0]!.text);
+  expect(local.configPath).toBe(localPath);
+  expect(session.spawn(local.roles["interrogate reviewers"].seats[0].name)).toEqual({ model: "@interrogate-astra" });
+
+  rmSync(localPath);
+  const fallback = JSON.parse((await session.check()).content[0]!.text);
+  expect(fallback.configPath).toBe(mainPath);
+  expect(session.spawn(fallback.roles["interrogate reviewers"].seats[0].name)).toEqual({ model: "@interrogate-opus" });
+});
+
 test("reads the starting directory directly when outside Git", async () => {
   const cwd = mkdtempSync(join(realpathSync(tmpdir()), "nod-pstack-outside-"));
   try {
@@ -121,6 +251,16 @@ test("reads the starting directory directly when outside Git", async () => {
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("does not let a comment hide unknown or configured roles in a CR-separated config", async () => {
+  using project = projectConfig("# budget: large\runknown role: ignored\rswarm workers: interrogate-astra\r");
+  const session = await load(values, models, project.cwd);
+
+  const report = JSON.parse((await session.check()).content[0]!.text);
+  expect(report.problems).toEqual([expect.stringContaining(`${project.path}:2: 未知の設定行: unknown role`)]);
+  expect(report.roles["swarm workers"].seats).toEqual([expect.objectContaining({ key: "interrogate-astra" })]);
+  expect(session.spawn("InterrogateFable")).toMatchObject({ block: true, reason: report.problems[0] });
 });
 
 test("reads ordered seats for all four roles from the session checkout and ignores budget comments", async () => {
@@ -355,6 +495,23 @@ test("selects the first known different creator, not a different provider or Cla
     seat: { key: "interrogate-opus" },
     creatorCheck: "different",
   });
+});
+
+test("skips the judge when every validated pool key has the parent's creator", async () => {
+  using project = projectConfig("arena cross-judge pool: interrogate-fable, interrogate-opus");
+  const session = await load(values, models, project.cwd, opus);
+  const report = JSON.parse((await session.check()).content[0]!.text);
+  const pool = report.roles["arena cross-judge pool"];
+
+  expect(pool.seats).toEqual([
+    expect.objectContaining({ key: "interrogate-fable", problem: null }),
+    expect.objectContaining({ key: "interrogate-opus", problem: null }),
+  ]);
+  expect(report.judge).toMatchObject({ mode: "skipped", reason: expect.stringContaining("作り手") });
+  expect(report.judge).not.toHaveProperty("seat");
+  for (const { name } of pool.seats) {
+    expect(session.spawn(name, "task")).toMatchObject({ block: true, reason: report.judge.reason });
+  }
 });
 
 test("reports an unchecked first judge for an unknown parent and validates the entire pool before selection", async () => {
