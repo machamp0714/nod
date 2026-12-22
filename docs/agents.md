@@ -140,8 +140,8 @@ skills:
 ```yaml
 modelRoles:
   interrogate-fable: anthropic/claude-fable-5-2:high
-  interrogate-opus: anthropic/claude-opus-5-5:high
-  interrogate-astra: openai-codex/gpt-6.2-astra:xhigh
+  interrogate-opus: anthropic/claude-opus-5-6:high
+  interrogate-astra: openai-codex/gpt-6.3-astra:high
 ```
 
 上は推奨の値で、未設定のロールに使われる代わりの値ではありません。
