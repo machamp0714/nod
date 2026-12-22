@@ -564,7 +564,9 @@ rules:
     replace: |-
       One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result. Include the affected names and reasons for any refusals even on a partial run.
 
-      **Model comparison:** If `arena runners` is configured, include one row per started seat in the synthesis note. If no seats started, say so without inventing rows. With no runner line, omit the comparison table for runners and keep the default OMP settings note from Phase A. Include a configured judge that started in the same comparison. Write no row for an unstarted, skipped, or default judge; report why a configured judge did not run.
+      **Decide whether to include a comparison before writing the synthesis.** If no configured role started a seat, write no model-comparison heading or table. For a default panel and default judge, use only the prose from Phase A and Phase C, including that the judge's vendor check did not run. Never put default seats in a model table.
+
+      If `arena runners` is configured, include one row per started seat in the synthesis note. If no seats started, say so without inventing rows. With no runner line, omit the comparison table for runners and keep the default OMP settings note from Phase A. Include a configured judge that started in the same comparison. Write no row for an unstarted, skipped, or default judge; report why a configured judge did not run.
 
       | Seat | Role | Specified | Actual | Comparison |
       | --- | --- | --- | --- | --- |
@@ -592,7 +594,7 @@ rules:
     files: "^pstack/skills/swarm/SKILL\\.md$"
     literal: "Spawn all N workers in one message with `subagent_type: generalPurpose`, `environment: \"cloud\"`, `run_in_background: true`, and the step 3 model, left unset for `auto` or `inherit-parent`. Use `environment: \"local\"` only when the worker needs access to something on the user's computer.\n\nWhen a worker must start from a non-default pushed branch, pass `cloud_base_branch`."
     replace: |-
-      Proceed only after this run's preflight passed. Start all N workers in one `task` call with N items in `tasks`; omit `agent`, `model`, and `effort`. They run on this computer, in the background by default, each in its own worktree when it writes (step 4). A worker that must start from a non-default pushed branch starts in a worktree checked out at that branch.
+      Proceed only after this run's preflight passed. Start all N workers in one `task` call with N items in `tasks`; omit `agent`, `model`, and `effort` from every item. **Do not select `scout` or any other agent for a read-only slice.** Check that these fields are absent before sending the batch; OMP's default agent is how reserved worker names are routed. Workers run locally, in the background by default, each in its own worktree when it writes (step 4). A worker starting from a non-default pushed branch starts in a worktree checked out at that branch.
 
       When the worker line is configured, set each item's `name` to the returned seat's `name` followed by `r<ordinal>`. Use a distinct positive decimal ordinal without leading zeroes for each worker, including later launches. Do not put role words or model names in a name. Let OMP add any collision suffix itself. Match this run's result envelopes to the exact agent IDs from the launch, removing only OMP's final `-N` (N at least 2) for the item name, not the ordinal.
   - id: task-swarm-dropouts
@@ -617,6 +619,7 @@ rules:
 
       Check the tool list already provided to you without calling any tools. If `pstack_check_routes` is not listed, do not attempt to call it. Otherwise, call it with `{}` before inspecting or creating worktrees or calling `task`. Keep the `roles["interrogate reviewers"].seats` from this call for dispatch and comparison.
 
+      - **Check the top-level `problems` first.** If it is nonempty, end the workflow with the preflight failure format. Copy each global line and its remedy. Do not call `task` even if every reviewer seat is valid. A global problem is not a reviewer dropout.
       - **Pass only** if the call succeeds, the top-level `problems` and the reviewer group's `problems` are empty, the reviewer seat list is present and nonempty, and every reviewer seat has `problem: null`. Ignore problems in all other role groups.
       - **Otherwise, stop immediately.** Do not inspect or create worktrees or call `task`. If the tool is unavailable, say that the routing extension is not loaded and that `extensions` must include nod's `omp/content` directory. If the call fails or the reviewer group or seat list is unavailable, say what failed or is missing. Use the final reply format below and end the run.
 
@@ -732,7 +735,7 @@ rules:
     replace: |-
       4. **Spawn the candidates.** Before any candidate dispatch, read `skill://arena` and run the routing preflight in its Phase A: work from one `pstack_check_routes` report for this run and require no global, arena runner, or arena pool problems. If the tool is unavailable or that check fails, stop without spawning and report the reason and any problems as in arena.
 
-         Apply arena Phase B, omitting `agent`, `model`, and `effort`. When `arena runners` is configured, launch every returned runner seat exactly once per condition. Do not add any seats. Use its stem and a fresh opaque `r<ordinal>` for each run that encodes neither the condition nor the model. Keep the run-to-condition mapping private. Do not share the preflight report, comparisons, condition or model labels, or evaluation instructions in shared `context` or a child brief. Each candidate receives the same organic task and only its own sanitized workspace. With no runner line, keep the original candidate count and say that candidates use OMP's settings. Dispatch, polling, and packing helpers use OMP's settings regardless of the candidate configuration.
+         Apply arena Phase B, omitting `agent`, `model`, and `effort`. When `arena runners` is configured, launch every returned runner seat exactly once per condition. Do not add any seats. Use its stem and a fresh opaque `r<ordinal>` for each run that encodes neither the condition nor the model. Keep the run-to-condition mapping private. Do not share the preflight report, comparisons, condition or model labels, or evaluation instructions in shared `context` or a child brief. Give each candidate the same organic task and a separate sanitized workspace per candidate, not one shared workspace per condition. If a candidate cannot save its artifact, have it return the artifact in its result. With no runner line, keep the original candidate count and say that candidates use OMP's settings. Dispatch, polling, and packing helpers use OMP's settings regardless of the candidate configuration.
   - id: model-eval-judge
     reason: "全条件の審査をまとめて1体にし、盲検の審査が成立しない場合を分ける"
     files: "^pstack/skills/poteto-mode/playbooks/eval\\.md$"

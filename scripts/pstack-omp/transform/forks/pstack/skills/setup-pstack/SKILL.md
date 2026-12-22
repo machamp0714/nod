@@ -5,7 +5,15 @@ description: "Read-only guidance for choosing pstack seats with .pstack/config.m
 
 # Setup pstack
 
-Show the user all four supported lines and their counts, where pstack reads them, and how to verify the routes. Do not create, edit, or write files or settings, including symlinks and OMP's `modelRoles`. Do not ask for a reasoning budget or set one.
+Do not create, edit, or write files or settings, including symlinks and OMP's `modelRoles`. Do not ask for a reasoning budget or set one.
+
+## Answer format
+
+Even when the user asks about only one role, answer with all three sections below. You may put the requested configuration change first, but the answer is incomplete if it leaves out any of these:
+
+1. **Supported lines:** Show all four line names with their syntax and counts. Explain that their entries are OMP `modelRoles` keys, not model strings.
+2. **Where the file is read:** Give the lookup order and warn that changing a shared target affects every project with a symlink to it.
+3. **How to verify:** Explain when to use `status` and when to use `pstack_check_routes`.
 
 ## What to put in `.pstack/config.md`
 
@@ -27,7 +35,7 @@ swarm workers: task
 
 Repeating a key creates separate seats in a panel. For example, the two `plan` entries in `arena runners` start independent candidates on the same route.
 
-Use only keys defined in OMP's `modelRoles` for this project. Limit project-specific examples to the keys the project uses. Set each key's value in OMP's settings (normally `~/.omp/agent/config.yml`, or Roles in `/model`) to one concrete `provider/model:effort` with a supported effort. Put only the key in `.pstack/config.md`, never the model string.
+Use only keys defined in OMP's `modelRoles` for this project. The four-line example shows the syntax even when the project uses fewer lines; when suggesting a specific change, use keys available to that project. Set each key's value in OMP's settings (normally `~/.omp/agent/config.yml`, or Roles in `/model`) to one concrete `provider/model:effort` with a supported effort. Put only the key in `.pstack/config.md`, never the model string.
 
 An omitted line keeps that role's existing behavior. Without an `interrogate reviewers` line, the three dedicated roles are `interrogate-fable`, `interrogate-opus`, and `interrogate-astra`, with InterrogateAstra handling a diff re-review. Arena and swarm use their normal OMP routes for omitted lines. Ordinary `poteto-agent` calls still use the `task` role.
 

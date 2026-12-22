@@ -1112,6 +1112,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(outputs).toMatch(/`specified`[\s\S]+only[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
     expect(outputs).toMatch(/\*\*Match\*\*[\s\S]+identical[\s\S]+\*\*Mismatch\*\*[\s\S]+differ[\s\S]+\*\*Unverified\*\*[\s\S]+incomplete/);
     expect(outputs).toMatch(/last turn that produced output[\s\S]+use usable results[\s\S]+`Mismatch` or `Unverified`/i);
+    expect(outputs).toMatch(/no (?:configured )?role started[\s\S]+no model-comparison heading or table/i);
     expect(outputs).toMatch(/no runner line[\s\S]+omit the comparison table/i);
     expectCurrentPstackGuidance(generated);
   });
@@ -1148,6 +1149,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(frame).toMatch(/stop before calling `task`[\s\S]+default panel|stop before calling `task`[\s\S]+do not fall back/i);
     expect(frame).toContain("every arm ran on the model OMP's settings gave it");
     expect(fanOut).toMatch(/preflight passed[\s\S]+one `task` call[\s\S]+omit `agent`, `model`, and `effort`[\s\S]+`r<ordinal>`/i);
+    expect(fanOut).toMatch(/do not select `scout`[\s\S]+read-only/i);
     expect(fanOut).toMatch(/refused[\s\S]+names and reasons[\s\S]+remaining worker outputs/i);
     expect(report).toMatch(/worker line is configured[\s\S]+one row per started worker[\s\S]+`<task-result>`[\s\S]+`model`/);
     expect(report).toMatch(/Mismatch[\s\S]+Unverified[\s\S]+use usable results/);
@@ -1183,6 +1185,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(generated).toMatch(/before any candidate[\s\S]+routing preflight[\s\S]+`pstack_check_routes`[\s\S]+stop without spawning/i);
     expect(generated).toMatch(/every returned runner seat exactly once per condition[\s\S]+do not add[\s\S]+with no runner line[\s\S]+original candidate count/i);
     expect(generated).toMatch(/fresh opaque `r<ordinal>`[\s\S]+neither the condition nor the model[\s\S]+do not share[\s\S]+preflight report/i);
+    expect(generated).toMatch(/separate sanitized workspace per candidate[\s\S]+not one shared workspace per condition/);
     expect(generated).toMatch(/at most one judge across all conditions[\s\S]+`judge\.mode`[\s\S]+sanitized label/i);
     expect(generated).toMatch(/skipped, refused, or fails[\s\S]+blinded review did not occur[\s\S]+no recommendation/i);
     expect(generated).toMatch(/candidate artifacts[\s\S]+your own observations[\s\S]+no recommendation/i);
@@ -1233,6 +1236,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(preflight).toMatch(/top-level `problems`[\s\S]+reviewer group[^`\n]*`problems`[\s\S]+every reviewer seat has `problem: null`/);
     expect(preflight).toMatch(/ignore problems (?:in|from) all other role groups/i);
     expect(preflight).toMatch(/stop immediately[\s\S]+Do not inspect or create worktrees or call `task`/);
+    expect(preflight).toMatch(/check the top-level `problems` first[\s\S]+do not call `task` even if every reviewer seat is valid/i);
     expect(preflight).toMatch(/tool is unavailable[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`/);
     expect(preflight).toMatch(/copy the global, reviewer-group, and non-null reviewer-seat problems verbatim/);
     expect(dispatch).toMatch(/one `task` call[\s\S]+one item per seat/);
@@ -1315,6 +1319,7 @@ describe("リポジトリの forks.yml の setup-pstack", () => {
     expect(body).toMatch(/do not (?:create, edit, or write|write)[^\n]+files?[\s\S]+do not ask[^\n]+budget/i);
     expect(body).toContain("`pstack_check_routes`");
     expect(body).toMatch(/bun [^\n]*scripts\/pstack-omp\/cli\.ts[^\n]* status/);
+    expect(body).toMatch(/answer format[\s\S]+even when[\s\S]+only one role[\s\S]+all four line names[\s\S]+lookup order[\s\S]+shared target[\s\S]+verify/i);
   });
 
   test("上流の setup-pstack の指紋が宣言と違うと、宣言の指紋を報告して失敗する", async () => {

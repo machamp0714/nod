@@ -159,6 +159,7 @@ function* configuredRoutes(path: ProjectConfig["path"], group: PstackRole, confi
 
 function parseGenericSeatName(spawnKey: string) {
   const leaf = spawnKey.slice(spawnKey.lastIndexOf(".") + 1);
+  if (!leaf.startsWith("PstackSeat")) return;
   // A caller's run ordinal uses r; only OMP's collision suffix uses a hyphen.
   const match = /^(PstackSeat([1-9]\d*)x[1-9]\d*)(?:r[1-9]\d*)?(?:-(?:[2-9]|[1-9]\d+))?$/.exec(leaf);
   if (!match) return;
@@ -211,10 +212,12 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
   const readModelRoles = readSettings ?? (await import("./interrogate/omp-settings")).readModelRoles;
 
   pi.on("before_subagent_spawn", (event, ctx) => {
-    // OMP normalizes an omitted task item agent to "task" before emitting the hook.
-    if (event.agent === "task" && event.spawnKey !== undefined) {
-      const seat = parseGenericSeatName(event.spawnKey);
-      if (!seat || seat.group === REVIEWERS) return;
+    const seat = event.spawnKey === undefined ? undefined : parseGenericSeatName(event.spawnKey);
+    if (seat && seat.group !== REVIEWERS) {
+      // OMP normalizes an omitted task item agent to "task" before emitting the hook.
+      if (event.agent !== "task") {
+        return { block: true, reason: `${seat.name}: pstack の予約名です。起動項目では agent を省略してください。` };
+      }
 
       const config = readProjectConfig(ctx.cwd);
       const configured = config.roles.get(seat.group);
@@ -278,7 +281,7 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
   pi.registerTool({
     name: "pstack_check_routes",
     label: "Check pstack routes",
-    description: "Check pstack model routing before dispatch. Reports seats and problems by role, plus the config path and global problems.",
+    description: "Check pstack model routing before dispatch. Top-level problems block every pstack role; role and seat problems block only workflows using that role.",
     parameters: pi.typebox.Type.Object({}),
     loadMode: "essential",
     approval: "read",
@@ -288,6 +291,7 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
       const pool = inspectGroup(config, ARENA_JUDGES, modelRoles, ctx);
       const report: RouteCheck = {
         configPath: config.path,
+        problems: config.problems,
         roles: {
           [REVIEWERS]: inspectGroup(config, REVIEWERS, modelRoles, ctx),
           [ARENA_RUNNERS]: inspectGroup(config, ARENA_RUNNERS, modelRoles, ctx),
@@ -295,9 +299,12 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
           "swarm workers": inspectGroup(config, "swarm workers", modelRoles, ctx),
         },
         judge: selectJudge(pool, ctx.model),
-        problems: config.problems,
       };
-      return { content: [{ type: "text", text: JSON.stringify(report) }] };
+      const content = [{ type: "text" as const, text: JSON.stringify(report) }];
+      if (report.problems.length > 0) {
+        content.push({ type: "text", text: "Global preflight failed. Stop before calling task, even if some seats are valid. Report the top-level problems and their suggested fixes to the user." });
+      }
+      return { content };
     },
   });
 }

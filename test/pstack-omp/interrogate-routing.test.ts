@@ -192,7 +192,9 @@ test("reports a repeated role locally and gives a global remove-or-comment hint 
   ].join("\n"));
   const { check } = await load(values, models, project.cwd);
 
-  const report = JSON.parse((await check()).content[0]!.text);
+  const { content } = await check();
+  const report = JSON.parse(content[0]!.text);
+  expect(content.slice(1).some(({ text }) => /stop before calling task/i.test(text))).toBe(true);
   expect(report.problems).toHaveLength(1);
   expect(report.problems[0]).toContain(`${project.path}:2:`);
   expect(report.problems[0]).toContain(unknown);
@@ -282,7 +284,7 @@ test("routes default task agent arena seats by opaque dispatch name, including r
   for (const name of ["Draft", `${first.name}-1`, `${first.name}r0`, `${first.name}r2-2-3`]) {
     expect(spawn(name, "task")).toBeUndefined();
   }
-  expect(spawn(first.name, "poteto-agent")).toBeUndefined();
+  expect(spawn("Draft", "poteto-agent")).toBeUndefined();
 });
 
 test("uses fresh arena routes and refuses removed or invalid seats with the current reason", async () => {
@@ -391,6 +393,11 @@ test("routes every named swarm worker to the one configured role and checks the 
     expect(spawn(name, "task")).toEqual({ model: "@interrogate-astra" });
   }
   expect(spawn("Summary", "task")).toBeUndefined();
+  expect(spawn(`${seat.name}r3`, "scout")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("agent を省略"),
+  });
+  expect(spawn("Summary", "scout")).toBeUndefined();
 
   project.write("swarm workers: unknown");
   expect(spawn(`${seat.name}r2`, "task")).toMatchObject({
