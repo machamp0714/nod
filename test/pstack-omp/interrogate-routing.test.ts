@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import routing, { type ResolvedModel, type RoutingExtensionApi } from "../../omp/content/interrogate-routing";
@@ -28,7 +28,7 @@ beforeAll(() => { emptyCwd = mkdtempSync(join(tmpdir(), "nod-pstack-routes-empty
 afterAll(() => rmSync(emptyCwd, { recursive: true, force: true }));
 
 function projectConfig(contents: string) {
-  const cwd = mkdtempSync(join(tmpdir(), "nod-pstack-routes-"));
+  const cwd = mkdtempSync(join(realpathSync(tmpdir()), "nod-pstack-routes-"));
   const dir = join(cwd, ".pstack");
   const path = join(dir, "config.md");
   const write = (text: string) => writeFileSync(path, text);
@@ -60,6 +60,68 @@ async function load(roles = values, available = models, cwd = emptyCwd) {
     },
   };
 }
+
+test("uses the first project config from a nested linked worktree without filling in missing role lines", async () => {
+  using project = projectConfig("interrogate reviewers: interrogate-fable");
+  const linked = join(project.cwd, "linked checkout");
+  git(project.cwd, project.cwd, "commit", "-qm", "Seed", "--allow-empty");
+  git(project.cwd, project.cwd, "worktree", "add", "--detach", linked);
+  const shared = join(project.cwd, "shared roles.md");
+  writeFileSync(shared, "interrogate reviewers: interrogate-opus");
+  rmSync(project.path);
+  symlinkSync(shared, project.path);
+  const insideMain = join(project.cwd, "src");
+  const insideLinked = join(linked, "src");
+  mkdirSync(insideMain);
+  mkdirSync(insideLinked);
+
+  const main = await load(values, models, insideMain);
+  const linkedSession = await load(values, models, insideLinked);
+  for (const session of [main, linkedSession]) {
+    const result = JSON.parse((await session.check()).content[0]!.text);
+    expect(result.configPath).toBe(project.path);
+    const [seat] = result.roles["interrogate reviewers"].seats;
+    expect(seat.key).toBe("interrogate-opus");
+    expect(session.spawn(seat.name)).toEqual({ model: "@interrogate-opus" });
+  }
+
+  mkdirSync(join(linked, ".pstack"));
+  const localPath = join(linked, ".pstack", "config.md");
+  writeFileSync(localPath, "swarm workers: interrogate-astra");
+  const local = JSON.parse((await linkedSession.check()).content[0]!.text);
+  expect(local.configPath).toBe(localPath);
+  expect(local.roles["interrogate reviewers"].configured).toBe(false);
+  expect(linkedSession.spawn("InterrogateFable")).toEqual({ model: "@interrogate-fable" });
+
+  rmSync(localPath);
+  symlinkSync(join(linked, "missing.md"), localPath);
+  for (const kind of ["dangling symlink", "directory"]) {
+    if (kind === "directory") {
+      rmSync(localPath);
+      mkdirSync(localPath);
+    }
+    const blocked = JSON.parse((await linkedSession.check()).content[0]!.text);
+    expect(blocked.configPath).toBe(localPath);
+    expect(blocked.problems).toEqual([expect.stringContaining("設定ファイルを読めません")]);
+    expect(linkedSession.spawn("InterrogateFable")?.block).toBe(true);
+  }
+});
+
+test("reads the starting directory directly when outside Git", async () => {
+  const cwd = mkdtempSync(join(realpathSync(tmpdir()), "nod-pstack-outside-"));
+  try {
+    mkdirSync(join(cwd, ".pstack"));
+    const path = join(cwd, ".pstack", "config.md");
+    writeFileSync(path, "interrogate reviewers: interrogate-astra");
+    const session = await load(values, models, cwd);
+    const result = JSON.parse((await session.check()).content[0]!.text);
+    expect(result.configPath).toBe(path);
+    const [seat] = result.roles["interrogate reviewers"].seats;
+    expect(session.spawn(seat.name)).toEqual({ model: "@interrogate-astra" });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 test("reads ordered seats for all four roles from the session checkout and ignores budget comments", async () => {
   using project = projectConfig([

@@ -1,5 +1,6 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { lstatSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 export const PSTACK_ROLES = [
   "interrogate reviewers",
@@ -81,15 +82,34 @@ function parseConfig(path: string, text: string): ProjectConfig {
   return { path, roles, problems };
 }
 
-export function readProjectConfig(cwd: string): ProjectConfig {
-  const path = join(cwd, ".pstack", "config.md");
+function readConfigAt(root: string): ProjectConfig | undefined {
+  const path = join(root, ".pstack", "config.md");
   let text: string;
   try {
-    if (!lstatSync(path, { throwIfNoEntry: false })) return { path: null, roles: new Map(), problems: [] };
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry) return;
+    const file = entry.isSymbolicLink() ? statSync(path) : entry;
+    if (!file.isFile()) {
+      return { path, roles: new Map(), problems: [`${path}: 設定ファイルを読めません（通常のファイルではありません）。`] };
+    }
     text = readFileSync(path, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return { path, roles: new Map(), problems: [`${path}: 設定ファイルを読めません${code ? ` (${code})` : ""}。`] };
   }
   return parseConfig(path, text);
+}
+
+export function readProjectConfig(cwd: string): ProjectConfig {
+  const git = spawnSync("git", [
+    "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir",
+  ], { cwd, encoding: "utf8" });
+  const [worktree, gitDir, commonDir] = git.status === 0 ? git.stdout.split("\n") : [];
+  const current = readConfigAt(worktree || cwd);
+  if (current) return current;
+  if (commonDir && gitDir !== commonDir) {
+    const main = readConfigAt(dirname(commonDir));
+    if (main) return main;
+  }
+  return { path: null, roles: new Map(), problems: [] };
 }
