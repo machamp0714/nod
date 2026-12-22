@@ -571,15 +571,36 @@ rules:
     literal: "Open a todolist with one entry per phase before launching anything."
     replace: "Before launching anything, call the `todo` tool with `op: \"init\"` and a `list` of one phase per phase below, then mark each with `op: \"start\"` and `op: \"done\"`. A subagent has no `todo` tool, so it keeps the list in its reply."
   - id: model-swarm-workers
-    reason: "workers のモデルを pstack-models.mdc の行と slug で選ぶ手順を、OMP の設定のモデルで動くと書く手順にする（モデルの競争の腕も数はそのまま）"
+    reason: "swarm の行を点検し、設定があれば全ワーカーで同じ席のキーを使う"
     files: "^pstack/skills/swarm/SKILL\\.md$"
     literal: "3. Pick the worker model from the `swarm workers` line in `~/.cursor/rules/pstack-models.mdc`. If the rule or that line is missing, use `claude-opus-5-5-high-fast`. For `auto` or `inherit-parent`, omit `model` so the workers run on the parent model. If the Task tool rejects a slug, use the default and say so. If it rejects the default, use the closest valid slug of the same family from its error message. For a model race, name each arm's model up front. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill (`read` `skill://poteto-mode`)."
-    replace: "3. Pass no `model` or `effort`. Every worker runs on the model and reasoning level of its agent definition and the user's `modelRoles` in OMP's settings. This OMP setup does not use pstack's model rule or its `swarm workers` line. For a model race, start each arm as planned and say in the report that every arm ran on the model OMP's settings gave it."
+    replace: |-
+      3. **Required routing preflight.** If `pstack_check_routes` is not listed, stop without calling it and report that `extensions` must include nod's `omp/content` directory. Otherwise call it with `{}` before spawning workers. Pass only if the call succeeds, top-level `problems` is empty, and `roles["swarm workers"]` has a `configured` flag, empty `problems`, and a `seats` list. When configured, that list must contain one seat with `problem: null`. Ignore other role groups.
+
+         If the check fails, stop before calling `task`. Report missing data or tool failure, and quote the global, worker group, and worker seat problems verbatim. Do not fall back.
+
+         When the line is configured, use the returned seat for every worker; the number of workers still comes from the shape of the work. Otherwise, every worker runs on the model and reasoning level of its agent definition and the user's `modelRoles` in OMP's settings. In this default case, for a model race, start each arm as planned and say in the report that every arm ran on the model OMP's settings gave it.
   - id: task-swarm-workers
     reason: "swarm の子をクラウドの VM（environment: \"cloud\"）で起動する手順と cloud_base_branch を、OMP のサブエージェントで起動する手順にする。並列の調査が目的なので止めない（2026-11-25、利用者の判断）"
     files: "^pstack/skills/swarm/SKILL\\.md$"
     literal: "Spawn all N workers in one message with `subagent_type: generalPurpose`, `environment: \"cloud\"`, `run_in_background: true`, and the step 3 model, left unset for `auto` or `inherit-parent`. Use `environment: \"local\"` only when the worker needs access to something on the user's computer.\n\nWhen a worker must start from a non-default pushed branch, pass `cloud_base_branch`."
-    replace: "Start all N workers in one `task` call with N items in `tasks` and `agent` omitted. They run on this computer, in the background by default, each in its own worktree when it writes (step 4). A worker that must start from a non-default pushed branch starts in a worktree checked out at that branch."
+    replace: |-
+      Proceed only after this run's preflight passed. Start all N workers in one `task` call with N items in `tasks`; omit `agent`, `model`, and `effort`. They run on this computer, in the background by default, each in its own worktree when it writes (step 4). A worker that must start from a non-default pushed branch starts in a worktree checked out at that branch.
+
+      When the worker line is configured, set each item's `name` to the returned seat's `name` followed by `r<ordinal>`. Use a distinct positive decimal ordinal without leading zeroes for each worker, including later launches. Do not put role words or model names in a name. Let OMP add any collision suffix itself. Match this run's result envelopes to the exact agent IDs from the launch, removing only OMP's final `-N` (N at least 2) for the item name, not the ordinal.
+  - id: task-swarm-dropouts
+    reason: "起動時の拒否を席の名前と理由で報告し、残った結果を使う"
+    files: "^pstack/skills/swarm/SKILL\\.md$"
+    literal: "If a worker drops out, proceed with N-1 and note it."
+    replace: "If a worker drops out or is refused at spawn, record the affected names and reasons and proceed with the remaining worker outputs. Do not replace a refused worker with a default seat."
+  - id: output-swarm-worker-comparison
+    reason: "swarm の行を設定したときにワーカーごとのモデル照合を出す"
+    files: "^pstack/skills/swarm/SKILL\\.md$"
+    literal: "Return one consolidated in-chat report with a result table, issue one-liners, gaps or dropouts, and the race rule when used."
+    replace: |-
+      Return one consolidated in-chat report with a result table, issue one-liners, gaps or dropouts, and the race rule when used.
+
+      If the worker line is configured, add a Model comparison with one row per started worker: its dispatched name, `role`, literal `specified`, actual, and comparison. Use only this run's OMP `<task-result>` `model` as the actual `provider/model:effort`. Identical complete values mean `Match`; different complete values mean `Mismatch`; missing, incomplete, or failed results mean `Unverified` with the reason and unavailable values marked as such. Never substitute the preflight resolution or a worker's self-report. OMP reports the last turn that produced output, not every turn. Still use usable results with `Mismatch` or `Unverified`, and say so. Without a worker line, omit the model comparison and keep the default report.
   - id: preflight-interrogate-reviewers
     reason: "作業ツリーを調べる Frame の前にレビュー経路を点検する"
     files: "^pstack/skills/interrogate/SKILL\\.md$"

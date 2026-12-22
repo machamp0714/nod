@@ -381,6 +381,29 @@ test("reports an unchecked first judge for an unknown parent and validates the e
   });
 });
 
+test("routes every named swarm worker to the one configured role and checks the current line", async () => {
+  using project = projectConfig("swarm workers: interrogate-astra\narena runners: unknown");
+  const { check, spawn } = await load(values, models, project.cwd);
+  const result = JSON.parse((await check()).content[0]!.text);
+  const [seat] = result.roles["swarm workers"].seats;
+  expect(seat.name).not.toMatch(/swarm|worker|astra|openai/i);
+  for (const name of [`${seat.name}r1`, `${seat.name}r2`, `Parent.${seat.name}r140-3`]) {
+    expect(spawn(name, "task")).toEqual({ model: "@interrogate-astra" });
+  }
+  expect(spawn("Summary", "task")).toBeUndefined();
+
+  project.write("swarm workers: unknown");
+  expect(spawn(`${seat.name}r2`, "task")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("modelRoles.unknown"),
+  });
+  project.write("# no worker line");
+  expect(spawn(`${seat.name}r2`, "task")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("swarm workers"),
+  });
+});
+
 test("routes each configured reviewer including duplicate keys and OMP suffixes, then refuses stale and malformed names", async () => {
   using project = projectConfig("interrogate reviewers: interrogate-opus, interrogate-astra, interrogate-opus");
   const { check, spawn } = await load(values, models, project.cwd);

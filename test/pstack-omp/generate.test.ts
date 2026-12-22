@@ -1063,6 +1063,44 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(generated).not.toMatch(/does not use[^\n]+`arena runners`/);
   });
 
+  test("generated swarm checks only its worker group and identifies each configured worker in the report", async () => {
+    const path = "pstack/skills/swarm/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const swarmRules = repo.rules.filter((rule) => rule.files === "^pstack/skills/swarm/SKILL\\.md$");
+    const literal = (id: string) => swarmRules.find((rule) => rule.id === id)!.literal!;
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      [path]: skillMd("swarm", [
+        "## Phase A: Frame",
+        "1. State the done predicate and report.",
+        "2. Partition work or run a race.",
+        literal("model-swarm-workers"),
+        "## Phase B: Fan out",
+        literal("task-swarm-workers"),
+        "If a worker drops out, proceed with N-1 and note it.",
+        "## Phase D: Report",
+        "Return one consolidated in-chat report with a result table, issue one-liners, gaps or dropouts, and the race rule when used.",
+      ].join("\n\n")),
+    });
+    sb.pin();
+    rules(sb, swarmRules.filter((rule) => rule.id !== "todo-swarm-phases"));
+
+    const run = await sb.sync();
+
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    const [frame, rest] = generated.split("## Phase B: Fan out");
+    const [fanOut, report] = rest!.split("## Phase D: Report");
+    expect(frame).toMatch(/`pstack_check_routes`[\s\S]+top-level `problems`[\s\S]+roles\["swarm workers"\][\s\S]+ignore other role groups/i);
+    expect(frame).toMatch(/stop before calling `task`[\s\S]+default panel|stop before calling `task`[\s\S]+do not fall back/i);
+    expect(frame).toContain("every arm ran on the model OMP's settings gave it");
+    expect(fanOut).toMatch(/preflight passed[\s\S]+one `task` call[\s\S]+omit `agent`, `model`, and `effort`[\s\S]+`r<ordinal>`/i);
+    expect(fanOut).toMatch(/refused[\s\S]+names and reasons[\s\S]+remaining worker outputs/i);
+    expect(report).toMatch(/worker line is configured[\s\S]+one row per started worker[\s\S]+`<task-result>`[\s\S]+`model`/);
+    expect(report).toMatch(/Mismatch[\s\S]+Unverified[\s\S]+use usable results/);
+    expect(report).toMatch(/without a worker line[\s\S]+omit the model comparison/i);
+  });
+
   test("生成した interrogate は関係する経路だけを点検し、返された全席を一度に起動し、今回のモデルと effort を席ごとに照合する", async () => {
     const path = "pstack/skills/interrogate/SKILL.md";
     const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };

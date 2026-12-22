@@ -214,7 +214,7 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
     // OMP normalizes an omitted task item agent to "task" before emitting the hook.
     if (event.agent === "task" && event.spawnKey !== undefined) {
       const seat = parseGenericSeatName(event.spawnKey);
-      if (seat?.group !== ARENA_RUNNERS && seat?.group !== ARENA_JUDGES) return;
+      if (!seat || seat.group === REVIEWERS) return;
 
       const config = readProjectConfig(ctx.cwd);
       const configured = config.roles.get(seat.group);
