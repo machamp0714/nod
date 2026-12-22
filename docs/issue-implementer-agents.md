@@ -24,7 +24,7 @@ extensions:
 | `task-implementer` | `"@implement-task"` | `tools: read, write, edit, bash, grep, glob, lsp, ast_edit`、`autoload-skills: tdd` |
 | `spec-conformance-reviewer` | `"@review-spec"` | `tools: read, grep, glob, bash` |
 | `best-practice-reviewer` | `"@review-spec"` | `tools: read, grep, glob` |
-| `interrogate-reviewer` | `"@interrogate-unrouted"` | `tools: [interrogate_check_routes, read, grep, glob, bash, edit, write, lsp]` |
+| `interrogate-reviewer` | `"@interrogate-unrouted"` | `tools: [pstack_check_routes, read, grep, glob, bash, edit, write, lsp]` |
 
 frontmatter について、OMP の振る舞いで知っておくことは次のとおり。
 
@@ -94,7 +94,7 @@ modelRoles:
 | 要求が変わらない差分の再レビュー（自動の往復・人の依頼の往復・CI の修正のあと） | InterrogateAstra（ロール `interrogate-astra`）の1体だけ。初回が0体だった Issue でも同じ |
 
 - 重要な箇所は、お金（請求・課金・決済・料金の計算）、認証・認可（ログイン・権限・トークンや秘密値の扱い）、プロジェクトのコア、既存のデータの消失・破壊につながる変更である。判定は `issue-implementer` が固定した差分と要求から行い、判断がつかなければ重要とする。選んだ経路と判定の根拠も、指摘の一覧の回の節に残る。
-- 1体の回も、`interrogate_check_routes` の事前確認は3つのロールすべてに求める。InterrogateAstra が使えないときは、ほかの担当に振り替えずに止まる。
+- 1体の回も、`pstack_check_routes` の事前確認は3つのロールすべてに求める。InterrogateAstra が使えないときは、ほかの担当に振り替えずに止まる。
 - プロジェクトのコアは、リポジトリの `CLAUDE.md` か `AGENTS.md` に見出しが「レビューで重要な箇所」の節を置いて宣言できる。宣言があれば、コアはそこに書いた範囲だけになる（両方のファイルにあれば、どちらかに書いた範囲）。宣言が無ければ、`issue-implementer` が要求とリポジトリの文書と差分から判断する。お金・認証認可・データの消失・破壊は、宣言によらず重要とする。この節を足す・変える・消す PR は、初回（と要求の変更による PR 全体の再レビュー）を3体で行う。宣言の書き方の例（このリポジトリには宣言を置いていない）:
 
 ```markdown
@@ -142,7 +142,7 @@ agent 定義かスキルが変わった場合、計画に検証の Task があ�
 
 定義の決まりのうち、仕組みで確かめているのは次だけである。ほかの決まりは定義の指示で守らせている（[残る危険](#残る危険)）。
 
-- **`/interrogate` のルートの拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `interrogate_check_routes` は、3つの専用ロールの値を読み、値が `provider/model:effort` の形か、OMP がそのモデルにそのとおり解決できるか、そのモデルが指定の effort を扱えるかを返す。`interrogate-reviewer` は最初にこれを呼び、問題があればレビューを始めない（これは定義の指示）。フック `before_subagent_spawn` は、`interrogate-reviewer` の起動のたびに、起動の名前に対応するロールのモデルを割り当てる。名前が3つのどれでもないときと、ロールに問題があるときは、起動を止める。
+- **`/interrogate` のルートの拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `pstack_check_routes` は、3つの専用ロールの値を読み、値が `provider/model:effort` の形か、OMP がそのモデルにそのとおり解決できるか、そのモデルが指定の effort を扱えるかを返す。`interrogate-reviewer` は最初にこれを呼び、問題があればレビューを始めない（これは定義の指示）。フック `before_subagent_spawn` は、`interrogate-reviewer` の起動のたびに、起動の名前に対応するロールのモデルを割り当てる。名前が3つのどれでもないときと、ロールに問題があるときは、起動を止める。
 - **frontmatter の `spawns`**: `issue-implementer` が `task` で起動できる担当は `spawns` の4つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので `task` では agent を起動できないが、bash から `omp` を実行して agent を起動することは止めない（[残る危険](#残る危険)）。
 - **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`task-implementer` はキーの集合と `name`・`model`、`autoload-skills` に `tdd` を含むこと、`tools` に `task` と `eval` を含まないことを固定している。`spec-conformance-reviewer` と `best-practice-reviewer` はキーの集合と `name`・`model`・`tools` の集合を固定している。`task-implementer` の `tools` のそのほかの値と、`interrogate-reviewer` の frontmatter は固定していない。
 - **定義の字数の上限のテスト**: 対象の定義（`issue-implementer`、`task-implementer`、`spec-conformance-reviewer`、`best-practice-reviewer`、`interrogate-reviewer`）ごとに字数の上限をテストで置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。

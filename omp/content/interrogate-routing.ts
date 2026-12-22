@@ -52,11 +52,28 @@ export interface RoutingExtensionApi {
 type Route = (typeof INTERROGATE_ROUTES)[number];
 type RoleSettingsReader = () => Record<string, unknown> | undefined;
 
+type RoleLine = "interrogate reviewers" | "arena runners" | "arena cross-judge pool" | "swarm workers";
+
+interface RouteSeat {
+  name: string;
+  role: string;
+  key: string;
+  specified: unknown;
+  resolvedModel: string | null;
+  problem: string | null;
+}
+
+interface RouteCheck {
+  configPath: string | null;
+  roles: Record<RoleLine, { configured: boolean; seats: RouteSeat[]; problems: string[] }>;
+  problems: string[];
+}
+
 function effortOptions(efforts: readonly string[] | undefined) {
   return ` 選べる effort: ${efforts?.filter(isConcreteEffort).join("、") || "なし"}。`;
 }
 
-function inspectRoute(route: Route, roles: Record<string, unknown> | undefined, ctx: Context) {
+function inspectRoute(route: Route, roles: Record<string, unknown> | undefined, ctx: Context): RouteSeat {
   const role = `@${route.key}`;
   const value = roles?.[route.key];
   const parsed = parseInterrogateRoleValue(value);
@@ -88,6 +105,7 @@ function inspectRoute(route: Route, roles: Record<string, unknown> | undefined, 
   return {
     name: route.name,
     role,
+    key: route.key,
     specified: value ?? null,
     resolvedModel,
     problem: problem === undefined
@@ -116,16 +134,29 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
   });
 
   pi.registerTool({
-    name: "interrogate_check_routes",
-    label: "Check interrogate routes",
-    description: "Read and validate the three interrogate model roles in this session before starting review work. Returns each task name, role, configured value, resolved provider/model, and any problem.",
+    name: "pstack_check_routes",
+    label: "Check pstack routes",
+    description: "Check pstack model routing before dispatch. Reports seats and problems by role, plus the config path and global problems. Validates the default interrogate reviewers.",
     parameters: pi.typebox.Type.Object({}),
     loadMode: "essential",
     approval: "read",
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-      const roles = readModelRoles();
-      const routes = INTERROGATE_ROUTES.map((route) => inspectRoute(route, roles, ctx));
-      return { content: [{ type: "text", text: JSON.stringify({ routes }) }] };
+      const modelRoles = readModelRoles();
+      const report: RouteCheck = {
+        configPath: null,
+        roles: {
+          "interrogate reviewers": {
+            configured: false,
+            seats: INTERROGATE_ROUTES.map((route) => inspectRoute(route, modelRoles, ctx)),
+            problems: [],
+          },
+          "arena runners": { configured: false, seats: [], problems: [] },
+          "arena cross-judge pool": { configured: false, seats: [], problems: [] },
+          "swarm workers": { configured: false, seats: [], problems: [] },
+        },
+        problems: [],
+      };
+      return { content: [{ type: "text", text: JSON.stringify(report) }] };
     },
   });
 }

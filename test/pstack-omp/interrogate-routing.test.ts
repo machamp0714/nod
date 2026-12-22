@@ -35,8 +35,8 @@ async function load(roles = values, available = models) {
       return handler({ agent, spawnKey }, ctx);
     },
     async check() {
-      const tool = tools.get("interrogate_check_routes");
-      if (!tool) throw new Error("interrogate_check_routes is not registered");
+      const tool = tools.get("pstack_check_routes");
+      if (!tool) throw new Error("pstack_check_routes is not registered");
       return tool.execute("test-call", {}, undefined, undefined, ctx);
     },
   };
@@ -91,18 +91,17 @@ test("refuses a colon-qualified model without effort and reports its available e
     { ...values, "interrogate-astra": value },
     { [value]: model },
   );
-  const result = spawn("InterrogateAstra");
-  expect(result?.block).toBe(true);
-  expect(result?.reason).toContain("選べる effort: low、xhigh。");
-  expect(result?.reason).toContain("effort がありません");
+  const problem = 'InterrogateAstra (modelRoles.interrogate-astra = "openai-codex/gpt-6.2-astra:2026-12-02"): effort がありません。provider/model:effort を設定してください。 選べる effort: low、xhigh。';
+  expect(spawn("InterrogateAstra")).toEqual({ block: true, reason: problem });
 
   const report = await check();
-  expect(JSON.parse(report.content[0]?.text ?? "").routes).toContainEqual({
+  expect(JSON.parse(report.content[0]?.text ?? "").roles["interrogate reviewers"].seats).toContainEqual({
     name: "InterrogateAstra",
     role: "@interrogate-astra",
+    key: "interrogate-astra",
     specified: value,
     resolvedModel: value,
-    problem: result?.reason,
+    problem,
   });
 });
 
@@ -124,35 +123,54 @@ test.each([
   expect(result?.reason).toContain(reason);
 });
 
-test("the route check distinguishes valid, missing, and mismatched settings for the parent", async () => {
-  const { check } = await load(
+test("without project configuration, the route check reports the default reviewers and separates their problems", async () => {
+  const { check, spawn } = await load(
     { ...values, "interrogate-opus": undefined },
     { ...models, "@interrogate-astra": { ...astra, id: "gpt-6.2-astra-latest" } },
   );
+  const missing = "InterrogateOpus (modelRoles.interrogate-opus = 未設定): 未設定です。";
+  const mismatch = 'InterrogateAstra (modelRoles.interrogate-astra = "openai-codex/gpt-6.2-astra:xhigh"): openai-codex/gpt-6.2-astra-latest に解決されました。そのモデルを使う場合は、正確な provider/model を設定してください。';
   const result = await check();
   expect(JSON.parse(result.content[0]?.text ?? "")).toEqual({
-    routes: [
-      {
-        name: "InterrogateFable",
-        role: "@interrogate-fable",
-        specified: "anthropic/claude-fable-5-2:high",
-        resolvedModel: "anthropic/claude-fable-5-2",
-        problem: null,
+    configPath: null,
+    roles: {
+      "interrogate reviewers": {
+        configured: false,
+        seats: [
+          {
+            name: "InterrogateFable",
+            role: "@interrogate-fable",
+            key: "interrogate-fable",
+            specified: "anthropic/claude-fable-5-2:high",
+            resolvedModel: "anthropic/claude-fable-5-2",
+            problem: null,
+          },
+          {
+            name: "InterrogateOpus",
+            role: "@interrogate-opus",
+            key: "interrogate-opus",
+            specified: null,
+            resolvedModel: null,
+            problem: missing,
+          },
+          {
+            name: "InterrogateAstra",
+            role: "@interrogate-astra",
+            key: "interrogate-astra",
+            specified: "openai-codex/gpt-6.2-astra:xhigh",
+            resolvedModel: "openai-codex/gpt-6.2-astra-latest",
+            problem: mismatch,
+          },
+        ],
+        problems: [],
       },
-      {
-        name: "InterrogateOpus",
-        role: "@interrogate-opus",
-        specified: null,
-        resolvedModel: null,
-        problem: expect.stringContaining("modelRoles.interrogate-opus = 未設定"),
-      },
-      {
-        name: "InterrogateAstra",
-        role: "@interrogate-astra",
-        specified: "openai-codex/gpt-6.2-astra:xhigh",
-        resolvedModel: "openai-codex/gpt-6.2-astra-latest",
-        problem: expect.stringContaining("modelRoles.interrogate-astra"),
-      },
-    ],
+      "arena runners": { configured: false, seats: [], problems: [] },
+      "arena cross-judge pool": { configured: false, seats: [], problems: [] },
+      "swarm workers": { configured: false, seats: [], problems: [] },
+    },
+    problems: [],
   });
+  expect(spawn("InterrogateFable")).toEqual({ model: "@interrogate-fable" });
+  expect(spawn("InterrogateOpus")).toEqual({ block: true, reason: missing });
+  expect(spawn("InterrogateAstra")).toEqual({ block: true, reason: mismatch });
 });
