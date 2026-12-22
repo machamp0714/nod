@@ -1007,13 +1007,17 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(out("pstack/skills/poteto-mode/playbooks/babysit.md")).toBe(BABYSIT);
   });
 
-  test("生成した interrogate は起動前に経路を確かめ、同じ定義の3項目を一度に起動し、今回の実際のモデルと effort を最終出力で照合する", async () => {
+  test("生成した interrogate は関係する経路だけを点検し、返された全席を一度に起動し、今回のモデルと effort を席ごとに照合する", async () => {
     const path = "pstack/skills/interrogate/SKILL.md";
     const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
     const sb = sandbox();
     sb.commit("0.15.46", {
       "pstack/skills/arena/SKILL.md": skillMd("arena", "Phases A, B, and F."),
       [path]: skillMd("interrogate", [
+        "## Frame",
+        "",
+        "The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree.",
+        "",
         "## Fan out",
         "",
         "Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:",
@@ -1039,39 +1043,31 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
     const generated = readGenerated(sb, path);
-    const [fanOut, output] = generated.split("\n## Output\n");
-    const [preflight, dispatch] = fanOut!.split("\n### Dispatch (only after preflight passes)\n");
-    expect(preflight).toMatch(/### Required routing preflight[\s\S]+If `pstack_check_routes` is not listed, do not attempt to call it\. Otherwise, call it with `\{\}` before inspecting or creating worktrees or calling `task`/);
-    expect(preflight).toMatch(/`roles\["interrogate reviewers"\]\.seats`[\s\S]+model comparison[\s\S]+`role`[\s\S]+`specified`/);
-    expect(preflight).toMatch(/check succeeds[\s\S]+top-level `problems`[\s\S]+reviewer group[^`\n]*`problems`[\s\S]+both empty/);
-    expect(preflight).toMatch(/all three named seats \(`InterrogateFable`, `InterrogateOpus`, and `InterrogateAstra`\), each with `problem: null`/);
-    expect(preflight).toMatch(/stop immediately[\s\S]+Do not inspect or create worktrees or call `task`, even if one or two seats are valid/);
+    const [workflow, output] = generated.split("\n## Output\n");
+    const [preflight, fanOut] = workflow!.split("\n## Frame\n");
+    const dispatch = fanOut?.split("\n### Dispatch (only after preflight passes)\n")[1];
+    expect(preflight).toMatch(/## Required routing preflight[\s\S]+If `pstack_check_routes` is not listed, do not attempt to call it\. Otherwise, call it with `\{\}` before inspecting or creating worktrees or calling `task`/);
+    expect(preflight).toContain('`roles["interrogate reviewers"].seats`');
+    expect(preflight).toMatch(/top-level `problems`[\s\S]+reviewer group[^`\n]*`problems`[\s\S]+every reviewer seat has `problem: null`/);
+    expect(preflight).toMatch(/ignore problems (?:in|from) all other role groups/i);
+    expect(preflight).toMatch(/stop immediately[\s\S]+Do not inspect or create worktrees or call `task`/);
     expect(preflight).toMatch(/tool is unavailable[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`/);
-    expect(preflight).toMatch(/call fails or the reviewer group or an expected seat is missing[\s\S]+report what failed or is missing[\s\S]+end the run/);
-    expect(preflight).toMatch(/Before the model comparison table, copy the global, reviewer-group, and non-null reviewer-seat problems verbatim, one bullet per problem/);
-    expect(preflight).toMatch(/affected name, the full literal `modelRoles\.<key>`, and any supplied values/);
-    expect(dispatch).toContain("Use one `task` call");
-    const batch = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(dispatch!)![1]!) as { context: string; tasks: Record<string, string>[] };
-    expect(batch.context).toBeString();
-    expect(batch).not.toHaveProperty("agent");
-    expect(batch.tasks).toMatchObject([
-      { name: "InterrogateFable", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
-      { name: "InterrogateOpus", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
-      { name: "InterrogateAstra", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
-    ]);
-    for (const item of batch.tasks) {
-      expect(item).not.toHaveProperty("model");
-      expect(item).not.toHaveProperty("effort");
-    }
+    expect(preflight).toMatch(/copy the global, reviewer-group, and non-null reviewer-seat problems verbatim/);
+    expect(dispatch).toMatch(/one `task` call[\s\S]+one item per seat/);
+    const template = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(dispatch!)![1]!);
+    expect(template).toEqual({
+      context: expect.any(String),
+      tasks: [{ name: "<seat.name>", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) }],
+    });
     expect(fanOut).toContain("the scope's uncommitted changes into each worktree");
     expect(fanOut).toContain("Verify each finding per arena Phase F by rerunning its command.");
     expect(fanOut).toMatch(/call `wait` with `\{\}`[\s\S]+exact agent ID from this launch[\s\S]+`-2`/);
-    expect(dispatch).toContain("After dispatch, continue with available reports only if a reviewer that passed preflight fails to start or complete");
-    expect(dispatch).toContain("A missing, unresolved, or invalid route is a preflight failure, never a dropout.");
-    expect(generated).not.toMatch(/Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
+    expect(dispatch).toMatch(/refused at spawn time[\s\S]+dropout[\s\S]+affected seat and reason[\s\S]+continue with available reports/);
+    expect(generated).not.toMatch(/Interrogate(?:Fable|Opus|Astra)|(?:three|3) (?:named )?(?:seats|adversaries|items)|Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
     expect(output).toMatch(/- \*\*Dropped\*\*:[\s\S]+\*\*Model comparison\*\*/);
     expect(output).toContain("| Adversary | Role | Specified | Actual | Comparison |");
-    expect(output).toMatch(/`specified`[\s\S]+this invocation[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
+    expect(output).toMatch(/one row per returned reviewer seat[\s\S]+`role`[\s\S]+`specified`/);
+    expect(output).toMatch(/only this invocation[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
     expect(output).toMatch(/Match[\s\S]+Mismatch[\s\S]+Unverified/);
     expect(output).toMatch(/`Task execution failed`[\s\S]+attribute or its effort is missing[\s\S]+do not fill gaps/);
     expect(output).toContain("last turn that produced output");

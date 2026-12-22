@@ -4,6 +4,17 @@ import {
   isConcreteEffort,
   parseInterrogateRoleValue,
 } from "./interrogate/roles";
+import {
+  PSTACK_ROLES,
+  readConfiguredRoleValue,
+  readProjectConfig,
+  type ConfigRole,
+  type ModelRoles,
+  type ProjectConfig,
+  type PstackRole,
+} from "./pstack/config";
+
+const REVIEWERS = "interrogate reviewers";
 
 export interface ResolvedModel {
   provider: string;
@@ -13,6 +24,7 @@ export interface ResolvedModel {
 }
 
 interface Context {
+  cwd: string;
   models: { resolve(spec: string): ResolvedModel | undefined };
 }
 
@@ -49,10 +61,13 @@ export interface RoutingExtensionApi {
   typebox: { Type: { Object(properties: Record<string, never>): object } };
 }
 
-type Route = (typeof INTERROGATE_ROUTES)[number];
-type RoleSettingsReader = () => Record<string, unknown> | undefined;
+interface Route {
+  name: string;
+  key: string;
+  scope?: string;
+}
 
-type RoleLine = "interrogate reviewers" | "arena runners" | "arena cross-judge pool" | "swarm workers";
+type RoleSettingsReader = () => ModelRoles;
 
 interface RouteSeat {
   name: string;
@@ -63,9 +78,15 @@ interface RouteSeat {
   problem: string | null;
 }
 
+interface RouteGroup {
+  configured: boolean;
+  seats: RouteSeat[];
+  problems: string[];
+}
+
 interface RouteCheck {
   configPath: string | null;
-  roles: Record<RoleLine, { configured: boolean; seats: RouteSeat[]; problems: string[] }>;
+  roles: Record<PstackRole, RouteGroup>;
   problems: string[];
 }
 
@@ -73,10 +94,12 @@ function effortOptions(efforts: readonly string[] | undefined) {
   return ` 選べる effort: ${efforts?.filter(isConcreteEffort).join("、") || "なし"}。`;
 }
 
-function inspectRoute(route: Route, roles: Record<string, unknown> | undefined, ctx: Context): RouteSeat {
+function inspectRoute(route: Route, roles: ModelRoles, ctx: Context): RouteSeat {
   const role = `@${route.key}`;
-  const value = roles?.[route.key];
-  const parsed = parseInterrogateRoleValue(value);
+  const { value, problem: keyProblem } = route.scope === undefined
+    ? { value: roles?.[route.key] }
+    : readConfiguredRoleValue(route.key, roles);
+  const parsed = keyProblem === undefined ? parseInterrogateRoleValue(value) : { problem: keyProblem };
   let problem = parsed.problem;
   let resolvedModel: string | null = null;
 
@@ -110,8 +133,30 @@ function inspectRoute(route: Route, roles: Record<string, unknown> | undefined, 
     resolvedModel,
     problem: problem === undefined
       ? null
-      : `${route.name} (modelRoles.${route.key} = ${JSON.stringify(value) ?? "未設定"}): ${problem}`,
+      : `${route.scope ?? ""}${route.name} (modelRoles.${route.key} = ${JSON.stringify(value) ?? "未設定"}): ${problem}`,
   };
+}
+
+function* configuredRoutes(path: ProjectConfig["path"], group: PstackRole, configured: ConfigRole): Generator<Route> {
+  const groupIndex = PSTACK_ROLES.indexOf(group) + 1;
+  let index = 0;
+  for (const { number, keys } of configured.lines) {
+    const scope = `${path}:${number}: ${group}: `;
+    for (const key of keys) {
+      if (key) yield { name: `PstackSeat${groupIndex}x${++index}`, key, scope };
+    }
+  }
+}
+
+function inspectGroup(config: ProjectConfig, group: PstackRole, modelRoles: ModelRoles, ctx: Context): RouteGroup {
+  const configured = config.roles.get(group);
+  if (!configured) {
+    const seats = group === REVIEWERS ? INTERROGATE_ROUTES.map((route) => inspectRoute(route, modelRoles, ctx)) : [];
+    return { configured: false, seats, problems: [] };
+  }
+
+  const seats = Array.from(configuredRoutes(config.path, group, configured), (route) => inspectRoute(route, modelRoles, ctx));
+  return { configured: true, seats, problems: configured.problems };
 }
 
 export default async function routing(pi: RoutingExtensionApi, readSettings?: RoleSettingsReader) {
@@ -121,40 +166,61 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
 
   pi.on("before_subagent_spawn", (event, ctx) => {
     if (event.agent !== "interrogate-reviewer") return;
-    const leaf = event.spawnKey?.slice(event.spawnKey.lastIndexOf(".") + 1).replace(/-\d+$/, "");
-    const route = INTERROGATE_ROUTES.find(({ name }) => name === leaf);
-    if (route) {
-      const { role, problem } = inspectRoute(route, readModelRoles(), ctx);
-      return problem === null ? { model: role } : { block: true, reason: problem };
+    const config = readProjectConfig(ctx.cwd);
+    const configured = config.roles.get(REVIEWERS);
+    const problem = config.problems[0] ?? configured?.problems[0];
+    if (problem !== undefined) return { block: true, reason: problem };
+
+    const leaf = event.spawnKey?.slice(event.spawnKey.lastIndexOf(".") + 1);
+    const suppliedName = event.spawnKey === undefined ? "（未指定）" : JSON.stringify(event.spawnKey);
+    let route: Route | undefined;
+    if (configured) {
+      // OMP appends -2, -3, ... to a repeated name; the seat index has no hyphen.
+      const seat = leaf?.replace(/-(?:[2-9]|[1-9]\d+)$/, "");
+      for (const candidate of configuredRoutes(config.path, REVIEWERS, configured)) {
+        if (candidate.name !== seat) continue;
+        route = candidate;
+        break;
+      }
+      if (!route) {
+        return {
+          block: true,
+          reason: `${config.path}:${configured.lines[0]!.number}: ${REVIEWERS}: 未定義の担当名 ${suppliedName}。pstack_check_routes で現在の項目名を確認してください。`,
+        };
+      }
+    } else {
+      const seat = leaf?.replace(/-\d+$/, "");
+      route = INTERROGATE_ROUTES.find(({ name }) => name === seat);
+      if (!route) {
+        return {
+          block: true,
+          reason: `未定義の担当名 ${suppliedName}。対応するロールの指定値はありません。次のいずれかの項目名を使ってください: ${INTERROGATE_ROUTES.map(({ name, key }) => `${name} (modelRoles.${key})`).join("、")}。`,
+        };
+      }
     }
-    return {
-      block: true,
-      reason: `未定義の担当名 ${event.spawnKey === undefined ? "（未指定）" : JSON.stringify(event.spawnKey)}。対応するロールの指定値はありません。次のいずれかの項目名を使ってください: ${INTERROGATE_ROUTES.map(({ name, key }) => `${name} (modelRoles.${key})`).join("、")}。`,
-    };
+    const checked = inspectRoute(route, readModelRoles(), ctx);
+    return checked.problem === null ? { model: checked.role } : { block: true, reason: checked.problem };
   });
 
   pi.registerTool({
     name: "pstack_check_routes",
     label: "Check pstack routes",
-    description: "Check pstack model routing before dispatch. Reports seats and problems by role, plus the config path and global problems. Validates the default interrogate reviewers.",
+    description: "Check pstack model routing before dispatch. Reports seats and problems by role, plus the config path and global problems.",
     parameters: pi.typebox.Type.Object({}),
     loadMode: "essential",
     approval: "read",
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+      const config = readProjectConfig(ctx.cwd);
       const modelRoles = readModelRoles();
       const report: RouteCheck = {
-        configPath: null,
+        configPath: config.path,
         roles: {
-          "interrogate reviewers": {
-            configured: false,
-            seats: INTERROGATE_ROUTES.map((route) => inspectRoute(route, modelRoles, ctx)),
-            problems: [],
-          },
-          "arena runners": { configured: false, seats: [], problems: [] },
-          "arena cross-judge pool": { configured: false, seats: [], problems: [] },
-          "swarm workers": { configured: false, seats: [], problems: [] },
+          [REVIEWERS]: inspectGroup(config, REVIEWERS, modelRoles, ctx),
+          "arena runners": inspectGroup(config, "arena runners", modelRoles, ctx),
+          "arena cross-judge pool": inspectGroup(config, "arena cross-judge pool", modelRoles, ctx),
+          "swarm workers": inspectGroup(config, "swarm workers", modelRoles, ctx),
         },
-        problems: [],
+        problems: config.problems,
       };
       return { content: [{ type: "text", text: JSON.stringify(report) }] };
     },
