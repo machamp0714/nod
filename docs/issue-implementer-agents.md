@@ -70,12 +70,12 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 
 `issue-implementer` が Task 1つ、1往復で直す指摘、CI の修正1回のどれかを任せたときだけ起動される。任せるかは `issue-implementer` が決め、自分で実装してもよい。決まりの正本は [`task-implementer.md`](../omp/content/agents/task-implementer.md) である。
 
-ロール `implement-task` は、`~/.omp/agent/config.yml` の `modelRoles` に1行足す。既定の値は `anthropic/claude-opus-5-5:high` とする。
+ロール `implement-task` は、`~/.omp/agent/config.yml` の `modelRoles` に1行足す。既定の値は `openai-codex/gpt-6.2-sol:high` とする。
 
 ```yaml
 modelRoles:
   task: <今の値>
-  implement-task: anthropic/claude-opus-5-5:high
+  implement-task: openai-codex/gpt-6.2-sol:high
 ```
 
 - 担当のモデルと effort を替えるときは、定義ではなくこの値を変える。コードを書く担当のモデルと effort の比較（NOD-122）の結果も、この値で反映する。

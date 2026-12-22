@@ -72,12 +72,12 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 
 `spec-planner` と `wayfinder` が、面談の各ラウンドで `task` で新しく起動する共用の照会役である。決まりの正本は [`spec-consultant.md`](../omp/content/agents/spec-consultant.md) である。
 
-ロール `spec-consult` は、`~/.omp/agent/config.yml` の `modelRoles` に1行足す。既定の値は `openai-codex/gpt-6.2-astra:high` とする。
+ロール `spec-consult` は、`~/.omp/agent/config.yml` の `modelRoles` に1行足す。既定の値は `openai-codex/gpt-6.3-astra:high` とする。
 
 ```yaml
 modelRoles:
-  plan: anthropic/claude-opus-5-5:high
-  spec-consult: openai-codex/gpt-6.2-astra:high
+  plan: anthropic/claude-opus-5-6:high
+  spec-consult: openai-codex/gpt-6.3-astra:high
 ```
 
 - `spec-consult` は、主担当の `@plan` と別の作り手（Anthropic、OpenAI など）のモデルにする。照会先を選び直すときは、定義ではなくこの値を変える。
