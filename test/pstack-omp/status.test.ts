@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { put, type Sandbox, sandbox, sha256, skillMd, snapshot, synced, tddRename } from "./helpers";
+import { git, put, type Sandbox, sandbox, sha256, skillMd, snapshot, synced, tddRename } from "./helpers";
 
 // 同期した上に、今回置くエージェント定義 poteto-agent を OMP 向けのディレクトリに置く
 async function withAgent(): Promise<Sandbox> {
@@ -111,6 +111,58 @@ describe("生成物・OMP の版・読み込みの設定", () => {
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("  OMP の版: 19.3.7（確かめた版 19.1.0）。");
+  });
+
+  test("プロジェクトの pstack 設定を linked worktree から表示し、global の値は形だけ確認する", async () => {
+    const sb = sandbox();
+    put(sb.configPath, [
+      "modelRoles:",
+      "  seat-a: fixture/new-model:high",
+      "  seat-noeffort: fixture/no-effort",
+      "  interrogate-fable: fixture/fable:low",
+      "  interrogate-opus: fixture/opus:low",
+      "  interrogate-astra: fixture/astra:low",
+    ].join("\n"));
+    const main = join(sb.root, "main checkout");
+    const linked = join(sb.root, "other checkout");
+    mkdirSync(main);
+    git(sb.root, main, "init", "-q");
+    git(sb.root, main, "commit", "-qm", "Seed", "--allow-empty");
+    git(sb.root, main, "worktree", "add", "--detach", linked);
+    mkdirSync(join(linked, "src"));
+    const path = join(main, ".pstack", "config.md");
+    put(path, "arena runners: seat-a, seat-noeffort\nswarm workers: seat-missing\narena runner: seat-a\n");
+    const elsewhere = join(sb.root, "other.md");
+    put(elsewhere, "interrogate reviewers: ignored");
+    const observedPaths = [sb.agentDir, sb.dataDir, main, linked];
+    const before = observedPaths.map((dir) => existsSync(dir) ? snapshot(dir) : undefined);
+
+    const run = await sb.run("status", { cwd: join(linked, "src"), env: { NOD_PSTACK_OMP_PIN: undefined, PSTACK_CONFIG: elsewhere } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toContain(`プロジェクトの pstack 設定: ${realpathSync(path)}`);
+    expect(run.stdout).toContain("arena runners: seat-a, seat-noeffort");
+    expect(run.stdout).toContain("swarm workers: seat-missing");
+    expect(run.stdout).toContain('modelRoles.seat-a: "fixture/new-model:high"\n');
+    expect(run.stdout).toMatch(/modelRoles\.seat-noeffort: "fixture\/no-effort"（effort がありません/);
+    expect(run.stdout).toMatch(/modelRoles\.seat-missing: 未設定.*modelRoles にありません/);
+    expect(run.stdout).toMatch(/未知の設定行: arena runner: seat-a/);
+    expect(run.stdout).toMatch(/プロジェクトの pstack 設定:[^\n]*\n[^\n]*モデルの解決や対応する effort は確認しません/);
+    expect(run.stdout).toContain('modelRoles.interrogate-astra: "fixture/astra:low"');
+    expect(run.stdout).not.toContain(elsewhere);
+    expect(observedPaths.map((dir) => existsSync(dir) ? snapshot(dir) : undefined)).toEqual(before);
+  });
+
+  test("プロジェクトに pstack 設定が無ければそう表示し、専用ロールの出力も残す", async () => {
+    const sb = sandbox();
+    const run = await sb.run("status", { env: { NOD_PSTACK_OMP_PIN: undefined } });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("プロジェクトの pstack 設定: ありません");
+    expect(run.stdout).toContain("modelRoles.interrogate-fable: 未設定");
+    expect(run.stdout).toContain("modelRoles.interrogate-opus: 未設定");
+    expect(run.stdout).toContain("modelRoles.interrogate-astra: 未設定");
   });
 
   test("global の設定ファイルから interrogate の専用ロールの値と問題を表示する", async () => {

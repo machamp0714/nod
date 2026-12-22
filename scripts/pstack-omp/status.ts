@@ -20,7 +20,7 @@
 //   生成先の pstack の tdd が取るかも出す。
 //   設定は OMP が読むファイルの値で決め、そのファイルを読めないか値の形が正しくなければ、OMP の既定の設定で選んだことを添える。
 //   プロジェクトの設定の層は見ない。プラグインの登録などの中を調べない読み込み元が、選んだものより先に tdd を取りうるなら、そのことを添える）。
-// - global の設定ファイルにある /interrogate の専用ロールの値と形の問題（モデルの解決はしない）と、task.maxRecursionDepth が許す起動の範囲。
+// - プロジェクトの pstack 設定、global の設定にある席と専用ロールの値・形の問題（モデルの解決はしない）、task.maxRecursionDepth が許す起動の範囲。
 // - 実行したディレクトリのプロジェクトの置き場（スキルは通常の omp がプロジェクトの置き場として読むもの（omp-skills.ts。git の外ではホームの
 //   手前までの祖先も読む）、エージェント定義は OMP と同じく実行したディレクトリから遡って最も近い .omp/agents（places.ts の projectAgents））
 //   にある、OMP 向けのディレクトリのエージェント定義（poteto-agent）や生成したスキルと同じ名前のもの。置き場の定義やスキルのファイルが在るのに
@@ -28,7 +28,8 @@
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { INTERROGATE_ROUTES, parseInterrogateRoleValue } from "../../omp/content/interrogate/roles";
-import { globalConfigPath, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
+import { readConfiguredRoleValue, readProjectConfig } from "../../omp/content/pstack/config";
+import { globalConfigPath, isMapping, type OmpConfig, readConfig, stringList, valueAt, yamlConfigPath } from "./config";
 import { type Context, type Pin, readOmpVersion, userAgentDir } from "./context";
 import { generatedDir, readManifest, skillDirs } from "./generate";
 import { bareSkill, findRepoRoot, normalOmpSkills, type OmpSkills } from "./omp-skills";
@@ -199,6 +200,7 @@ export function status(ctx: Context, cwd: string): string[] {
   for (const { path } of user.unreadable.filter((u) => !u.project)) lines.push(`  利用者の置き場の ${path} は読めないので、名前（tdd か）を確かめられません`);
 
   showTaskSettings(lines, settingsPath, settings);
+  showProjectRoutes(lines, cwd, settings);
 
   // プロジェクトの根（git の作業ツリーの根。git の外なら実行したディレクトリ）と、そのエージェント定義と、通常の omp がプロジェクトの置き場として読むスキル
   const root = real(findRepoRoot(resolve(cwd)) ?? cwd);
@@ -216,6 +218,33 @@ export function status(ctx: Context, cwd: string): string[] {
   for (const d of clashes) lines.push(`  ${d.path}: ${explain(d)}`);
   for (const path of unreadable) lines.push(`  ${path}: 読めないので、今回の定義やスキルと同じ名前かを確かめられません`);
   return lines;
+}
+
+function showProjectRoutes(lines: string[], cwd: string, settings: OmpConfig | undefined): void {
+  const config = readProjectConfig(cwd);
+  lines.push(`プロジェクトの pstack 設定: ${config.path ?? "ありません"}`);
+  if (config.path === null) return;
+
+  lines.push("  global の値の形のみを確認します（モデルの解決や対応する effort は確認しません）。");
+  if (settings === undefined) lines.push("  OMP の global の設定を読めないため、キーの値を確かめられません。");
+  for (const problem of config.problems) lines.push(`  ${problem}`);
+
+  const rawRoles = settings?.data.modelRoles;
+  const modelRoles = isMapping(rawRoles) ? rawRoles : undefined;
+  for (const [role, group] of config.roles) {
+    for (const { number, keys } of group.lines) {
+      lines.push(`  ${number}行目 ${role}: ${keys.join(", ")}`);
+      if (settings === undefined) continue;
+      for (const key of keys) {
+        if (!key) continue;
+        const { value, problem: keyProblem } = readConfiguredRoleValue(key, modelRoles);
+        const problem = keyProblem ?? parseInterrogateRoleValue(value).problem;
+        const display = value === undefined ? "未設定" : JSON.stringify(value);
+        lines.push(`    modelRoles.${key}: ${display}${problem === undefined ? "" : `（${problem}）`}`);
+      }
+    }
+    for (const problem of group.problems) lines.push(`  ${problem}`);
+  }
 }
 
 function showTaskSettings(lines: string[], path: string, settings: OmpConfig | undefined): void {
