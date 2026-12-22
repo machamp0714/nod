@@ -260,6 +260,71 @@ test("reports a configured key whose model does not support its effort", async (
   expect(seat.problem).toContain("選べる effort: low、xhigh");
 });
 
+test("routes default task agent arena seats by opaque dispatch name, including repeats and nested OMP IDs", async () => {
+  using project = projectConfig([
+    "arena runners: interrogate-opus, interrogate-astra, interrogate-opus",
+    "arena cross-judge pool: interrogate-fable",
+  ].join("\n"));
+  const { check, spawn } = await load(values, models, project.cwd);
+  const report = JSON.parse((await check()).content[0]!.text);
+  const [first, second, third] = report.roles["arena runners"].seats;
+  expect(first.name).not.toBe(third.name);
+  for (const { name } of [first, second, third]) {
+    expect(name).not.toMatch(/arena|runner|candidate|opus|astra|anthropic|openai/i);
+  }
+
+  // OMP normalizes omitted item.agent to "task" and emits the resolved agent name.
+  expect(spawn(first.name, "task")).toEqual({ model: "@interrogate-opus" });
+  expect(spawn(second.name, "task")).toEqual({ model: "@interrogate-astra" });
+  expect(spawn(`Parent-2.Child.${third.name}r2-11`, "task")).toEqual({ model: "@interrogate-opus" });
+  expect(spawn(`${second.name}r10`, "task")).toEqual({ model: "@interrogate-astra" });
+
+  const [judge] = report.roles["arena cross-judge pool"].seats;
+  for (const name of ["Draft", judge.name, `${first.name}-1`, `${first.name}r0`, `${first.name}r2-2-3`]) {
+    expect(spawn(name, "task")).toBeUndefined();
+  }
+  expect(spawn(first.name, "poteto-agent")).toBeUndefined();
+});
+
+test("uses fresh arena routes and refuses removed or invalid seats with the current reason", async () => {
+  using project = projectConfig("arena runners: interrogate-opus, interrogate-astra, interrogate-fable");
+  const { check, spawn } = await load(values, models, project.cwd);
+  const report = JSON.parse((await check()).content[0]!.text);
+  const [first, second, third] = report.roles["arena runners"].seats;
+  expect(spawn(first.name, "task")).toEqual({ model: "@interrogate-opus" });
+
+  project.write("# moved down\narena runners: interrogate-astra, unknown\nswarm workers: invalid");
+  const refused = spawn(second.name, "task");
+  expect(refused).toMatchObject({ block: true });
+  expect(refused?.reason).toContain(`${project.path}:2: arena runners:`);
+  expect(refused?.reason).toContain("modelRoles.unknown");
+  expect(refused?.reason).toContain("このキーは modelRoles にありません");
+  expect(spawn(first.name, "task")).toEqual({ model: "@interrogate-astra" });
+  const stale = spawn(`Parent.${third.name}r2-3`, "task");
+  expect(stale).toMatchObject({ block: true });
+  expect(stale?.reason).toContain(`${project.path}:2: arena runners:`);
+  expect(stale?.reason).toContain(`${third.name}r2-3`);
+
+  project.write("arena runners: interrogate-opus");
+  const invalidLine = spawn(first.name, "task");
+  expect(invalidLine).toMatchObject({ block: true });
+  expect(invalidLine?.reason).toContain(`${project.path}:1: arena runners:`);
+  expect(invalidLine?.reason).toMatch(/2.*以上/);
+
+  project.write("arena runnerz: interrogate-opus");
+  expect(spawn(first.name, "task")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining(`${project.path}:1: 未知の設定行`),
+  });
+  expect(spawn("Draft", "task")).toBeUndefined();
+
+  project.write("# runner line removed");
+  const absent = spawn(first.name, "task");
+  expect(absent).toMatchObject({ block: true });
+  expect(absent?.reason).toContain(`${project.path}: arena runners:`);
+  expect(absent?.reason).toContain(first.name);
+});
+
 test("routes each configured reviewer including duplicate keys and OMP suffixes, then refuses stale and malformed names", async () => {
   using project = projectConfig("interrogate reviewers: interrogate-opus, interrogate-astra, interrogate-opus");
   const { check, spawn } = await load(values, models, project.cwd);

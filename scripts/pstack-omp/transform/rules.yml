@@ -511,20 +511,53 @@ rules:
     literal: "Open a todolist with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything."
     replace: "Before launching anything, call the `todo` tool with `op: \"init\"` and a `list` of one phase per arena phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify), then mark each with `op: \"start\"` and `op: \"done\"`. A subagent has no `todo` tool, so it keeps the list in its reply."
   - id: model-arena-runners
-    reason: "runners を pstack-models.mdc の行と Cursor のモデルの slug で選ぶ手順を、座席の数はそのままに、どの座席も OMP の設定のモデルで動くと返答に書く手順にする"
+    reason: "候補を起動する前に arena の両方の行を点検し、候補の行があるときは返された席だけを使う"
     files: "^pstack/skills/arena/SKILL\\.md$"
     literal: "3. Pick the runners from the `arena runners` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-fable-5-2-high`, `claude-opus-5-5-high-fast`, and `gemini-4-neon-xhigh`. An `auto` or `inherit-parent` entry is the parent model, so omit `model` and spawn `generalPurpose`. If the Task tool rejects a slug, use the nearest valid slug of the same family or drop the seat, keep at least two runners, and say so. Families go by prefix, and the longest match wins: `claude-fable-*`, `claude-*`, and `gemini-*`, after dropping a leading `cursor-`. Any other slug's family is its text before the first hyphen. Spawn more for multiple design directions, and repeat one model when the work is generation-bound, not judgment-sensitive. Pick each subagent's reasoning level per the Subagents section of the **poteto-mode** skill (`read` `skill://poteto-mode`)."
-    replace: "3. Start three runners, one for each seat of the upstream default panel, and more for multiple design directions. Pass no `model` or `effort`. Every runner runs on the model and reasoning level of its agent definition and the user's `modelRoles` in OMP's settings, so say in the synthesis note that every seat ran on the model OMP's settings gave it. This OMP setup does not use pstack's model rule or its `arena runners` line."
+    replace: |-
+      3. **Required routing preflight.** Check the tool list already provided to you without calling tools. If `pstack_check_routes` is not listed, stop without calling it. Report that the routing extension is not loaded and that `extensions` must include nod's `omp/content` directory. Otherwise call `pstack_check_routes` with `{}` and keep its report for this run.
+
+         Pass only if the call succeeds, the top-level `problems` list is empty, and both `roles["arena runners"]` and `roles["arena cross-judge pool"]` have a `configured` flag, a `seats` list, and an empty `problems` list. Each configured group must have seats, and every seat in either group must have `problem: null`. Check all pool entries, including those that would not be selected. Ignore problems in other role groups.
+
+         On failure, stop before any candidate dispatch. Report the check error or missing data if any, and copy the global problems and both arena groups' line and seat problems verbatim. Do not fall back to the default panel when the check fails.
+
+         If the runner group is configured, plan exactly one candidate per returned seat, in returned order, including repeated keys. Do not add seats for extra design directions. Otherwise start three runners, one for each seat of the upstream default panel, and more for multiple design directions. In this default case, say in the synthesis note that every seat ran on the model OMP's settings gave it.
   - id: task-arena-fan-out
-    reason: "run_in_background で N 個の子を1つのメッセージで起動する箇所を、OMP の task の1回の呼び出しに N 項目を並べる文にする（子は既定でバックグラウンド）"
+    reason: "事前点検を通った候補を OMP の task で一括起動し、名前から席と結果を対応づける"
     files: "^pstack/skills/arena/SKILL\\.md$"
-    literal: "Spawn all N subagents in one message with `run_in_background: true`, each with"
-    replace: "Start all N subagents in one `task` call with N items in `tasks` and `agent` omitted (they run in the background by default), each with"
+    literal: "Spawn all N subagents in one message with `run_in_background: true`, each with the task, the path to the shared grounding, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and what it rejected."
+    replace: |-
+      Do not dispatch unless Phase A's routing preflight passed for this run. Start all N candidates in one `task` call with shared `context` and N items in `tasks`. Give each the task, the shared grounding path, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and rejected. Omit `agent`, `model`, and `effort` on every item.
+
+      For configured runners, set `tasks[].name` to the returned `seat.name` verbatim. For an intentional new run of the same seat, append `r<ordinal>` to its stem, using a fresh positive decimal ordinal without leading zeroes. The ordinal only distinguishes runs; do not encode a role, model, or condition name in it. Let OMP add any collision suffix itself.
+
+      Collect only this dispatch's OMP results. For background launches, retain the agent and job IDs, call `wait` with `{}` when blocked on those jobs, and accept only completion envelopes whose `id` matches an exact agent ID from this launch. For inline results, use the envelopes returned by this call. For configured runners, match a result to the dispatched item name using the final dot-delimited segment of its `id` and removing only OMP's final `-N` suffix (N at least 2); keep the caller's `r<ordinal>` if present.
+  - id: task-arena-dropouts
+    reason: "候補が起動を拒否されたときも、席と理由を報告し、残りの成果で続ける"
+    files: "^pstack/skills/arena/SKILL\\.md$"
+    literal: "If a candidate produces no output, proceed with N-1 and note the dropout."
+    replace: |-
+      Treat a candidate refused at spawn or otherwise without usable output as a dropout. Record the affected names and reasons from the launch or completion, including a failure outside a result envelope. If the whole call fails, report the call failure and mark the unstarted names. Do not retry or substitute seats. Continue with the available candidate outputs; a refused seat does not invalidate results already produced. If none survive, report that no candidate could be picked, include the dropouts and applicable model comparison, and stop without judging.
   - id: model-arena-judge
     reason: "readonly の審査役を pstack-models.mdc の行と slug・ベンダーの確認で選ぶ手順を、agent を省いて書き換えないよう頼み git status で確かめ、OMP の設定のモデルで動きベンダーの確認は走らなかったと書く手順にする"
     files: "^pstack/skills/arena/SKILL\\.md$"
     literal: "spawn one readonly judge from the `arena cross-judge pool` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-opus-5-5-high-fast`, `gemini-4-neon-xhigh`. The judge is never from the parent's vendor, and Fable counts as Claude for that check, so use the first entry from another vendor. An `auto` or `inherit-parent` entry is the parent model. If you do not know the parent's model, use the first real slug and say that the vendor check did not run. If the Task tool rejects a slug, use the nearest valid slug of the same family, then the next such entry, or skip the judge, and say so."
     replace: "start one judge with the `task` tool and `agent` omitted. Tell it not to change any file, and check with `git status` after it finishes that nothing changed. Pass no `model` or `effort`. The judge runs on the model OMP's settings give it, so it may share the parent's vendor, and the synthesis note says that the vendor check did not run. This OMP setup does not use pstack's model rule or its `arena cross-judge pool` line."
+  - id: output-arena-runner-comparison
+    reason: "候補の行があるときだけ、今回の起動で OMP が示したモデルと effort を席ごとに照合する"
+    files: "^pstack/skills/arena/SKILL\\.md$"
+    literal: "One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result."
+    replace: |-
+      One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result. Include the affected names and reasons for any refusals even on a partial run.
+
+      **Model comparison:** If `arena runners` is configured, include one row per started seat in the synthesis note. If no seats started, say so without inventing rows. With no runner line, omit the comparison table for runners and keep the default OMP settings note from Phase A.
+
+      | Seat | Role | Specified | Actual | Comparison |
+      | --- | --- | --- | --- | --- |
+
+      Use the seat name (with any caller-chosen ordinal), `role`, and literal `specified` from the preflight report. For the actual value, use only the matched OMP `<task-result>` envelope's `model` attribute from this dispatch, verbatim (`provider/model:effort`). **Match** means both full values are identical; **Mismatch** means both are complete but differ; **Unverified** means a result is missing or failed, or either value is incomplete (including missing model or effort). Give the reason for `Unverified`, mark missing values as unavailable, and never fill them in from `resolvedModel` or the candidate's text.
+
+      Note that OMP shows the model and effort of the last turn that produced output, not proof of every turn. Use usable results even when the comparison is `Mismatch` or `Unverified`, and report that status instead of disqualifying them.
   - id: todo-swarm-phases
     reason: "Cursor の todolist を OMP の todo ツールの op で書く（子には todo が無い）"
     files: "^pstack/skills/swarm/SKILL\\.md$"

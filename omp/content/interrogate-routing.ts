@@ -15,6 +15,7 @@ import {
 } from "./pstack/config";
 
 const REVIEWERS = "interrogate reviewers";
+const ARENA_RUNNERS = "arena runners";
 
 export interface ResolvedModel {
   provider: string;
@@ -148,6 +149,15 @@ function* configuredRoutes(path: ProjectConfig["path"], group: PstackRole, confi
   }
 }
 
+function parseGenericSeatName(spawnKey: string) {
+  const leaf = spawnKey.slice(spawnKey.lastIndexOf(".") + 1);
+  // A caller's run ordinal uses r; only OMP's collision suffix uses a hyphen.
+  const match = /^(PstackSeat([1-9]\d*)x[1-9]\d*)(?:r[1-9]\d*)?(?:-(?:[2-9]|[1-9]\d+))?$/.exec(leaf);
+  if (!match) return;
+  const group = PSTACK_ROLES[Number(match[2]) - 1];
+  if (group !== undefined) return { group, name: match[1]! };
+}
+
 function inspectGroup(config: ProjectConfig, group: PstackRole, modelRoles: ModelRoles, ctx: Context): RouteGroup {
   const configured = config.roles.get(group);
   if (!configured) {
@@ -165,6 +175,29 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
   const readModelRoles = readSettings ?? (await import("./interrogate/omp-settings")).readModelRoles;
 
   pi.on("before_subagent_spawn", (event, ctx) => {
+    // OMP normalizes an omitted task item agent to "task" before emitting the hook.
+    if (event.agent === "task" && event.spawnKey !== undefined) {
+      const seat = parseGenericSeatName(event.spawnKey);
+      if (seat?.group !== ARENA_RUNNERS) return;
+
+      const config = readProjectConfig(ctx.cwd);
+      const configured = config.roles.get(seat.group);
+      const problem = config.problems[0] ?? configured?.problems[0];
+      if (problem !== undefined) return { block: true, reason: problem };
+      if (configured) {
+        for (const route of configuredRoutes(config.path, seat.group, configured)) {
+          if (route.name !== seat.name) continue;
+          const checked = inspectRoute(route, readModelRoles(), ctx);
+          return checked.problem === null ? { model: checked.role } : { block: true, reason: checked.problem };
+        }
+      }
+      const line = configured === undefined ? "" : `:${configured.lines[0]!.number}`;
+      const location = config.path === null ? "" : `${config.path}${line}: `;
+      return {
+        block: true,
+        reason: `${location}${seat.group}: 未定義の担当名 ${JSON.stringify(event.spawnKey)}。pstack_check_routes で現在の項目名を確認してください。`,
+      };
+    }
     if (event.agent !== "interrogate-reviewer") return;
     const config = readProjectConfig(ctx.cwd);
     const configured = config.roles.get(REVIEWERS);
@@ -216,7 +249,7 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
         configPath: config.path,
         roles: {
           [REVIEWERS]: inspectGroup(config, REVIEWERS, modelRoles, ctx),
-          "arena runners": inspectGroup(config, "arena runners", modelRoles, ctx),
+          [ARENA_RUNNERS]: inspectGroup(config, ARENA_RUNNERS, modelRoles, ctx),
           "arena cross-judge pool": inspectGroup(config, "arena cross-judge pool", modelRoles, ctx),
           "swarm workers": inspectGroup(config, "swarm workers", modelRoles, ctx),
         },

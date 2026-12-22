@@ -988,8 +988,8 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     const arena = out("pstack/skills/arena/SKILL.md");
     expect(arena).toContain('`todo` tool with `op: "init"`');
     expect(arena).toContain("A subagent has no `todo` tool");
-    // 座席はスキルの数のまま、どの座席も OMP の設定のモデルで動くと返答に書く
-    expect(arena).toContain("every seat ran on the model OMP's settings gave it");
+    // 候補の行が無い場合は従来どおり、OMP の設定のモデルで動くと返答に書く
+    expect(arena).toMatch(/otherwise start three runners[\s\S]+every seat ran on the model OMP's settings gave it/i);
     // 使わない範囲: 止まる文の4要素。OMP に無いとは断言しない
     for (const path of ["pstack/skills/poteto-mode/playbooks/shipping.md", "pstack/skills/poteto-mode/playbooks/bug-fix.md"]) {
       for (const element of STOP) expect(out(path)).toMatch(element);
@@ -1005,6 +1005,59 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(out("pstack/skills/reflect/SKILL.md")).toContain("`~/.omp/agent/skills/<skill>/`");
     // 規則の当たらない babysit は上流のまま
     expect(out("pstack/skills/poteto-mode/playbooks/babysit.md")).toBe(BABYSIT);
+  });
+
+  test("generated arena gates fan-out on both arena groups and uses exactly the configured runner seats", async () => {
+    const path = "pstack/skills/arena/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const arenaRules = repo.rules.filter((rule) => rule.files === "^pstack/skills/arena/SKILL\\.md$");
+    const literal = (id: string) => arenaRules.find((rule) => rule.id === id)!.literal!;
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      [path]: skillMd("arena", [
+        literal("todo-arena-phases"),
+        "## Phase A: Frame",
+        "1. State the artifact each candidate is producing.",
+        "2. Derive the rubric.",
+        literal("model-arena-runners"),
+        "4. Give each candidate its own output location.",
+        "## Phase B: Fan out",
+        "Spawn all N subagents in one message with `run_in_background: true`, each with the task, the path to the shared grounding, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and what it rejected.",
+        "If a candidate produces no output, proceed with N-1 and note the dropout.",
+        "## Phase C: Cross-judge",
+        `After all Phase B candidates complete, ${literal("model-arena-judge")}`,
+        "## Outputs",
+        "One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result.",
+      ].join("\n\n")),
+    });
+    sb.pin();
+    rules(sb, arenaRules);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    const [frame, rest] = generated.split("## Phase B: Fan out");
+    const [fanOut, judgeAndOutputs] = rest!.split("## Phase C: Cross-judge");
+    const [judge, outputs] = judgeAndOutputs!.split("## Outputs");
+    expect(frame).toMatch(/`pstack_check_routes` is not listed[\s\S]+stop without calling it[\s\S]+call `pstack_check_routes` with `\{\}`/);
+    expect(frame).toMatch(/top-level `problems`[\s\S]+`roles\["arena runners"\]`[\s\S]+`roles\["arena cross-judge pool"\]`[\s\S]+every seat[\s\S]+`problem: null`/);
+    expect(frame).toMatch(/all pool entries[\s\S]+ignore (?:problems in )?other role groups/i);
+    expect(frame).toMatch(/stop before (?:any candidate dispatch|calling `task`)[\s\S]+report[\s\S]+problems verbatim/i);
+    expect(frame).toMatch(/exactly one candidate per returned seat[\s\S]+do not add[\s\S]+otherwise start three runners[\s\S]+more for multiple design directions/i);
+    expect(frame).toContain("every seat ran on the model OMP's settings gave it");
+    expect(fanOut).toMatch(/(?:unless|only after)[\s\S]+preflight passed[\s\S]+one `task` call/);
+    expect(fanOut).toMatch(/omit `agent`, `model`, and `effort`[\s\S]+`tasks\[\]\.name`[\s\S]+`seat\.name`[\s\S]+`r<ordinal>`/i);
+    expect(fanOut).toMatch(/exact agent ID[\s\S]+final dot-delimited segment[\s\S]+OMP['’]s final `-N`[\s\S]+keep[\s\S]+`r<ordinal>`/);
+    expect(fanOut).toMatch(/refused[\s\S]+names and reasons[\s\S]+continue with[\s\S]+available/i);
+    expect(judge).toContain("the vendor check did not run");
+    expect(outputs).toMatch(/if `arena runners` is configured[\s\S]+one row per started seat/i);
+    expect(outputs).toMatch(/`specified`[\s\S]+only[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
+    expect(outputs).toMatch(/\*\*Match\*\*[\s\S]+identical[\s\S]+\*\*Mismatch\*\*[\s\S]+differ[\s\S]+\*\*Unverified\*\*[\s\S]+incomplete/);
+    expect(outputs).toMatch(/last turn that produced output[\s\S]+use usable results[\s\S]+`Mismatch` or `Unverified`/i);
+    expect(outputs).toMatch(/no runner line[\s\S]+omit the comparison table/i);
+    expect(generated).not.toMatch(/does not use[^\n]+`arena runners`/);
   });
 
   test("生成した interrogate は関係する経路だけを点検し、返された全席を一度に起動し、今回のモデルと effort を席ごとに照合する", async () => {
