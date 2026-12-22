@@ -1101,6 +1101,39 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(report).toMatch(/without a worker line[\s\S]+omit the model comparison/i);
   });
 
+  test("generated eval uses the same configured panel per condition and withholds a recommendation without a blinded verdict", async () => {
+    const path = "pstack/skills/poteto-mode/playbooks/eval.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const evalRules = repo.rules.filter((rule) => rule.id === "ref-section-of-skill" || rule.files?.includes("playbooks/eval"));
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      "pstack/skills/poteto-mode/SKILL.md": skillMd("poteto-mode", "Eval playbook."),
+      "pstack/skills/arena/SKILL.md": skillMd("arena", "Candidate and judge phases."),
+      [path]: [
+        "### Eval",
+        "- Comparing two variants: one judge scores both sets in a single pass on one scale, blind to which set each came from.",
+        "4. **Spawn N parallel candidates** on different models per the **arena** skill's Phase B. Each works in its own sanitized dir. Same prompt to each. Pick each subagent's reasoning level for the job, per the Subagents section. An agent that only dispatches, polls, or packs results runs on `claude-opus-5-5-medium-fast`.",
+        "5. **Spawn one blinded judge** on a different model family per the **arena** skill's Phase C. Judge sees outputs by sanitized label and the rubric, never a model name.",
+        "6. **Verify the chain from transcripts, not self-report.** Read each candidate's local transcript under the active workspace's `agent-transcripts/` directory (the system prompt names this path). Do not glob across `~/.cursor/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.",
+        "**Reply:** variant under test, rubric, per-candidate notes, judge's verdict, your synthesis, and a recommendation for whether to promote the variant.",
+      ].join("\n\n"),
+    });
+    sb.pin();
+    rules(sb, evalRules);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    expect(generated).toMatch(/before any candidate[\s\S]+routing preflight[\s\S]+`pstack_check_routes`[\s\S]+stop without spawning/i);
+    expect(generated).toMatch(/every returned runner seat exactly once per condition[\s\S]+do not add[\s\S]+with no runner line[\s\S]+original candidate count/i);
+    expect(generated).toMatch(/fresh opaque `r<ordinal>`[\s\S]+neither the condition nor the model[\s\S]+do not share[\s\S]+preflight report/i);
+    expect(generated).toMatch(/at most one judge across all conditions[\s\S]+`judge\.mode`[\s\S]+sanitized label/i);
+    expect(generated).toMatch(/skipped, refused, or fails[\s\S]+blinded review did not occur[\s\S]+no recommendation/i);
+    expect(generated).toMatch(/candidate artifacts[\s\S]+your own observations[\s\S]+no recommendation/i);
+  });
+
   test("生成した interrogate は関係する経路だけを点検し、返された全席を一度に起動し、今回のモデルと effort を席ごとに照合する", async () => {
     const path = "pstack/skills/interrogate/SKILL.md";
     const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
