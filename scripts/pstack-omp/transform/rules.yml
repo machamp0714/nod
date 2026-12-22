@@ -484,17 +484,24 @@ rules:
     reason: "プレイブックの手順で起動する子の subagent_type を、OMP の task の項目の agent にする"
     files: "^pstack/skills/poteto-mode/SKILL\\.md$"
     literal: "**Use `subagent_type: \"poteto-agent\"` for any subagent you spawn directly inside a playbook step.**"
-    replace: "**Start any subagent you spawn directly inside a playbook step with the `task` tool and `agent: \"poteto-agent\"` in its item.**"
+    replace: "**For ordinary playbook steps, start direct subagents with the `task` tool and `agent: \"poteto-agent\"` in each item.**"
   - id: task-poteto-mode-routed
-    reason: "ルーティング先のスキルが決める subagent_type を、OMP の task の項目の agent にする"
+    reason: "振り分け先の手順に従い、agent を指定しない起動も従来どおりに扱う"
     files: "^pstack/skills/poteto-mode/SKILL\\.md$"
     literal: "Routed workflow skills (`interrogate`, `swarm`) set their own `subagent_type`. Respect it."
-    replace: "Routed workflow skills (`interrogate`, `swarm`) set their own `agent`. Respect it."
+    replace: "For routed workflows (`interrogate`, `arena`, `swarm`, and `eval`), follow their dispatch instructions, including whether to omit `agent`."
   - id: task-poteto-mode-defaults
-    reason: "Task の既定（run_in_background・readonly・役割ごとのモデルの slug・pstack-models.mdc・inherit-parent・Fable の例外・水準の選び方・/setup-pstack）を、OMP の task の呼び出しの形と、モデルを OMP のエージェント定義と modelRoles で決める文にする"
+    reason: "Cursor の Task の既定を、OMP の task の呼び出し方と、pstack の行がある席と従来の OMP の振り分けを区別する文にする"
     files: "^pstack/skills/poteto-mode/SKILL\\.md$"
     literal: "**Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), file pointers not inlined context, and an explicit model per role, Project workers included. `/setup-pstack` writes `~/.cursor/rules/pstack-models.mdc`, whose per-role lines override the defaults below and the role models in the routed skills (`arena`, `swarm`, `interrogate`). A role with no line keeps its default. A line of `inherit-parent` or `auto` runs the role on the parent model, so omit `model` and spawn `generalPurpose`, because `poteto-agent` defaults to Opus 5.5. Each code playbook reads its own line (`feature, refactoring`, `bug-fix`, `perf-issue`, or `hillclimb`), prose and judgment read `judgment and prose`, and trivial mechanical edits read `swarm workers`. If the rule has no `# defaults: 3` line, an older setup wrote it. Keep honoring its lines, and tell the user once per session to rerun `/setup-pstack`.\n\n- Code, prose, and judgment: `claude-opus-5-5-xhigh-fast`.\n- Trivial mechanical edits: `claude-opus-5-5-high-fast`.\n- Diverse review and design panels: one runner each on `claude-fable-5-2-high`, `claude-opus-5-5-high-fast`, and `gemini-4-neon-xhigh`.\n\n**Fable 5.2 is an exception.** It runs outside a panel only when the user named it for this task or two Opus 5.5 xhigh runs of the same brief failed its check. Say which. Difficulty alone never qualifies.\n\n**Match the model to the job.** Start from the role's line or default, keep its family, and set the level the job needs. The `/setup-pstack` budget sets each role's starting level. Panel seats keep their listed level. Raise any other role one step, up to xhigh, for the hardest or subtlest work, lower it one step for judgment, and two or more steps for routine work. No role runs above xhigh. Opus 5.5 always runs its `-fast` slug. Verification always runs on the `swarm workers` model, `claude-opus-5-5-high-fast` by default. A Gemini seat runs at `gemini-4-neon-xhigh` unless its line names another level. If the Task tool rejects a slug, never pass it again. Fall back to the role's line or default, then the calling skill's fallback, then the closest valid slug of the same family, then omit `model`. Say so."
-    replace: "**Defaults for every `task` call.** Call the `task` tool once with `{ context, tasks: [...] }`. `context` is the background every subagent shares, and it cannot be left out. Each item in `tasks` starts one subagent and holds only the fields the tool's schema has, such as `name`, `agent`, `task`, and `solutionSpace`. To start N subagents in one message, put N items in `tasks` of one call. Subagents run in the background, and their results arrive on their own, so call `wait` only when nothing else is left to do. Point at files by path in `task` or `context` instead of inlining them. A subagent can use the parent's MCP tools.\n\n**Models come from OMP's settings.** Never pass `model` or `effort` in a `task` item. The `task` tool accepts `model` only when the `task.perCallModel` setting is on, and this setup leaves models to the settings. Each subagent runs on the model and reasoning level of its agent definition and the user's `modelRoles` (`poteto-agent` uses the `task` role), and the routed skills (`arena`, `swarm`, `interrogate`) follow the same rule. This OMP setup does not use `/skill:setup-pstack` or its model rule. When the user wants other models or levels, tell them to change `modelRoles` in `~/.omp/agent/config.yml` or the Roles in `/model`. Do not edit their settings yourself.\n\n**Nesting stops at grandchildren.** A subagent can start subagents of its own, but a grandchild has no `task` tool, so it does the work itself."
+    replace: |-
+      **Defaults for every `task` call.** Call the `task` tool once with `{ context, tasks: [...] }`. `context` is the background every subagent shares, and it cannot be left out. Each item in `tasks` starts one subagent and holds only the fields the tool's schema has, such as `name`, `agent`, `task`, and `solutionSpace`. To start N subagents in one message, put N items in `tasks` of one call. Subagents run in the background, and their results arrive on their own, so call `wait` only when nothing else is left to do. Point at files by path in `task` or `context` instead of inlining them. A subagent can use the parent's MCP tools.
+
+      **Model routing.** Never pass `model` or `effort` in a `task` item. Direct playbook calls to `poteto-agent` use OMP's `task` role. For `interrogate`, `arena` (including `eval`), and `swarm`, follow each workflow's preflight and dispatch instructions. A configured line in the project's `.pstack/config.md` selects the `modelRoles` keys for its seats; without a configured line, that role keeps its existing route. Work-type lines do not change the routes for direct playbook calls.
+
+      For configuration guidance, use `/skill:setup-pstack`. The user selects keys in `.pstack/config.md` and changes their values in `modelRoles` in `~/.omp/agent/config.yml` or the Roles in `/model`. Do not edit their settings yourself.
+
+      **Nesting stops at grandchildren.** A subagent can start subagents of its own, but a grandchild has no `task` tool, so it does the work itself.
   - id: model-poteto-mode-second-opinion
     reason: "別のベンダーのモデルで同じ依頼を出す箇所。OMP では子のモデルを選べないので、新しい子に出し、ベンダーの確認が走らなかったことを返答に書く"
     files: "^pstack/skills/poteto-mode/SKILL\\.md$"
@@ -887,40 +894,40 @@ rules:
     literal: "do the work under it, and mention once that a Custom Mode keeps it on."
     replace: "do the work under it, and mention once that starting each task with `/skill:poteto-mode` keeps it on."
   - id: setup-help-state
-    reason: "pstack-models.mdc の有無で setup-pstack を勧める状態の確認を、モデルが OMP のエージェント定義と modelRoles で決まることの確認にする"
+    reason: "モデルを説明する前に、プロジェクトの pstack の経路を事前点検で確かめる案内にする"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "- No `~/.cursor/rules/pstack-models.mdc` means `/skill:setup-pstack` hasn't run for this user, so every role uses its default model."
-    replace: "- Subagents run on the models of OMP's agent definitions and the user's `modelRoles` in `~/.omp/agent/config.yml`, because this OMP setup does not use `/skill:setup-pstack`. Read that file when the answer depends on which models run."
+    replace: "- When the answer depends on which models run in `interrogate`, `arena` (including `eval`), or `swarm`, check the project's `.pstack/config.md` routes with `pstack_check_routes` if the tool is available. An omitted line keeps that role's existing behavior. Ordinary `poteto-agent` calls still use the `task` role."
   - id: setup-help-model-question
-    reason: "モデルの規則が無いときに setup-pstack を勧める問いを、利用者が OMP の modelRoles を変える案内にする（利用者の設定は書き換えない）"
+    reason: "モデルや推論の水準の変更には setup-pstack の手引きを案内し、予算を聞かず設定も書き換えない"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "When the model rule is missing and it matters, ask whether the user wants to pick a model for each role and a reasoning budget now. It matters when the user is new, the question is about setup or cost, or the answer depends on which models run. Ask at most once per chat. If the need is also unclear, ask both questions together. Offer two choices:\n\n- Now: give them `/skill:setup-pstack` to type, and answer their question too.\n- Later: answer their question, and add one line saying every role keeps its default model until they run `/skill:setup-pstack`."
-    replace: "When the answer depends on which models run, or the user wants other models or a smaller reasoning budget, tell them that OMP picks each subagent's model and level from its agent definition and their `modelRoles`, and that they change it with `modelRoles` in `~/.omp/agent/config.yml` or the Roles in `/model`. Do not edit their settings yourself."
+    replace: "When the user wants to change pstack's seat models or effort, point them to `/skill:setup-pstack` for the supported project lines and the corresponding OMP `modelRoles` values. Do not ask for a reasoning budget or edit their settings."
   - id: setup-help-get-set-up
-    reason: "Cursor のプラグインの導入と setup-pstack の手順を、nod の同期と一度だけの登録と、モデルを OMP の設定で決める案内にする"
+    reason: "Cursor での導入を、nod の同期と OMP への登録、プロジェクトの設定を案内する setup-pstack に置き換える"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "1. Install with `/add-plugin pstack` in chat, or from Customize in the sidebar.\n2. Run `/skill:setup-pstack` (`read` `skill://setup-pstack`). It asks for a reasoning budget, maps a model to each role, and writes a rule. The rule applies to new chats. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one."
-    replace: "1. In this OMP setup, nod generates pstack. Running `bun scripts/pstack-omp/cli.ts sync` in the nod repository writes the OMP copy, and the user registers it once in `~/.omp/agent/config.yml` as nod's `docs/agents.md` says. `bun scripts/pstack-omp/cli.ts status` there shows whether the registration is complete.\n2. Models need no pstack setup. `poteto-agent` runs on the `task` role, and the user picks models in `modelRoles` in `~/.omp/agent/config.yml` or the Roles in `/model`. `/skill:setup-pstack` only says so. When the project has no verification skill or formal verification skill, offer once each to generate one with `/skill:create-verification-skill` or `/skill:create-formal-verification-skill`."
+    replace: "1. In this OMP setup, nod generates pstack. Running `bun scripts/pstack-omp/cli.ts sync` in the nod repository writes the OMP copy, and the user registers it once in `~/.omp/agent/config.yml` as nod's `docs/agents.md` says. `bun scripts/pstack-omp/cli.ts status` there shows whether the registration is complete. Start a new OMP session after registering or regenerating.\n2. For project-specific seats, use `/skill:setup-pstack` for read-only guidance on `.pstack/config.md`, `modelRoles`, and how to verify them. When the project has no verification skill or formal verification skill, offer once each to generate one with `/skill:create-verification-skill` or `/skill:create-formal-verification-skill`."
   - id: setup-help-installing
     reason: "setup-pstack だけが利用者の言葉で読み込まれるという Cursor の導入の説明を、この構成ではどのスキルもモデル向けの一覧から外れ名前で呼べば読み込まれる説明にする"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "Installing changes nothing until the user invokes a skill. Only `/skill:setup-pstack` loads from the user's words. The [README]({{upstream:pstack/README.md}}) and [guide page 1]({{upstream:pstack/docs/guide/01-setup.md}}) have the details."
     replace: "Registering changes nothing until the user invokes a skill. The registration keeps every pstack skill out of the model's skill list, so a skill loads only when the user types `/skill:<name>` or a running skill reads it. The [README]({{upstream:pstack/README.md}}) and [guide page 1]({{upstream:pstack/docs/guide/01-setup.md}}) describe the Cursor setup that this OMP copy replaces."
   - id: setup-help-cost
-    reason: "setup-pstack で予算やモデルを選び直す案内と inherit-parent・auto の役割の値を、利用者が OMP の modelRoles を変える案内にする"
+    reason: "予算の選び直しを、席の数と modelRoles の値を利用者が変える案内にする"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "Rerun `/skill:setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry."
-    replace: "To spend fewer, the user points the roles in `modelRoles` (`task` for `poteto-agent`) at cheaper models or lower levels, in `~/.omp/agent/config.yml` or through the Roles in `/model`."
+    replace: "To reduce model cost, the user can select cheaper routes in `.pstack/config.md` or change their models or effort in OMP's `modelRoles` (`task` for ordinary `poteto-agent` calls). Shorter reviewer or runner lists also start fewer subagents, subject to each line's minimum. `/skill:setup-pstack` explains the limits."
   - id: help-cursor-only-steps
     reason: "Cursor だけの機能に当たる手順の扱いを、この OMP 向けの写しでは使わない範囲として止まって報告すると書く（Bugbot の起動・待機を含む）"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "such as Bugbot or Automations, is skipped with a one-line note."
     replace: "such as Bugbot or Automations, is skipped with a one-line note. This OMP copy was converted when nod generated it: a step that needs a feature outside its scope, such as Cursor's cloud VMs, Cursor's routines, starting or waiting for Bugbot, or Cursor's loop command, stops and reports instead."
   - id: help-other-tools
-    reason: "Cursor の子とモデル・Custom Modes・/loop の説明を、この写しでは OMP の task ツールで子を起動し OMP の設定のモデルで動くという説明にする"
+    reason: "この写しでは OMP の task ツールで子を起動し、pstack の対応する行が席を選ぶことを説明する"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "But most workflow skills, including `/skill:poteto-mode`, `/skill:how`, and `/skill:teach`, spawn Cursor subagents, some with per-role models, and Custom Modes and `/loop` are Cursor features, so those parts may not work there."
-    replace: "In this OMP copy, the workflow skills, including `/skill:poteto-mode`, `/skill:how`, and `/skill:teach`, start subagents with OMP's `task` tool, on the models that OMP's settings give them."
+    replace: "In this OMP copy, the workflow skills, including `/skill:poteto-mode`, `/skill:how`, and `/skill:teach`, start subagents with OMP's `task` tool. Configured pstack seats use the keys in `.pstack/config.md`; other calls keep normal OMP routing."
   - id: help-custom-mode
     reason: "Cursor の Enter・Custom Mode・Agents Window の説明を、OMP で /skill:poteto-mode をタスクごとに読み込む案内にする"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
@@ -942,10 +949,10 @@ rules:
     literal: "| Run parallel checks over slices, or race workers, as cloud agents |"
     replace: "| Run parallel checks over slices, or race workers, as local subagents |"
   - id: setup-help-table
-    reason: "モデルと予算を選ぶ表の行を、利用者が OMP の modelRoles を変える案内にする"
+    reason: "表から、プロジェクトの席を設定して確認する手引きに誘導する"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "| Pick a model for each role and a reasoning budget | `/skill:setup-pstack` (`read` `skill://setup-pstack`) |"
-    replace: "| Pick a model for each role and a reasoning budget | Not a skill in this OMP setup: change `modelRoles` in `~/.omp/agent/config.yml` or the Roles in `/model` (`/skill:setup-pstack` only says so) |"
+    replace: "| Configure or verify a project's pstack seats | `/skill:setup-pstack` (`read` `skill://setup-pstack`), for read-only guidance |"
   - id: stop-help-make-bot-ui
     reason: "make-bot-ui は Cursor の routine を使う（使わない範囲）ので、表で止まって報告することを書く"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
@@ -972,10 +979,10 @@ rules:
     literal: "| It was started with Enter. Start it as a Custom Mode, or start each task with `/skill:poteto-mode`. |"
     replace: "| Start each task with `/skill:poteto-mode`. |"
   - id: setup-help-fix-model
-    reason: "setup-pstack の規則が新しいチャットに効くという直し方を、OMP の modelRoles とエージェント定義を確かめる直し方にする"
+    reason: "意図したモデルと違うときは、設定の読み込み先とキーの解決を確かめる案内にする"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
     literal: "| The rule from `/skill:setup-pstack` applies to new chats. Start one. |"
-    replace: "| Models come from the agent definition and `modelRoles` in `~/.omp/agent/config.yml`, not from `/skill:setup-pstack`. Check both, and start a new session after editing the file. |"
+    replace: "| Check the project path and active routes with `pstack_check_routes`. Verify the keys in `.pstack/config.md` and their `modelRoles` values; for an ordinary task, check its agent definition and OMP role. Start a new session after editing OMP's settings. |"
   - id: setup-help-fix-load
     reason: "setup-pstack だけが利用者の言葉で読み込まれるという説明を、この構成ではどのスキルも自分では読み込まれない説明にする"
     files: "^pstack/skills/poteto-help/SKILL\\.md$"
@@ -1002,10 +1009,10 @@ rules:
     literal: "don't ask me before committing. /loop until done. if you're"
     replace: "don't ask me before committing. keep going until done. if you're"
   - id: model-reasoning-level
-    reason: "子ごとに推論の水準を選ぶ手順を、子はエージェント定義と役割の水準で動き effort を渡さないという文にする（Task 3 の個別の規則の後に、残りの箇所すべてに当てる）"
+    reason: "子ごとに effort を渡さず、設定した pstack の席と従来の経路のそれぞれで水準が決まることを書く"
     files: "^pstack/skills/"
     regex: "Pick each subagent's reasoning level (?:for the job, )?per the Subagents section(?: of the \\*\\*poteto-mode\\*\\* skill \\(`read` `skill://poteto-mode`\\))?\\."
-    replace: "Do not pick a reasoning level per subagent or pass `effort`: each subagent runs at the level of its agent definition and role in OMP's settings."
+    replace: "Do not pass `effort` in a `task` item. A configured pstack seat uses the effort of its selected `modelRoles` key; other calls keep their normal OMP route."
   - id: model-configured-role
     reason: "役割ごとの設定のモデルと既定の slug で子に委譲する文を、poteto-agent で起動しモデルは OMP の設定で決まる文にする"
     files: "^pstack/skills/poteto-mode/playbooks/"

@@ -35,6 +35,13 @@ const SETUP = "pstack/skills/setup-pstack/SKILL.md";
 const SETUP_UPSTREAM = skillMd("setup-pstack", "Write `claude-opus-5-5-high` into `~/.cursor/rules/pstack-models.mdc`.");
 const SETUP_BODY = "---\nname: setup-pstack\ndescription: Not used in OMP.\n---\n\n# setup-pstack\n\nNot used in OMP. Spawn one worker only if asked.\n";
 
+function expectCurrentPstackGuidance(generated: string): void {
+  // The retired tool name must not appear verbatim in tracked files, including tests.
+  expect(generated).not.toContain(["interrogate", "check", "routes"].join("_"));
+  expect(generated).not.toMatch(/\b(?:does not use|do not use|ignores?)\b[^\n]*(?:\.pstack\/config\.md|`(?:interrogate reviewers|arena runners|arena cross-judge pool|swarm workers)`|the (?:role|config) lines?)/i);
+  expect(generated).not.toMatch(/not used in (?:this )?OMP|does not use `\/skill:setup-pstack`|`\/skill:setup-pstack` only says so|models need no pstack setup|models come from OMP's settings|models come from the agent definition and `modelRoles`.+not from `\/skill:setup-pstack`/i);
+}
+
 describe("生成の対象", () => {
   test("pstack の全スキルと cursor-team-kit の3つだけが、スキルとして読まれる形で生成され、上流の案内・ガイド・アダプター・自動化・上流の poteto-agent の定義は入れず、そこへのリンクは固定のコミットの上流の URL になる", async () => {
     const sb = sandbox();
@@ -1007,6 +1014,52 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(out("pstack/skills/poteto-mode/playbooks/babysit.md")).toBe(BABYSIT);
   });
 
+  test("generated poteto-mode and poteto-help distinguish configured seats from normal task routing", async () => {
+    const mode = "pstack/skills/poteto-mode/SKILL.md";
+    const help = "pstack/skills/poteto-help/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const modeRules = repo.rules.filter((rule) => ["task-poteto-mode-agent", "task-poteto-mode-routed", "task-poteto-mode-defaults"].includes(rule.id!));
+    const effortRule = repo.rules.find((rule) => rule.id === "model-reasoning-level")!;
+    const helpRules = repo.rules.filter((rule) => rule.id?.startsWith("setup-help-") || rule.id === "help-other-tools");
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      [mode]: skillMd("poteto-mode", [
+        ...modeRules.map((rule) => rule.literal!),
+        "Pick each subagent's reasoning level per the Subagents section.",
+      ].join("\n\n")),
+      [help]: skillMd("poteto-help", helpRules.map((rule) => rule.literal!).join("\n\n")),
+      [SETUP]: skillMd("setup-pstack", "Project routing guidance."),
+      "pstack/skills/how/SKILL.md": skillMd("how", "Explanation."),
+      "pstack/skills/teach/SKILL.md": skillMd("teach", "Study."),
+      "pstack/skills/create-verification-skill/SKILL.md": skillMd("create-verification-skill", "Verification."),
+      "pstack/skills/create-formal-verification-skill/SKILL.md": skillMd("create-formal-verification-skill", "Formal verification."),
+      "pstack/README.md": "# pstack\n",
+      "pstack/docs/guide/01-setup.md": "# Setup\n",
+    });
+    sb.pin();
+    rules(sb, [...modeRules, ...helpRules, effortRule]);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const potetoMode = readGenerated(sb, mode);
+    const potetoHelp = readGenerated(sb, help);
+    for (const generated of [potetoMode, potetoHelp]) {
+      expectCurrentPstackGuidance(generated);
+      expect(generated).toContain("`.pstack/config.md`");
+      expect(generated).toContain("`/skill:setup-pstack`");
+      expect(generated).toMatch(/`poteto-agent`[^\n]+`task` role/);
+    }
+    expect(potetoMode).toMatch(/configured[^\n]+`modelRoles`[^\n]+without a configured line/i);
+    expect(potetoMode).toMatch(/ordinary playbook steps[^\n]+`agent: "poteto-agent"`/i);
+    expect(potetoMode).toMatch(/routed workflows[^\n]+omit `agent`/i);
+    expect(potetoMode).toMatch(/configured pstack seat uses the effort[^\n]+`modelRoles`[^\n]+normal OMP route/i);
+    expect(potetoHelp).toMatch(/\|[^|\n]+pstack[^|\n]+\|[^|\n]*`\/skill:setup-pstack`/i);
+    expect(potetoHelp).toContain("`pstack_check_routes`");
+    expect(potetoHelp).toContain("bun scripts/pstack-omp/cli.ts status");
+  });
+
   test("generated arena gates fan-out on both arena groups and uses exactly the configured runner seats", async () => {
     const path = "pstack/skills/arena/SKILL.md";
     const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
@@ -1060,7 +1113,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(outputs).toMatch(/\*\*Match\*\*[\s\S]+identical[\s\S]+\*\*Mismatch\*\*[\s\S]+differ[\s\S]+\*\*Unverified\*\*[\s\S]+incomplete/);
     expect(outputs).toMatch(/last turn that produced output[\s\S]+use usable results[\s\S]+`Mismatch` or `Unverified`/i);
     expect(outputs).toMatch(/no runner line[\s\S]+omit the comparison table/i);
-    expect(generated).not.toMatch(/does not use[^\n]+`arena runners`/);
+    expectCurrentPstackGuidance(generated);
   });
 
   test("generated swarm checks only its worker group and identifies each configured worker in the report", async () => {
@@ -1099,6 +1152,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(report).toMatch(/worker line is configured[\s\S]+one row per started worker[\s\S]+`<task-result>`[\s\S]+`model`/);
     expect(report).toMatch(/Mismatch[\s\S]+Unverified[\s\S]+use usable results/);
     expect(report).toMatch(/without a worker line[\s\S]+omit the model comparison/i);
+    expectCurrentPstackGuidance(generated);
   });
 
   test("generated eval uses the same configured panel per condition and withholds a recommendation without a blinded verdict", async () => {
@@ -1132,6 +1186,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(generated).toMatch(/at most one judge across all conditions[\s\S]+`judge\.mode`[\s\S]+sanitized label/i);
     expect(generated).toMatch(/skipped, refused, or fails[\s\S]+blinded review did not occur[\s\S]+no recommendation/i);
     expect(generated).toMatch(/candidate artifacts[\s\S]+your own observations[\s\S]+no recommendation/i);
+    expectCurrentPstackGuidance(generated);
   });
 
   test("生成した interrogate は関係する経路だけを点検し、返された全席を一度に起動し、今回のモデルと effort を席ごとに照合する", async () => {
@@ -1199,6 +1254,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(output).toMatch(/`Task execution failed`[\s\S]+attribute or its effort is missing[\s\S]+do not fill gaps/);
     expect(output).toContain("last turn that produced output");
     expect(output).toContain("not proof that every turn used it");
+    expectCurrentPstackGuidance(generated);
   });
 });
 
@@ -1224,25 +1280,41 @@ describe("リポジトリの forks.yml の setup-pstack", () => {
     return sb;
   }
 
-  test("宣言した本文に差し替え、リポジトリの拒否リストと参照の検査を通り、一覧に出る。本文は OMP では使わないこと・モデルは OMP の設定で決まること・実行を求められたら実行せずそう答えることを示す", async () => {
-    const fork = declared();
+  test("generated setup-pstack explains the four project lines, lookup precedence and read-only verification", async () => {
     const sb = forked({ [SETUP]: SETUP_UPSTREAM }, { upstreamSha256: sha256(SETUP_UPSTREAM) });
 
     const run = await sb.sync();
 
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain(`全文差し替え:\n  ${SETUP}（本文 ${fork.body}）\n`);
     const body = readGenerated(sb, SETUP);
-    expect(body).toBe(readFileSync(join(REPO_TRANSFORM, fork.body!), "utf8"));
-    // OMP がスキルとして読む frontmatter（name と、OMP では使わないことが分かる description）
+    expectCurrentPstackGuidance(body);
     const front = Bun.YAML.parse(/^---\n([\s\S]*?)\n---\n/.exec(body)![1]!) as Record<string, unknown>;
     expect(front.name).toBe("setup-pstack");
-    expect(front.description).toContain("Not used in this OMP setup");
-    expect(body).toContain("`modelRoles`");
-    expect(body).toContain("agent definition");
-    expect(body).toContain("Do not run any setup step");
-    expect(body).toContain("`~/.omp/agent/config.yml`");
+    const example = /^```(?:text)?\n(interrogate reviewers:[\s\S]+?)\n```/m.exec(body)?.[1];
+    expect(example).toBeDefined();
+    const lines = new Map(example!.split("\n").map((line) => {
+      const [role, keys] = line.split(": ");
+      return [role, keys!.split(", ")];
+    }));
+    expect([...lines.keys()]).toEqual(["interrogate reviewers", "arena runners", "arena cross-judge pool", "swarm workers"]);
+    for (const keys of lines.values()) {
+      expect(keys.every((key) => /^[\w-]+$/.test(key))).toBe(true);
+    }
+    const runners = lines.get("arena runners")!;
+    expect(runners.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(runners).size).toBeLessThan(runners.length);
+    expect(lines.get("swarm workers")).toHaveLength(1);
+    expect(body).toMatch(/`interrogate reviewers`[^\n]+(?:at least one|one or more)[^\n]+last[^\n]+diff re-review/i);
+    expect(body).toMatch(/`arena runners`[^\n]+(?:at least two|two or more)/i);
+    expect(body).toMatch(/`arena cross-judge pool`[^\n]+(?:at least one|one or more)[^\n]+one judge/i);
+    expect(body).toMatch(/`swarm workers`[^\n]+exactly one[^\n]+all workers/i);
+    expect(body).toMatch(/`modelRoles`[\s\S]+`provider\/model:effort`/);
+    expect(body).toMatch(/worktree root[\s\S]+(?:missing|absent)[^\n]+main checkout[\s\S]+outside Git[\s\S]+do not merge/i);
+    expect(body).toMatch(/follow[^\n]+symlinks?[\s\S]+shared target[\s\S]+every project/i);
+    expect(body).toMatch(/do not (?:create, edit, or write|write)[^\n]+files?[\s\S]+do not ask[^\n]+budget/i);
+    expect(body).toContain("`pstack_check_routes`");
+    expect(body).toMatch(/bun [^\n]*scripts\/pstack-omp\/cli\.ts[^\n]* status/);
   });
 
   test("上流の setup-pstack の指紋が宣言と違うと、宣言の指紋を報告して失敗する", async () => {

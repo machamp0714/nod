@@ -16,9 +16,16 @@ nodはスプリントやIssue、仕様、人の判断、振り返りの記録を
 Ompでは、**agent**に役割ごとの指示と使用できるツールを定義し、**role**に使用するモデルを定義します。
 agentからroleを参照する仕組みになっているため、作業手順や指示を保ったまま、割り当てるモデルだけを切り替えることができます。
 たとえば、Issueを実装するagentは`@task`を、Taskごとに実装する担当のagentは`@implement-task`を、仕様の充足を照合する担当のagentは`@review-spec`を参照して、それぞれの特性に合ったモデルをあらかじめ割り当てて運用します。
-仕上げのレビューの`/interrogate`は、レビュー担当にそれぞれの専用ロールを割り当てます（[pstackをOMPで使う](#pstack-を-omp-で使う移行中)）。
-コードの変更があるPRの初回のレビューは、変更が重要な箇所（お金、認証・認可、プロジェクトのコア、既存のデータの消失・破壊）に触れれば3体で行い、触れなければ`/interrogate`を省いて`spec-conformance-reviewer`の照合だけで行います。要求の変更によるPR全体の再レビューも同じ判定をやり直して3体か0体、往復やCIの修正のあとの差分の再レビューは InterrogateAstra の1体です。
-プロジェクトのコアは、リポジトリの`CLAUDE.md`か`AGENTS.md`の「レビューで重要な箇所」の節で宣言でき、宣言があればそこに書いた範囲だけがコアになります。この節を変えるPRは、初回（と要求の変更によるPR全体の再レビュー）を3体で行います（[interrogate-reviewer](issue-implementer-agents.md#interrogate-reviewer)）。
+仕上げのレビューの `/interrogate` は、プロジェクトの `interrogate reviewers` の行で担当を決めます（[pstack を OMP で使う](#pstack-を-omp-で使う移行中)）。
+コードの変更がある PR の初回のレビューは、変更が重要な箇所（お金、認証や認可、プロジェクトのコア、既存のデータの消失や破壊）に触れれば、行の全席で行います。
+触れなければ `/interrogate` を省き、`spec-conformance-reviewer` の照合だけで行います。
+要求が変わって PR 全体を再レビューするときも、同じ判定をやり直します。
+要求が変わらない往復や CI 修正後の差分の再レビューは、行の最後の1席が担当します。
+行が無ければ、全席でのレビューは従来の3体、差分の再レビューは InterrogateAstra の1体です。
+
+プロジェクトのコアは、リポジトリの `CLAUDE.md` か `AGENTS.md` の「レビューで重要な箇所」の節で宣言できます。
+宣言があれば、そこに書いた範囲だけがコアになります。
+この節を変える PR は、初回のレビューも、要求が変わったときの PR 全体の再レビューも全席で行います（[interrogate-reviewer](issue-implementer-agents.md#interrogate-reviewer)）。
 ロールの値がどう解決されるかは、[ロールの解決](issue-implementer-agents.md#ロールの解決)を参照してください。
 仕様と計画を作るagent（`spec-planner`）と照会役のagent（`spec-consultant`）、照会用のrole（`@spec-consult`）の配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)を参照してください。
 決定のマップを作るagent（`wayfinder`）の配置は[決定のマップを作るエージェントの配置](wayfinder-agents.md)を参照してください。
@@ -42,7 +49,7 @@ CLIの基本的な操作手引きは、nodスキル（[`skills/nod`](../skills/n
 差分にコードが無い場合は、`/interrogate`や自動の往復は行いません。
 これらのagentはリポジトリのOmpのagents（[`omp/content/agents`](../omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)、[決定のマップを作るエージェントの配置](wayfinder-agents.md)、[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
 nodスキルと`backlog`スキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
-利用するモデルの選択は、Ompのrole側で管理します。
+role に対応するモデルは OMP で管理し、pstack の各席でどの role を使うかはプロジェクトごとに指定できます。
 
 ## pstack を OMP で使う（移行中）
 
@@ -50,7 +57,7 @@ nodスキルと`backlog`スキルをOmpの各agentの指示やスキルに組み
 
 ```sh
 bun scripts/pstack-omp/cli.ts sync    # scripts/pstack-omp/pin.json のコミットを取得し、OMP 向けのコピーを固定の生成先に生成する
-bun scripts/pstack-omp/cli.ts status  # 生成物の pin と変換の入力、OMP の版、3つの読み込みの設定が揃っているか（欠けていれば登録する値）、いまのプロジェクトで通常の omp が使う tdd、いまのプロジェクトの名前のぶつかりを表示する
+bun scripts/pstack-omp/cli.ts status  # 生成物、OMP の版と登録、現在のプロジェクトの pstack 設定、tdd と名前の衝突を表示する
 ```
 
 `sync` は、固定の記録の上流を `~/.local/share/nod/pstack-omp/upstream` に取得し、Cursor 固有の手順を OMP 向けの手順に変換したコピーを固定の生成先 `~/.local/share/nod/pstack-omp/generated` に生成します（nod のデータ置き場を `NOD_DATA_DIR` で変えると、その下の `pstack-omp/generated` になります）。生成先には、pstack の全スキルと cursor-team-kit の `control-cli`・`control-ui`・`deslop`（`comment-sicko` の本文を変換した `no-comments` の付属文書を含みます）と `manifest.json` が入り、nod のリポジトリには入りません。`sync` は OMP の版を確かめず、`omp` を起動しません。手元の OMP の版が固定の記録と違っても、`omp` が無くても止まらずに生成します（生成物の中身は OMP の版で変わりません）。固定の記録の `ompVersion` は、`status` の読み込みの判定と変換の規則を確かめた OMP の版の記録で、この値で何も止めません。新しい OMP で確かめたら、この記録を上げます。`sync` は OMP の設定を書き換えません。
@@ -134,8 +141,54 @@ skills:
 
 登録は一度だけです。以後は `sync` し直せば、同じ生成先が更新されます。固定の記録を変えてスキルの名前が増減したときは、`status` が欠けた名前を表示します（上の一覧も、`status` が表示する名前とコミットに合わせて更新します）。登録を手で外せば、次に始める `omp` のセッションから pstack は読み込まれません（生成先と上流の clone は残ります。要らなければ `~/.local/share/nod/pstack-omp` を手で消してください）。
 
-`/skill:interrogate` を使う場合は、同じ設定ファイルの `modelRoles` に次の3つの専用ロールを追加します。
-振り分けの拡張は上の `extensions` の登録で読み込むので、拡張の追加登録は要りません。
+### プロジェクトごとの席の設定
+
+プロジェクトごとに席の構成を変えるには、作業ツリーの根に `.pstack/config.md` を置き、変えたい役割だけを1行ずつ書きます。
+各行に書くのは OMP の `modelRoles` に定義したキーです。
+モデルと effort は、設定ファイルの `modelRoles` または `/model` の Roles で、キーごとに具体的な `provider/model:effort` を1つ指定します。
+`.pstack/config.md` にモデル名や effort を直接書くことはできません。
+
+```text
+interrogate reviewers: interrogate-fable, interrogate-opus, interrogate-astra
+arena runners: plan, task, plan
+arena cross-judge pool: review-spec, plan
+swarm workers: task
+```
+
+| 行 | キーの数 | 使い方 |
+|---|---|---|
+| `interrogate reviewers` | 1つ以上 | キーごとにレビュー役を1席起動します。`issue-implementer` で要求が変わらない差分の再レビューを行うときは、最後の席が担当します。 |
+| `arena runners` | 2つ以上 | キーごとに候補を1席起動します。`eval` は条件ごとに同じ席を起動します。 |
+| `arena cross-judge pool` | 1つ以上 | 審査役1体の候補を優先順に並べます。親と作り手が異なると確認できた最初のキーを使い、該当するキーが無ければ審査を省きます。親のモデルか作り手が不明なら先頭のキーを使い、作り手を確認できなかったと報告します。 |
+| `swarm workers` | ちょうど1つ | 全ワーカーが同じキーを使います。ワーカーの人数は作業の分け方で決まります。 |
+
+同じキーを繰り返せば、同じモデルで独立した席を起動できます。
+例では `arena runners` の `plan` が2席です。
+`#` で始まる行はコメントです。`# budget` を残しても effort は変わりません。
+poteto-mode の作業の種類を指定する行（`feature, refactoring`、`bug-fix`、`perf-issue`、`hillclimb`、`judgment and prose`）は対象外です。
+未対応の行は削除するかコメントにしてください。残しておくと設定全体の問題として事前点検で止まります。
+
+#### 設定を読む順序
+
+設定を読む場所は、レビューや作業の対象ではなく OMP セッションを始めたディレクトリで決まります。
+
+1. Git の中では、サブディレクトリから始めても現在の作業ツリーの根の `.pstack/config.md` を読みます。
+2. そこにファイルが無く、現在の作業ツリーが linked worktree なら、main checkout の根の `.pstack/config.md` を読みます。
+3. Git の外では、セッションを始めたディレクトリの直下の `.pstack/config.md` だけを読みます。
+
+最初に見つかった1つのファイルを使い、別のファイルから足りない行を補いません。
+symlink は先をたどって読みます。共有の設定ファイルを編集すると、それを指すすべてのプロジェクトに反映されます。
+リンク切れなどで見つかったファイルを読めないときは、別の場所も従来の既定も使いません。
+全プロジェクト共通の既定ファイルや `$PSTACK_CONFIG` は読みません。設定を worktree にコピーする仕組みもありません。
+
+#### 行を省いた場合
+
+設定ファイルが無い場合や、読んだファイルにその役割の行が無い場合は、従来の振り分けを使います。
+arena の候補と審査役、swarm のワーカーは、それぞれの行が無ければ通常の OMP の振り分けで動きます。
+通常の `poteto-agent` の起動は、pstack の設定にかかわらず `task` ロールを使います。
+
+`interrogate reviewers` の行を省いて `/skill:interrogate` や `issue-implementer` の重要な変更のレビューを使う場合は、OMP の `modelRoles` に次の3つの専用ロールが必要です。
+行を書く場合は、そこに挙げたキーだけが必要です。
 
 ```yaml
 modelRoles:
@@ -144,8 +197,20 @@ modelRoles:
   interrogate-astra: openai-codex/gpt-6.3-astra:high
 ```
 
-上は推奨の値で、未設定のロールに使われる代わりの値ではありません。
-各ロールには、使うモデルと具体的な effort を1つの `provider/model:effort` で指定します。
+上は推奨の値で、未設定のロールを補う値ではありません。
+
+#### 設定の確認と反映
+
+調べたいプロジェクトのディレクトリで `bun "<nod のリポジトリの絶対パス>/scripts/pstack-omp/cli.ts" status` を実行します。
+`status` は読み取った設定ファイルのパスと役割の行を表示し、各キーの global の値と書式を確かめます。
+モデルを解決できるか、そのモデルが指定した effort に対応するかは、プロジェクトで起動した OMP の `pstack_check_routes` で確かめます。
+この事前点検は各スキルが子を起動する前にも行い、使う行の問題や設定全体の問題があれば子を起動せずに止まります。
+振り分けの拡張は前述の `extensions` の登録で読み込むため、追加の登録は要りません。
+設定の書き方や確かめ方だけ知りたいときは `/skill:setup-pstack` を使えます。このスキルはファイルを書きません。
+
+生成済みのスキルを新しい手順に更新するには、nod のリポジトリで `bun scripts/pstack-omp/cli.ts sync` を実行し、新しい OMP セッションを始めます。
+`.pstack/config.md` の編集だけなら生成し直す必要はありません。事前点検と各席の起動時に読み直します。
+OMP の設定をファイルで編集した場合は、新しいセッションで確認してください。
 
 OMP 19.4.1 では `task.maxRecursionDepth` の既定は `1` です。親から子までは起動できますが、子から孫は起動できません。
 メインのセッションから `/skill:interrogate` を使うなら `1` で足ります。
@@ -163,7 +228,7 @@ pstack 専用の制限（専用ランチャー、制御の拡張、サンドボ�
 
 OMP の版の行は、手元の OMP の版と、固定の記録の `ompVersion`（読み込みの判定と変換の規則を確かめた版）を表示します。同じなら何も添えません。違えば「確かめた版と違います。読み込みの判定は確かめた版 <版> の規則によるものです」と添えます。`status` の読み込みの判定（3つの読み込みの設定、どの `tdd` が使われるか、プロジェクトの置き場の名前のぶつかり）は、手元の OMP に問い合わせず、確かめた版の OMP の規則をまねたものだからです。`omp` が無い・起動できない・`omp --version` が失敗する・出力の形を読めないなど、手元の版を確かめられないときは、確かめられない理由だけを表示し、版が違うとは言いません。OMP の版が違っても確かめられなくても、`status` は止まらずに読み込みの判定を表示します。
 
-`status` は同じ global の設定ファイルで `/interrogate` の専用ロールの値と形の問題を表示します（モデルが解決できるか、そのモデルが指定した effort に対応するかは調べません）。
+`status` はプロジェクトの pstack 設定に加えて、同じ global の設定ファイルにある `/interrogate` の専用ロール3つの値と書式の問題も表示します。
 `task.maxRecursionDepth` も global の設定ファイルの値から、どこまで子を起動できるかを案内します。`--config` などのオーバーレイは調べません。
 
 続けて、固定の記録の OMP 19.4.1 が実行したディレクトリで読むスキルの置き場・読み込み条件・優先順に沿って、裸の名前 `tdd` をどのスキルが取るかと、`pstack-tdd` の名前で生成先のスキルを呼べるかを表示します。`skills.manualSkills` が裸の名前 `tdd` に合えば、その `tdd` がスキルの一覧から外れることを添えます。改名していない生成物で生成先の pstack の `tdd` が裸の名前を取れば、利用者やプロジェクトの `tdd` が `<名前空間>/tdd` になることも添えます。
