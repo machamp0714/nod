@@ -43,7 +43,7 @@ frontmatter について、OMP の振る舞いで知っておくことは次の�
 - `needs-spec` の付いた Issue は、先に `spec-planner` で仕様をつくる（[仕様と計画を作るエージェントの配置](spec-planner-agents.md)）。`issue-implementer` に渡しても、着手せずに止まる。
 - 止まったあとに続けるときは、Issue の ID と利用者の回答を依頼の本文に書いて、新しく起動する。子の agent は会話を持たず、利用者と直接は話せないためである。止まった理由と要るものは、親への返答と Issue の `blocker` の作業ログにある。
 - メインのセッション → `issue-implementer` → 担当と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく（[`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)）。
-- 仕上げの `/interrogate` には、pstack の生成物、専用ロール、`extensions` の登録が要る（同じ `agents.md` の pstack の節）。足りなければ `issue-implementer` は担当を起動せずに止まる。
+- 仕上げの `/interrogate` には、pstack の生成物、レビュー席に対応する `modelRoles`、`extensions` の登録が要る（同じ `agents.md` の pstack の節）。足りなければ `issue-implementer` は担当を起動せずに止まる。
 
 PR を人がレビューしたあと、利用者は必要に応じて [Issue の実装を振り返るエージェント `issue-retro`](issue-retro-agents.md) をメインセッションから起動できる。これは `issue-implementer` の実装の流れには含まれない。
 
@@ -53,7 +53,7 @@ PR を人がレビューしたあと、利用者は必要に応じて [Issue の
 |---|---|---|
 | `issue-implementer` | 着手して Task ごとに実装・コミットし、nod に記録し、仕上げでレビューして PR を作る主担当 | `@task` |
 | `task-implementer` | `issue-implementer` が任せた Task 1つ、1往復で直す指摘、CI の修正1回のどれかを、上流の `tdd` の進め方で実装して報告する担当 | `@implement-task` |
-| `interrogate-reviewer` | 仕上げのレビューの回で、`/interrogate` の手順で起動されるレビュー担当（回の種類と変更箇所の重要度で0〜3体） | `/interrogate` の専用ロール3つ |
+| `interrogate-reviewer` | 仕上げのレビューを担当。回の種類と変更の重要度で全席・最後の席・起動なしを選ぶ | `interrogate reviewers` の行に並べたキー。行が無ければ専用ロール3つ |
 | `spec-conformance-reviewer` | 仕上げで、固定した PR の範囲を Issue 本文、仕様、計画と照らす Spec の担当 | `@review-spec` |
 | `best-practice-reviewer` | エージェント定義とスキルの側の変更を、ベストプラクティスに照らして1回確認する担当 | `@review-spec` |
 
@@ -83,19 +83,19 @@ modelRoles:
 
 ### interrogate-reviewer
 
-`/interrogate` のレビュー担当で、`issue-implementer` が生成されたスキル `skill://interrogate` の手順に従い、固定の名前 InterrogateFable・InterrogateOpus・InterrogateAstra で起動する。名前ごとの専用ロール（`interrogate-fable`・`interrogate-opus`・`interrogate-astra`）の設定と推奨の値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)にある。
+`issue-implementer` は生成された `skill://interrogate` の手順に従い、事前点検が返した席の名前でレビュー役を起動する。`.pstack/config.md` の `interrogate reviewers` の行が席とロールを決める。行が無ければ、従来の InterrogateFable・InterrogateOpus・InterrogateAstra と専用ロールを使う。設定と推奨値は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)を参照。
 
 レビューの回ごとに起動する担当の数は、回の種類で決まる。Spec の照合（`spec-conformance-reviewer` の1体）は、どの回でも PR 全体を対象に行う。起動した担当の名前と数は、指摘の一覧の回の節に残る。
 
 | 回の種類 | 起動する `/interrogate` の担当 |
 |---|---|
-| 初回（merge-base から head まで） | 変更が重要な箇所に触れれば3体。触れなければ起動せず、Spec の照合だけで回を完了にする |
-| 要求の変更による PR 全体の再レビュー | 初回と同じ判定を、今の要求と今の範囲でやり直す（3体か0体） |
-| 要求が変わらない差分の再レビュー（自動の往復・人の依頼の往復・CI の修正のあと） | InterrogateAstra（ロール `interrogate-astra`）の1体だけ。初回が0体だった Issue でも同じ |
+| 初回（merge-base から head まで） | 重要な変更なら全席。それ以外は起動せず、Spec の照合だけで回を完了にする |
+| 要求の変更による PR 全体の再レビュー | 今の要求と範囲で初回と同じ判定をやり直す |
+| 要求が変わらない差分の再レビュー（自動の往復・人の依頼の往復・CI の修正のあと） | 最後の1席。レビュー役の行が無ければ InterrogateAstra。初回の経路にはよらない |
 
 - 重要な箇所は、お金（請求・課金・決済・料金の計算）、認証・認可（ログイン・権限・トークンや秘密値の扱い）、プロジェクトのコア、既存のデータの消失・破壊につながる変更である。判定は `issue-implementer` が固定した差分と要求から行い、判断がつかなければ重要とする。選んだ経路と判定の根拠も、指摘の一覧の回の節に残る。
-- 1体の回も、`pstack_check_routes` の事前確認は3つのロールすべてに求める。InterrogateAstra が使えないときは、ほかの担当に振り替えずに止まる。
-- プロジェクトのコアは、リポジトリの `CLAUDE.md` か `AGENTS.md` に見出しが「レビューで重要な箇所」の節を置いて宣言できる。宣言があれば、コアはそこに書いた範囲だけになる（両方のファイルにあれば、どちらかに書いた範囲）。宣言が無ければ、`issue-implementer` が要求とリポジトリの文書と差分から判断する。お金・認証認可・データの消失・破壊は、宣言によらず重要とする。この節を足す・変える・消す PR は、初回（と要求の変更による PR 全体の再レビュー）を3体で行う。宣言の書き方の例（このリポジトリには宣言を置いていない）:
+- 1席の回でも `pstack_check_routes` は設定全体、レビュー役の行と全席を点検する。起動した席だけを照合し、ほかの席は「起動していない」と記録する。担当が使えなくても代わりの席を起動しない。
+- プロジェクトのコアは、リポジトリの `CLAUDE.md` か `AGENTS.md` に見出しが「レビューで重要な箇所」の節を置いて宣言できる。宣言があれば、コアはそこに書いた範囲だけになる（両方のファイルにあれば、どちらかに書いた範囲）。宣言が無ければ、`issue-implementer` が要求とリポジトリの文書と差分から判断する。お金・認証認可・データの消失・破壊は、宣言によらず重要とする。この節を足す・変える・消す PR は、初回（と要求の変更による PR 全体の再レビュー）を全席で行う。宣言の書き方の例（このリポジトリには宣言を置いていない）:
 
 ```markdown
 ## レビューで重要な箇所
@@ -142,7 +142,7 @@ agent 定義かスキルが変わった場合、計画に検証の Task があ�
 
 定義の決まりのうち、仕組みで確かめているのは次だけである。ほかの決まりは定義の指示で守らせている（[残る危険](#残る危険)）。
 
-- **`/interrogate` のルートの拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `pstack_check_routes` は、3つの専用ロールの値を読み、値が `provider/model:effort` の形か、OMP がそのモデルにそのとおり解決できるか、そのモデルが指定の effort を扱えるかを返す。`interrogate-reviewer` は最初にこれを呼び、問題があればレビューを始めない（これは定義の指示）。フック `before_subagent_spawn` は、`interrogate-reviewer` の起動のたびに、起動の名前に対応するロールのモデルを割り当てる。名前が3つのどれでもないときと、ロールに問題があるときは、起動を止める。
+- **pstack の振り分け拡張**（[`omp/content/interrogate-routing.ts`](../omp/content/interrogate-routing.ts)）: ツール `pstack_check_routes` は、読んだ設定ファイル、役割ごとの席、設定全体の問題を返す。席ごとに `modelRoles` の値の形、OMP のモデル解決と effort の対応を確かめる。`interrogate-reviewer` は設定全体と `interrogate reviewers` の問題に限り、レビューを始めずに止まる（定義の指示）。フック `before_subagent_spawn` は起動のたびに設定を読み直し、名前に対応する席のロールを使う。席が無いか問題があれば起動を止める。
 - **frontmatter の `spawns`**: `issue-implementer` が `task` で起動できる担当は `spawns` の4つに限られる。子の担当は `spawns` を持たず、`tools` に `task` と `eval` を含めないので `task` では agent を起動できないが、bash から `omp` を実行して agent を起動することは止めない（[残る危険](#残る危険)）。
 - **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-implementer` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`task-implementer` はキーの集合と `name`・`model`、`autoload-skills` に `tdd` を含むこと、`tools` に `task` と `eval` を含まないことを固定している。`spec-conformance-reviewer` と `best-practice-reviewer` はキーの集合と `name`・`model`・`tools` の集合を固定している。`task-implementer` の `tools` のそのほかの値と、`interrogate-reviewer` の frontmatter は固定していない。
 - **定義の字数の上限のテスト**: 対象の定義（`issue-implementer`、`task-implementer`、`spec-conformance-reviewer`、`best-practice-reviewer`、`interrogate-reviewer`）ごとに字数の上限をテストで置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。
