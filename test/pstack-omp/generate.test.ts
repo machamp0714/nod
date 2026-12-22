@@ -1051,8 +1051,11 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(fanOut).toMatch(/omit `agent`, `model`, and `effort`[\s\S]+`tasks\[\]\.name`[\s\S]+`seat\.name`[\s\S]+`r<ordinal>`/i);
     expect(fanOut).toMatch(/exact agent ID[\s\S]+final dot-delimited segment[\s\S]+OMP['’]s final `-N`[\s\S]+keep[\s\S]+`r<ordinal>`/);
     expect(fanOut).toMatch(/refused[\s\S]+names and reasons[\s\S]+continue with[\s\S]+available/i);
-    expect(judge).toContain("the vendor check did not run");
+    expect(judge).toMatch(/`judge\.mode` is `default`[\s\S]+the vendor check did not run/);
+    expect(judge).toMatch(/`selected`[\s\S]+`judge\.seat\.name`[\s\S]+never choose another seat/);
+    expect(judge).toMatch(/`skipped`[\s\S]+do not start a judge[\s\S]+report `judge\.reason`/);
     expect(outputs).toMatch(/if `arena runners` is configured[\s\S]+one row per started seat/i);
+    expect(outputs).toMatch(/configured judge[\s\S]+same comparison[\s\S]+no row for an unstarted/);
     expect(outputs).toMatch(/`specified`[\s\S]+only[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
     expect(outputs).toMatch(/\*\*Match\*\*[\s\S]+identical[\s\S]+\*\*Mismatch\*\*[\s\S]+differ[\s\S]+\*\*Unverified\*\*[\s\S]+incomplete/);
     expect(outputs).toMatch(/last turn that produced output[\s\S]+use usable results[\s\S]+`Mismatch` or `Unverified`/i);

@@ -16,6 +16,7 @@ import {
 
 const REVIEWERS = "interrogate reviewers";
 const ARENA_RUNNERS = "arena runners";
+const ARENA_JUDGES = "arena cross-judge pool";
 
 export interface ResolvedModel {
   provider: string;
@@ -26,6 +27,7 @@ export interface ResolvedModel {
 
 interface Context {
   cwd: string;
+  model?: ResolvedModel;
   models: { resolve(spec: string): ResolvedModel | undefined };
 }
 
@@ -85,9 +87,15 @@ interface RouteGroup {
   problems: string[];
 }
 
+type JudgeSelection =
+  | { mode: "default" }
+  | { mode: "blocked" | "skipped"; reason: string }
+  | { mode: "selected"; seat: RouteSeat; creatorCheck: "different" | "unverified"; reason?: string };
+
 interface RouteCheck {
   configPath: string | null;
   roles: Record<PstackRole, RouteGroup>;
+  judge: JudgeSelection;
   problems: string[];
 }
 
@@ -169,6 +177,34 @@ function inspectGroup(config: ProjectConfig, group: PstackRole, modelRoles: Mode
   return { configured: true, seats, problems: configured.problems };
 }
 
+function modelCreator(identity: string | null): string | undefined {
+  if (identity === null) return;
+  // Only recognize a known publisher's model from its own catalog. A gateway
+  // can carry models by several publishers, so its catalog is not evidence.
+  if (/^anthropic\/claude-/.test(identity)) return "anthropic";
+  if (/^(?:openai|openai-codex)\/(?:gpt-|o[1-9](?:-|$))/.test(identity)) return "openai";
+  if (/^(?:google|google-generative-ai|google-gemini-cli|google-vertex)\/gemini-/.test(identity)) return "google";
+  if (/^xai\/grok-/.test(identity)) return "xai";
+}
+
+function selectJudge(pool: RouteGroup, parent: ResolvedModel | undefined): JudgeSelection {
+  if (!pool.configured) return { mode: "default" };
+  const problem = pool.problems[0] ?? pool.seats.find((seat) => seat.problem !== null)?.problem;
+  if (problem != null) return { mode: "blocked", reason: problem };
+
+  const parentCreator = modelCreator(parent ? `${parent.provider}/${parent.id}` : null);
+  if (parentCreator === undefined) {
+    return { mode: "selected", seat: pool.seats[0]!, creatorCheck: "unverified", reason: "親モデルの作り手を確認できませんでした。先頭の席を使います。" };
+  }
+  for (const seat of pool.seats) {
+    const creator = modelCreator(seat.resolvedModel);
+    if (creator !== undefined && creator !== parentCreator) {
+      return { mode: "selected", seat, creatorCheck: "different" };
+    }
+  }
+  return { mode: "skipped", reason: "親モデルと作り手が違うと確認できる席がありません。" };
+}
+
 export default async function routing(pi: RoutingExtensionApi, readSettings?: RoleSettingsReader) {
   // These host-provided modules exist only inside OMP. Standalone tests supply
   // the same read-only settings seam without loading an OMP runtime.
@@ -178,13 +214,17 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
     // OMP normalizes an omitted task item agent to "task" before emitting the hook.
     if (event.agent === "task" && event.spawnKey !== undefined) {
       const seat = parseGenericSeatName(event.spawnKey);
-      if (seat?.group !== ARENA_RUNNERS) return;
+      if (seat?.group !== ARENA_RUNNERS && seat?.group !== ARENA_JUDGES) return;
 
       const config = readProjectConfig(ctx.cwd);
       const configured = config.roles.get(seat.group);
       const problem = config.problems[0] ?? configured?.problems[0];
       if (problem !== undefined) return { block: true, reason: problem };
-      if (configured) {
+      if (configured && seat.group === ARENA_JUDGES) {
+        const judge = selectJudge(inspectGroup(config, seat.group, readModelRoles(), ctx), ctx.model);
+        if (judge.mode === "selected" && judge.seat.name === seat.name) return { model: judge.seat.role };
+        if (judge.mode === "blocked" || judge.mode === "skipped") return { block: true, reason: judge.reason };
+      } else if (configured) {
         for (const route of configuredRoutes(config.path, seat.group, configured)) {
           if (route.name !== seat.name) continue;
           const checked = inspectRoute(route, readModelRoles(), ctx);
@@ -245,14 +285,16 @@ export default async function routing(pi: RoutingExtensionApi, readSettings?: Ro
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
       const config = readProjectConfig(ctx.cwd);
       const modelRoles = readModelRoles();
+      const pool = inspectGroup(config, ARENA_JUDGES, modelRoles, ctx);
       const report: RouteCheck = {
         configPath: config.path,
         roles: {
           [REVIEWERS]: inspectGroup(config, REVIEWERS, modelRoles, ctx),
           [ARENA_RUNNERS]: inspectGroup(config, ARENA_RUNNERS, modelRoles, ctx),
-          "arena cross-judge pool": inspectGroup(config, "arena cross-judge pool", modelRoles, ctx),
+          [ARENA_JUDGES]: pool,
           "swarm workers": inspectGroup(config, "swarm workers", modelRoles, ctx),
         },
+        judge: selectJudge(pool, ctx.model),
         problems: config.problems,
       };
       return { content: [{ type: "text", text: JSON.stringify(report) }] };

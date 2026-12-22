@@ -539,18 +539,25 @@ rules:
     replace: |-
       Treat a candidate refused at spawn or otherwise without usable output as a dropout. Record the affected names and reasons from the launch or completion, including a failure outside a result envelope. If the whole call fails, report the call failure and mark the unstarted names. Do not retry or substitute seats. Continue with the available candidate outputs; a refused seat does not invalidate results already produced. If none survive, report that no candidate could be picked, include the dropouts and applicable model comparison, and stop without judging.
   - id: model-arena-judge
-    reason: "readonly の審査役を pstack-models.mdc の行と slug・ベンダーの確認で選ぶ手順を、agent を省いて書き換えないよう頼み git status で確かめ、OMP の設定のモデルで動きベンダーの確認は走らなかったと書く手順にする"
+    reason: "事前点検で選ばれた審査役だけを起動し、省いたときは理由を伝える"
     files: "^pstack/skills/arena/SKILL\\.md$"
     literal: "spawn one readonly judge from the `arena cross-judge pool` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-opus-5-5-high-fast`, `gemini-4-neon-xhigh`. The judge is never from the parent's vendor, and Fable counts as Claude for that check, so use the first entry from another vendor. An `auto` or `inherit-parent` entry is the parent model. If you do not know the parent's model, use the first real slug and say that the vendor check did not run. If the Task tool rejects a slug, use the nearest valid slug of the same family, then the next such entry, or skip the judge, and say so."
-    replace: "start one judge with the `task` tool and `agent` omitted. Tell it not to change any file, and check with `git status` after it finishes that nothing changed. Pass no `model` or `effort`. The judge runs on the model OMP's settings give it, so it may share the parent's vendor, and the synthesis note says that the vendor check did not run. This OMP setup does not use pstack's model rule or its `arena cross-judge pool` line."
+    replace: |-
+      use the `judge` decision from this run's routing preflight:
+
+      - If `judge.mode` is `default`, start one judge with `task`, omitting `agent`, `model`, and `effort`. It runs on the model OMP's settings give it and may share the parent's vendor; say that the vendor check did not run.
+      - If `selected`, start exactly one judge with `tasks[].name` set to `judge.seat.name`, also omitting `agent`, `model`, and `effort`. Report whether `judge.creatorCheck` was `different` (creator verified different) or `unverified` (include `judge.reason`). Use only this run's OMP result as for the candidates. If the start is refused or fails, report the seat name and reason, never choose another seat, and continue with the candidate outputs.
+      - If `skipped`, do not start a judge; report `judge.reason` and continue with the candidate outputs. A `blocked` decision means preflight failed, not permission to fall back.
+
+      When a judge runs, tell it not to change any file and check with `git status` after it finishes that nothing changed.
   - id: output-arena-runner-comparison
-    reason: "候補の行があるときだけ、今回の起動で OMP が示したモデルと effort を席ごとに照合する"
+    reason: "設定した候補と審査役を、今回の起動で OMP が示したモデルと effort に照らす"
     files: "^pstack/skills/arena/SKILL\\.md$"
     literal: "One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result."
     replace: |-
       One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result. Include the affected names and reasons for any refusals even on a partial run.
 
-      **Model comparison:** If `arena runners` is configured, include one row per started seat in the synthesis note. If no seats started, say so without inventing rows. With no runner line, omit the comparison table for runners and keep the default OMP settings note from Phase A.
+      **Model comparison:** If `arena runners` is configured, include one row per started seat in the synthesis note. If no seats started, say so without inventing rows. With no runner line, omit the comparison table for runners and keep the default OMP settings note from Phase A. Include a configured judge that started in the same comparison. Write no row for an unstarted, skipped, or default judge; report why a configured judge did not run.
 
       | Seat | Role | Specified | Actual | Comparison |
       | --- | --- | --- | --- | --- |

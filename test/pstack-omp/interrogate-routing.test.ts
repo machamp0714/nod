@@ -38,7 +38,7 @@ function projectConfig(contents: string) {
   return { cwd, path, write, [Symbol.dispose]: () => rmSync(cwd, { recursive: true, force: true }) };
 }
 
-async function load(roles = values, available = models, cwd = emptyCwd) {
+async function load(roles = values, available = models, cwd = emptyCwd, model?: ResolvedModel) {
   const handlers = new Map<string, SpawnHandler>();
   const tools = new Map<string, Tool>();
   await routing({
@@ -46,7 +46,7 @@ async function load(roles = values, available = models, cwd = emptyCwd) {
     registerTool: (tool) => tools.set(tool.name, tool),
     typebox: { Type: { Object: () => ({ type: "object", properties: {} }) } },
   }, () => roles);
-  const ctx = { cwd, models: { resolve: (spec: string) => available[spec] } };
+  const ctx = { cwd, model, models: { resolve: (spec: string) => available[spec] } };
   return {
     spawn(spawnKey: string | undefined, agent = "interrogate-reviewer") {
       const handler = handlers.get("before_subagent_spawn");
@@ -279,8 +279,7 @@ test("routes default task agent arena seats by opaque dispatch name, including r
   expect(spawn(`Parent-2.Child.${third.name}r2-11`, "task")).toEqual({ model: "@interrogate-opus" });
   expect(spawn(`${second.name}r10`, "task")).toEqual({ model: "@interrogate-astra" });
 
-  const [judge] = report.roles["arena cross-judge pool"].seats;
-  for (const name of ["Draft", judge.name, `${first.name}-1`, `${first.name}r0`, `${first.name}r2-2-3`]) {
+  for (const name of ["Draft", `${first.name}-1`, `${first.name}r0`, `${first.name}r2-2-3`]) {
     expect(spawn(name, "task")).toBeUndefined();
   }
   expect(spawn(first.name, "poteto-agent")).toBeUndefined();
@@ -323,6 +322,63 @@ test("uses fresh arena routes and refuses removed or invalid seats with the curr
   expect(absent).toMatchObject({ block: true });
   expect(absent?.reason).toContain(`${project.path}: arena runners:`);
   expect(absent?.reason).toContain(first.name);
+});
+
+test("selects the first known different creator, not a different provider or Claude family", async () => {
+  using project = projectConfig("arena cross-judge pool: interrogate-fable, relay, interrogate-astra, gpt-api");
+  const relay = { ...astra, provider: "openrouter", id: "other/vendor-model" };
+  const gpt = { ...astra, provider: "openai", id: "gpt-6.2-sol" };
+  const roles = { ...values, relay: "openrouter/other/vendor-model:low", "gpt-api": "openai/gpt-6.2-sol:low" };
+  const available = { ...models, "@relay": relay, "@gpt-api": gpt };
+
+  const claudeParent = await load(roles, available, project.cwd, opus);
+  const result = JSON.parse((await claudeParent.check()).content[0]!.text);
+  expect(result.roles["arena cross-judge pool"].seats.map(({ problem }: { problem: string | null }) => problem)).toEqual([null, null, null, null]);
+  expect(result.judge).toMatchObject({
+    mode: "selected",
+    seat: { key: "interrogate-astra" },
+    creatorCheck: "different",
+  });
+  expect(claudeParent.spawn(`Parent.${result.judge.seat.name}r3-2`, "task")).toEqual({ model: "@interrogate-astra" });
+  project.write("arena cross-judge pool: relay, interrogate-fable");
+  expect(claudeParent.spawn(result.judge.seat.name, "task")?.block).toBe(true);
+  const skipped = JSON.parse((await claudeParent.check()).content[0]!.text);
+  expect(skipped.judge).toMatchObject({ mode: "skipped", reason: expect.stringContaining("作り手") });
+
+  project.write("arena cross-judge pool: gpt-api, interrogate-astra, relay, interrogate-opus");
+  const gptParent = await load(roles, available, project.cwd, astra);
+  const crossProvider = JSON.parse((await gptParent.check()).content[0]!.text);
+  expect(crossProvider.judge).toMatchObject({
+    mode: "selected",
+    seat: { key: "interrogate-opus" },
+    creatorCheck: "different",
+  });
+});
+
+test("reports an unchecked first judge for an unknown parent and validates the entire pool before selection", async () => {
+  using project = projectConfig("arena cross-judge pool: interrogate-opus, interrogate-astra");
+  const unidentified = { ...astra, provider: "proxy" };
+  for (const model of [undefined, unidentified]) {
+    const session = await load(values, models, project.cwd, model);
+    const result = JSON.parse((await session.check()).content[0]!.text);
+    expect(result.judge).toMatchObject({
+      mode: "selected",
+      seat: { key: "interrogate-opus" },
+      creatorCheck: "unverified",
+      reason: expect.stringContaining("作り手"),
+    });
+  }
+
+  project.write("arena cross-judge pool: interrogate-astra, missing");
+  const session = await load(values, models, project.cwd, opus);
+  const invalid = JSON.parse((await session.check()).content[0]!.text);
+  expect(invalid.judge).toMatchObject({ mode: "blocked" });
+  const [valid, unchecked] = invalid.roles["arena cross-judge pool"].seats;
+  expect(unchecked.problem).toContain("modelRoles.missing");
+  expect(session.spawn(valid.name, "task")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("modelRoles.missing"),
+  });
 });
 
 test("routes each configured reviewer including duplicate keys and OMP suffixes, then refuses stale and malformed names", async () => {
@@ -509,6 +565,7 @@ test("without project configuration, the route check reports the default reviewe
       "arena cross-judge pool": { configured: false, seats: [], problems: [] },
       "swarm workers": { configured: false, seats: [], problems: [] },
     },
+    judge: { mode: "default" },
     problems: [],
   });
   expect(spawn("InterrogateFable")).toEqual({ model: "@interrogate-fable" });
