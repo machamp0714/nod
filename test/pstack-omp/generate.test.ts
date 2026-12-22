@@ -1168,6 +1168,9 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
       [path]: [
         "### Eval",
         "- Comparing two variants: one judge scores both sets in a single pass on one scale, blind to which set each came from.",
+        "1. **Frame.** State what variant is under test and what behavior counts as success. Write the rubric (3-6 concrete criteria) for the judge only. Hold it back from candidates.",
+        "2. **Set up sanitized environments.** Per-candidate working dir with the variant in place. Plant any context an organic task would have: a project skeleton, the skills the candidate would naturally read.",
+        "3. **Author one organic prompt.** What a user would type. No leakage of what's being measured.",
         "4. **Spawn N parallel candidates** on different models per the **arena** skill's Phase B. Each works in its own sanitized dir. Same prompt to each. Pick each subagent's reasoning level for the job, per the Subagents section. An agent that only dispatches, polls, or packs results runs on `claude-opus-5-5-medium-fast`.",
         "5. **Spawn one blinded judge** on a different model family per the **arena** skill's Phase C. Judge sees outputs by sanitized label and the rubric, never a model name.",
         "6. **Verify the chain from transcripts, not self-report.** Read each candidate's local transcript under the active workspace's `agent-transcripts/` directory (the system prompt names this path). Do not glob across `~/.cursor/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.",
@@ -1182,10 +1185,9 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
     const generated = readGenerated(sb, path);
-    expect(generated).toMatch(/before any candidate[\s\S]+routing preflight[\s\S]+`pstack_check_routes`[\s\S]+stop without spawning/i);
-    expect(generated).toMatch(/every returned runner seat exactly once per condition[\s\S]+do not add[\s\S]+with no runner line[\s\S]+original candidate count/i);
+    expect(generated).toMatch(/routing preflight[\s\S]+`pstack_check_routes`[\s\S]+stop without spawning[\s\S]+every returned runner seat exactly once per condition[\s\S]+with no runner line[\s\S]+original candidate count[\s\S]+set up sanitized environments/i);
     expect(generated).toMatch(/fresh opaque `r<ordinal>`[\s\S]+neither the condition nor the model[\s\S]+do not share[\s\S]+preflight report/i);
-    expect(generated).toMatch(/separate sanitized workspace per candidate[\s\S]+not one shared workspace per condition/);
+    expect(generated).toMatch(/distinct workspace and artifact path for each run[\s\S]+even within the same condition[\s\S]+before calling `task`[\s\S]+shared[\s\S]+do not dispatch/i);
     expect(generated).toMatch(/at most one judge across all conditions[\s\S]+`judge\.mode`[\s\S]+sanitized label/i);
     expect(generated).toMatch(/skipped, refused, or fails[\s\S]+blinded review did not occur[\s\S]+no recommendation/i);
     expect(generated).toMatch(/candidate artifacts[\s\S]+your own observations[\s\S]+no recommendation/i);

@@ -728,14 +728,24 @@ rules:
     files: "^pstack/skills/poteto-mode/playbooks/eval\\.md$"
     literal: "Read each candidate's local transcript under the active workspace's `agent-transcripts/` directory (the system prompt names this path). Do not glob across `~/.cursor/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects."
     replace: "Read each candidate's OMP session record: `history://<id>` for a subagent you started, or its `<ts>_<id>/<subagent id>.jsonl` under this session's record in `~/.omp/agent/sessions/<encoded-cwd>/`, where `<encoded-cwd>` is the workspace path under your home with each `/` turned into `-` and a leading `-` (`~/work/proj` is `-work-proj`). Do not glob across `~/.omp/agent/sessions/*/`. That crosses workspace boundaries and reads private chats from unrelated projects."
+  - id: plan-eval-candidates
+    reason: "事前点検で条件ごとの席を決めてから、候補ごとに別々の作業領域と成果物のパスを用意する"
+    files: "^pstack/skills/poteto-mode/playbooks/eval\\.md$"
+    literal: "2. **Set up sanitized environments.** Per-candidate working dir with the variant in place. Plant any context an organic task would have: a project skeleton, the skills the candidate would naturally read."
+    replace: |-
+      2. **Plan the runs.** Read `skill://arena` and run the routing preflight from Phase A. Use one `pstack_check_routes` report for this run; require no global, arena runner, or arena pool problems. If the tool is unavailable or the check fails, stop without spawning and report the reason and any problems as in arena.
+
+         Make a private launch list before creating any workspaces. When `arena runners` is configured, assign every returned runner seat exactly once per condition; do not add seats. With no runner line, keep the original candidate count and say that candidates use OMP's settings.
+
+         **Set up sanitized environments.** Allocate a distinct workspace and artifact path for each run, even within the same condition. For example, two conditions with two seats each need four separate workspace roots, not two. Plant only that run's variant and the context an organic task would have: a project skeleton and the skills the candidate would naturally read.
   - id: model-eval-candidates
-    reason: "arena の事前点検を通し、各条件で同じ構成の席を盲検のまま起動する"
+    reason: "用意した候補別の作業領域を確かめ、席の割当を変えずに盲検で起動する"
     files: "^pstack/skills/poteto-mode/playbooks/eval\\.md$"
     literal: "4. **Spawn N parallel candidates** on different models per Phase B of the **arena** skill (`read` `skill://arena`). Each works in its own sanitized dir. Same prompt to each. Pick each subagent's reasoning level for the job, per the Subagents section. An agent that only dispatches, polls, or packs results runs on `claude-opus-5-5-medium-fast`."
     replace: |-
-      4. **Spawn the candidates.** Before any candidate dispatch, read `skill://arena` and run the routing preflight in its Phase A: work from one `pstack_check_routes` report for this run and require no global, arena runner, or arena pool problems. If the tool is unavailable or that check fails, stop without spawning and report the reason and any problems as in arena.
+      4. **Spawn the candidates.** Before calling `task`, compare all workspace roots and artifact paths on the private launch list. If any are shared, do not dispatch until each run has its own. Give each candidate only its assigned workspace and artifact path, plus the same organic prompt. If a candidate cannot save its artifact, have it return the artifact in its result.
 
-         Apply arena Phase B, omitting `agent`, `model`, and `effort`. When `arena runners` is configured, launch every returned runner seat exactly once per condition. Do not add any seats. Use its stem and a fresh opaque `r<ordinal>` for each run that encodes neither the condition nor the model. Keep the run-to-condition mapping private. Do not share the preflight report, comparisons, condition or model labels, or evaluation instructions in shared `context` or a child brief. Give each candidate the same organic task and a separate sanitized workspace per candidate, not one shared workspace per condition. If a candidate cannot save its artifact, have it return the artifact in its result. With no runner line, keep the original candidate count and say that candidates use OMP's settings. Dispatch, polling, and packing helpers use OMP's settings regardless of the candidate configuration.
+         Apply arena Phase B, omitting `agent`, `model`, and `effort`. For configured runners, use each assigned seat's stem and a fresh opaque `r<ordinal>` that encodes neither the condition nor the model. Keep the run-to-condition mapping private. Do not share the preflight report, comparisons, condition or model labels, or evaluation instructions in shared `context` or a child brief. Dispatch, polling, and packing helpers use OMP's settings regardless of the candidate configuration.
   - id: model-eval-judge
     reason: "全条件の審査をまとめて1体にし、盲検の審査が成立しない場合を分ける"
     files: "^pstack/skills/poteto-mode/playbooks/eval\\.md$"
