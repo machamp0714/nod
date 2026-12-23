@@ -1320,7 +1320,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     const dropout = guidanceBlock(generated, /(?:refus|reject)/i, /dropout/i, /seat[^.\n]*reason/i, /(?:continue|proceed)[^.\n]*(?:available|remaining)/i);
     const verify = guidanceBlock(generated, /Phase F/i, /(?:rerun|re-run|reproduce)/i, /\bcommand\b/i);
     const rows = guidanceBlock(generated, /(?:one|a) row[^.\n]*(?:per|each)[^.\n]*seat/i, /(?:always|every final reply)/i, /drop(?:ped|outs)/i);
-    const columns = /^[ \t]*\|([^\n]+)\|\s*\n[ \t]*\|[| :\-]+\|/m.exec(generated)?.[1]?.toLowerCase().split("|").map((cell) => cell.trim());
+    const columns = /^[ \t]*\|([^\n]+)\|\s*\n[ \t]*\|[| :-]+\|/m.exec(generated)?.[1]?.toLowerCase().split("|").map((cell) => cell.trim());
     expect(columns).toEqual([expect.stringMatching(/adversary|reviewer|seat/), "role", "specified", "actual", "comparison"]);
     const comparison = guidanceBlock(generated, /`role`/, /`specified`/, /`<task-result>`/, /`model`/, /`provider\/model:effort`/, /\bMatch\b/, /\bMismatch\b/, /\bUnverified\b/);
     expect(comparison).toMatch(/(?:only|exclusively)[^.\n]*(?:this invocation|this run|this dispatch)[^.\n]*`<task-result>`/i);

@@ -182,10 +182,10 @@ function modelCreator(identity: string | null): string | undefined {
   if (identity === null) return;
   // Only recognize a known publisher's model from its own catalog. A gateway
   // can carry models by several publishers, so its catalog is not evidence.
-  if (/^anthropic\/claude-/.test(identity)) return "anthropic";
+  if (identity.startsWith("anthropic/claude-")) return "anthropic";
   if (/^(?:openai|openai-codex)\/(?:gpt-|o[1-9](?:-|$))/.test(identity)) return "openai";
   if (/^(?:google|google-generative-ai|google-gemini-cli|google-vertex)\/gemini-/.test(identity)) return "google";
-  if (/^xai\/grok-/.test(identity)) return "xai";
+  if (identity.startsWith("xai/grok-")) return "xai";
 }
 
 function selectJudge(pool: RouteGroup, parent: ResolvedModel | undefined): JudgeSelection {
