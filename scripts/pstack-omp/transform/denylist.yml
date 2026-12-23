@@ -59,7 +59,7 @@ terms:
     reason: Cursor のモデルの slug（旧一覧に無く、足した）。OMP ではモデルはエージェント定義と役割の設定で決まる
   - term: inherit-parent
     regex: 'inherit-parent'
-    reason: Cursor のモデルの設定の値。OMP には役割の行が無い
+    reason: Cursor のモデル設定の特殊値。OMP 用の pstack の行には modelRoles のキーだけを書く
   - term: pstack-models.mdc
     regex: 'pstack-models\.mdc'
     reason: Cursor の規則のファイルに書くモデルの設定。OMP では読まず、書かない

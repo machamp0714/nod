@@ -9,4 +9,4 @@ forks:
   - path: pstack/skills/setup-pstack/SKILL.md
     upstreamSha256: 9347e6a17d41c92fd9d57e689c63d81defbd63df18dbcd5e9858ab03de5994ea
     body: forks/pstack/skills/setup-pstack/SKILL.md
-    reason: Cursor の利用できるモデルを調べて ~/.cursor/rules/pstack-models.mdc に役割ごとのモデルを書く手順で、文を置き換えても OMP で通る手順にならない。OMP では役割ごとのモデルをエージェント定義と modelRoles で決めるので、OMP では使わないこと・実行を求められたら実行せずそう答えることを示す短い本文にする（スキルの一覧から外して生成には残す）
+    reason: Cursor のモデル設定を書き込む手順を、OMP でプロジェクトの .pstack/config.md と modelRoles の書き方、読む場所、確かめ方を案内する読み取り専用の本文に差し替える

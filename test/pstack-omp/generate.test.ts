@@ -35,6 +35,46 @@ const SETUP = "pstack/skills/setup-pstack/SKILL.md";
 const SETUP_UPSTREAM = skillMd("setup-pstack", "Write `claude-opus-5-5-high` into `~/.cursor/rules/pstack-models.mdc`.");
 const SETUP_BODY = "---\nname: setup-pstack\ndescription: Not used in OMP.\n---\n\n# setup-pstack\n\nNot used in OMP. Spawn one worker only if asked.\n";
 
+function expectCurrentPstackGuidance(generated: string): void {
+  // The retired tool name must not appear verbatim in tracked files, including tests.
+  expect(generated).not.toContain(["interrogate", "check", "routes"].join("_"));
+  expect(generated).not.toMatch(/\b(?:does not use|do not use|ignores?)\b[^\n]*(?:\.pstack\/config\.md|`(?:interrogate reviewers|arena runners|arena cross-judge pool|swarm workers)`|the (?:role|config) lines?)/i);
+  expect(generated).not.toMatch(/not used in (?:this )?OMP|does not use `\/skill:setup-pstack`|`\/skill:setup-pstack` only says so|models need no pstack setup|models come from OMP's settings|models come from the agent definition and `modelRoles`.+not from `\/skill:setup-pstack`/i);
+}
+
+// Generated instructions are prose. Look for related obligations together, then check the
+// order of the blocks that have to precede one another, without matching section titles.
+function guidanceBlock(text: string, ...anchors: RegExp[]): string {
+  const block = text.split(/\n[ \t]*\n/).find((part) => anchors.every((anchor) => anchor.test(part)));
+  expect(block, `Expected guidance with ${anchors.join(", ")}`).toBeDefined();
+  return block!;
+}
+
+function expectGuidanceOrder(text: string, ...blocks: string[]): void {
+  let end = 0;
+  for (const block of blocks) {
+    const start = text.indexOf(block, end);
+    expect(start, `Expected this guidance later in the workflow:\n${block}`).toBeGreaterThanOrEqual(end);
+    end = start + block.length;
+  }
+}
+
+const PREFLIGHT = /`pstack_check_routes`/;
+const OMP_DEFAULTS = /\bOMP\b[^.\n]*(?:settings|defaults|normal route)|(?:settings|defaults|normal)[^.\n]*\bOMP\b[^.\n]*\broute\b/i;
+const NO_FALLBACK = /(?:do not|never|not (?:permission|a reason) to)[^.\n]*(?:fall ?back|substitut|replac)/i;
+
+function expectPreflightResultContract(block: string): void {
+  expect(block).toMatch(/(?:top-level|global|root)[^.\n]*`problems`/i);
+  expect(block).toMatch(/(?:empty|no (?:entries|problems))/i);
+  expect(block).toMatch(/(?:all|each|every|one)[^.!\n]*seat[^.!\n]*`problem\s*:\s*null`/i);
+  expect(block).toMatch(/(?:ignor|disregard|only|irrelevant)[^.\n]*other role groups/i);
+}
+
+function expectDefaultAgent(block: string): void {
+  const omission = /(?:omit|leave out|do not (?:pass|set)|without)[^.\n]*/i.exec(block)?.[0];
+  for (const field of ["agent", "model", "effort"]) expect(omission).toContain(`\`${field}\``);
+}
+
 describe("生成の対象", () => {
   test("pstack の全スキルと cursor-team-kit の3つだけが、スキルとして読まれる形で生成され、上流の案内・ガイド・アダプター・自動化・上流の poteto-agent の定義は入れず、そこへのリンクは固定のコミットの上流の URL になる", async () => {
     const sb = sandbox();
@@ -920,7 +960,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(how).toContain("`git status`");
     const potetoMode = out("pstack/skills/poteto-mode/SKILL.md");
     expect(potetoMode).toContain("`{ context, tasks: [...] }`");
-    expect(potetoMode).toContain("Never pass `model` or `effort`");
+    guidanceBlock(potetoMode, /(?:never|do not|omit)[^.\n]*`model`[^.\n]*`effort`/i);
     expect(potetoMode).toContain("`modelRoles`");
     expect(potetoMode).toContain("`~/.omp/agent/config.yml`");
     expect(potetoMode).toContain("Roles in `/model`");
@@ -988,8 +1028,8 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     const arena = out("pstack/skills/arena/SKILL.md");
     expect(arena).toContain('`todo` tool with `op: "init"`');
     expect(arena).toContain("A subagent has no `todo` tool");
-    // 座席はスキルの数のまま、どの座席も OMP の設定のモデルで動くと返答に書く
-    expect(arena).toContain("every seat ran on the model OMP's settings gave it");
+    // 候補の行が無い場合は従来どおり、OMP の設定のモデルで動くと返答に書く
+    guidanceBlock(arena, /\b(?:three|3)\b[^.\n]*(?:runners|candidates|seats)/i, OMP_DEFAULTS);
     // 使わない範囲: 止まる文の4要素。OMP に無いとは断言しない
     for (const path of ["pstack/skills/poteto-mode/playbooks/shipping.md", "pstack/skills/poteto-mode/playbooks/bug-fix.md"]) {
       for (const element of STOP) expect(out(path)).toMatch(element);
@@ -997,8 +1037,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     }
     // swarm の子は止めずに OMP のサブエージェントで起動し、書く子は個別の worktree で動く
     const swarm = out("pstack/skills/swarm/SKILL.md");
-    expect(swarm).toContain("in one `task` call with N items in `tasks`");
-    expect(swarm).toContain("each in its own worktree when it writes");
+    guidanceBlock(swarm, /\b(?:one|single)\b[^.\n]*`task`/, /`tasks`/, /\bworktree\b/i, /\bwrit/i);
     expect(swarm).not.toMatch(/out of scope|Stop, and report/);
     expect(out("pstack/skills/poteto-help/SKILL.md")).toContain("starting or waiting for Bugbot");
     expect(out("pstack/skills/reflect/SKILL.md")).toContain("`.omp/skills/<skill>/`");
@@ -1007,13 +1046,232 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(out("pstack/skills/poteto-mode/playbooks/babysit.md")).toBe(BABYSIT);
   });
 
-  test("生成した interrogate は起動前に経路を確かめ、同じ定義の3項目を一度に起動し、今回の実際のモデルと effort を最終出力で照合する", async () => {
+  test("generated poteto-mode and poteto-help distinguish configured seats from normal task routing", async () => {
+    const mode = "pstack/skills/poteto-mode/SKILL.md";
+    const help = "pstack/skills/poteto-help/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const modeRules = repo.rules.filter((rule) => ["task-poteto-mode-agent", "task-poteto-mode-routed", "task-poteto-mode-defaults"].includes(rule.id!));
+    const effortRule = repo.rules.find((rule) => rule.id === "model-reasoning-level")!;
+    const helpRules = repo.rules.filter((rule) => rule.id?.startsWith("setup-help-") || rule.id === "help-other-tools");
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      [mode]: skillMd("poteto-mode", [
+        ...modeRules.map((rule) => rule.literal!),
+        "Pick each subagent's reasoning level per the Subagents section.",
+      ].join("\n\n")),
+      [help]: skillMd("poteto-help", helpRules.map((rule) => rule.literal!).join("\n\n")),
+      [SETUP]: skillMd("setup-pstack", "Project routing guidance."),
+      "pstack/skills/how/SKILL.md": skillMd("how", "Explanation."),
+      "pstack/skills/teach/SKILL.md": skillMd("teach", "Study."),
+      "pstack/skills/create-verification-skill/SKILL.md": skillMd("create-verification-skill", "Verification."),
+      "pstack/skills/create-formal-verification-skill/SKILL.md": skillMd("create-formal-verification-skill", "Formal verification."),
+      "pstack/README.md": "# pstack\n",
+      "pstack/docs/guide/01-setup.md": "# Setup\n",
+    });
+    sb.pin();
+    rules(sb, [...modeRules, ...helpRules, effortRule]);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const potetoMode = readGenerated(sb, mode);
+    const potetoHelp = readGenerated(sb, help);
+    for (const generated of [potetoMode, potetoHelp]) {
+      expectCurrentPstackGuidance(generated);
+      expect(generated).toContain(".pstack/config.md");
+      expect(generated).toContain("/skill:setup-pstack");
+      guidanceBlock(generated, /`poteto-agent`/, /`task`/, /\brole\b/i);
+    }
+    guidanceBlock(potetoMode, /`modelRoles`/, /(?:without|missing|absent|omitted)[^.\n]*line/i, /\b(?:default|route)\b/i);
+    guidanceBlock(potetoMode, /(?:ordinary|direct|regular)/i, /\bplaybook\b/i, /`agent:\s*"poteto-agent"`/);
+    guidanceBlock(potetoMode, /(?:routed|routing)/i, /(?:omit|leave out)[^.\n]*`agent`/i, /\bdispatch\b/i);
+    guidanceBlock(potetoMode, /\bconfigured\b/i, /\beffort\b/i, /`modelRoles`/, OMP_DEFAULTS);
+    guidanceBlock(potetoHelp, /\bpstack\b/i, /`\/skill:setup-pstack`/, /\|/);
+    expect(potetoHelp).toMatch(PREFLIGHT);
+    expect(potetoHelp).toMatch(/\bbun\b[^`\n]*scripts\/pstack-omp\/cli\.ts[^`\n]*\bstatus\b/);
+  });
+
+  test("generated arena gates fan-out on both arena groups and uses exactly the configured runner seats", async () => {
+    const path = "pstack/skills/arena/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const arenaRules = repo.rules.filter((rule) => rule.files === "^pstack/skills/arena/SKILL\\.md$");
+    const literal = (id: string) => arenaRules.find((rule) => rule.id === id)!.literal!;
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      [path]: skillMd("arena", [
+        literal("todo-arena-phases"),
+        "## Phase A: Frame",
+        "1. State the artifact each candidate is producing.",
+        "2. Derive the rubric.",
+        literal("model-arena-runners"),
+        "4. Give each candidate its own output location.",
+        "## Phase B: Fan out",
+        "Spawn all N subagents in one message with `run_in_background: true`, each with the task, the path to the shared grounding, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and what it rejected.",
+        "If a candidate produces no output, proceed with N-1 and note the dropout.",
+        "## Phase C: Cross-judge",
+        `After all Phase B candidates complete, ${literal("model-arena-judge")}`,
+        "## Outputs",
+        "One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result.",
+      ].join("\n\n")),
+    });
+    sb.pin();
+    rules(sb, arenaRules);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    const check = guidanceBlock(generated, PREFLIGHT, /`\{\}`/, /(?:not listed|unavailable|missing)[^.\n]*(?:stop|abort|do not call)/i);
+    const pass = guidanceBlock(generated, /`roles\["arena runners"\]`/, /`roles\["arena cross-judge pool"\]`/, /`configured`/, /`seats`/);
+    expectPreflightResultContract(pass);
+    expect(pass).toMatch(/(?:all|every)[^.\n]*pool entr/i);
+    const fail = guidanceBlock(generated, /(?:fail|error)/i, /(?:stop|abort)[^.\n]*(?:dispatch|`task`|launch)/i, /(?:copy|quote)[^.\n]*(?:verbatim|unchanged)/i, NO_FALLBACK);
+    const plan = guidanceBlock(generated, /\b(?:one|1)\b[^.\n]*\bper\b[^.\n]*\bseat\b/i, /\brepeat/i, /\b(?:three|3)\b/i, OMP_DEFAULTS);
+    expect(plan).toMatch(/(?:do not|never|no)[^.\n]*(?:add|extra)[^.\n]*seats/i);
+    expect(plan).toMatch(/(?:more|additional|extra)[^.\n]*(?:design|direction)/i);
+    const dispatch = guidanceBlock(generated, /(?:only after|unless)[^.\n]*preflight[^.\n]*(?:pass|success)/i, /\b(?:one|single)\b[^.\n]*`task`/, /`context`/, /`tasks`/);
+    expectDefaultAgent(dispatch);
+    const names = guidanceBlock(generated, /`tasks\[\]\.name`/, /`seat\.name`/, /`r<ordinal>`/, /(?:verbatim|unchanged|exact)/i);
+    const results = guidanceBlock(generated, /`id`/, /exact[^.\n]*agent ID/i, /(?:dot|leaf)[^.\n]*(?:segment|name)|final[^.\n]*(?:segment|leaf)/i, /`-N`/, /(?:keep|preserve|retain)[^.\n]*`r<ordinal>`/i);
+    const dropout = guidanceBlock(generated, /(?:refus|reject)/i, /names?[^.\n]*reasons?/i, /(?:continue|proceed)[^.\n]*(?:available|remaining)/i);
+    const judge = guidanceBlock(generated, /`judge\.mode`/, /`selected`/, /`skipped`/);
+    const branches = judge.split("\n");
+    const defaultJudge = branches.find((line) => line.includes("`default`"))!;
+    expect(defaultJudge).toMatch(/\b(?:one|single) judge\b/i);
+    expect(defaultJudge).toMatch(OMP_DEFAULTS);
+    expect(defaultJudge).toMatch(/(?:vendor|maker|creator) check[^.\n]*(?:not|skipped|unverified)/i);
+    const selectedJudge = branches.find((line) => line.includes("`selected`"))!;
+    expect(selectedJudge).toContain("`judge.seat.name`");
+    expect(selectedJudge).toMatch(/(?:never|do not)[^.\n]*(?:another|replace|substitut)[^.\n]*seat/i);
+    const skippedJudge = branches.find((line) => line.includes("`skipped`"))!;
+    expect(skippedJudge).toMatch(/(?:not|no)[^.\n]*(?:start|launch|judge)/i);
+    expect(skippedJudge).toContain("`judge.reason`");
+    const table = guidanceBlock(generated, /`arena runners`/, /(?:one|a) row[^.\n]*started seat/i, /(?:same|shared)[^.\n]*comparison/i, /no row[^.\n]*unstarted/i);
+    expect(table).toMatch(/(?:without|no|missing|absent)[^.\n]*runner line[^.\n]*(?:omit|skip)[^.\n]*comparison/i);
+    const comparison = guidanceBlock(generated, /`specified`/, /`<task-result>`/, /`model`/, /`provider\/model:effort`/, /(?:only|exclusively)[^.\n]*`<task-result>`/i);
+    expect(comparison).toMatch(/\bMatch\b[^.;\n]*(?:identical|equal)/i);
+    expect(comparison).toMatch(/\bMismatch\b[^.;\n]*(?:differ|unequal)/i);
+    expect(comparison).toMatch(/\bUnverified\b[^.;\n]*(?:missing|incomplete|fail)/i);
+    guidanceBlock(generated, /(?:last|final)[^.\n]*turn[^.\n]*output/i, /(?:use|keep|retain)[^.\n]*(?:usable|available)[^.\n]*`Mismatch`[^.\n]*`Unverified`/i);
+    guidanceBlock(generated, /no configured[^.\n]*started/i, /(?:no|omit|skip)[^.\n]*table/i);
+    expectGuidanceOrder(generated, check, pass, plan, dispatch, judge, table, comparison);
+    expectGuidanceOrder(generated, fail, dispatch, names, results);
+    expectGuidanceOrder(generated, dispatch, dropout, table);
+    expectCurrentPstackGuidance(generated);
+  });
+
+  test("generated swarm checks only its worker group and identifies each configured worker in the report", async () => {
+    const path = "pstack/skills/swarm/SKILL.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const swarmRules = repo.rules.filter((rule) => rule.files === "^pstack/skills/swarm/SKILL\\.md$");
+    const literal = (id: string) => swarmRules.find((rule) => rule.id === id)!.literal!;
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      [path]: skillMd("swarm", [
+        "## Phase A: Frame",
+        "1. State the done predicate and report.",
+        "2. Partition work or run a race.",
+        literal("model-swarm-workers"),
+        "## Phase B: Fan out",
+        literal("task-swarm-workers"),
+        "If a worker drops out, proceed with N-1 and note it.",
+        "## Phase D: Report",
+        "Return one consolidated in-chat report with a result table, issue one-liners, gaps or dropouts, and the race rule when used.",
+      ].join("\n\n")),
+    });
+    sb.pin();
+    rules(sb, swarmRules.filter((rule) => rule.id !== "todo-swarm-phases"));
+
+    const run = await sb.sync();
+
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    const preflight = guidanceBlock(generated, PREFLIGHT, /`\{\}`/, /`roles\["swarm workers"\]`/, /`configured`/, /`seats`/);
+    expectPreflightResultContract(preflight);
+    const fail = guidanceBlock(generated, /(?:fail|error)/i, /(?:stop|abort)[^.\n]*(?:`task`|dispatch|launch)/i, NO_FALLBACK);
+    const plan = guidanceBlock(generated, /\b(?:every|all)\b[^.\n]*workers?/i, OMP_DEFAULTS, /`modelRoles`/);
+    const dispatch = guidanceBlock(generated, /(?:only after|unless)[^.\n]*preflight[^.\n]*(?:pass|success)/i, /\b(?:one|single)\b[^.\n]*`task`/, /`tasks`/);
+    expectDefaultAgent(dispatch);
+    expect(dispatch).toMatch(/(?:do not|never|omit)[^.\n]*`scout`[^.\n]*read-only/i);
+    const names = guidanceBlock(generated, /`name`/, /`r<ordinal>`/);
+    const dropout = guidanceBlock(generated, /(?:refus|reject)/i, /names?[^.\n]*reasons?/i, /(?:continue|proceed)[^.\n]*(?:available|remaining)/i);
+    const report = guidanceBlock(generated, /(?:one|a) row[^.\n]*started worker/i, /`<task-result>`/, /`model`/, /`specified`/);
+    expect(report).toMatch(/(?:use|retain|keep)[^.\n]*(?:usable|available)[^.\n]*`Mismatch`[^.\n]*`Unverified`/i);
+    expect(report).toMatch(/(?:without|no|missing|absent)[^.\n]*worker line[^.\n]*(?:omit|skip)[^.\n]*comparison/i);
+    expectGuidanceOrder(generated, preflight, plan, dispatch, report);
+    expectGuidanceOrder(generated, fail, dispatch, names, dropout);
+    expectCurrentPstackGuidance(generated);
+  });
+
+  test("generated eval uses the same configured panel per condition and withholds a recommendation without a blinded verdict", async () => {
+    const path = "pstack/skills/poteto-mode/playbooks/eval.md";
+    const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
+    const evalRules = repo.rules.filter((rule) => rule.id === "ref-section-of-skill" || rule.files?.includes("playbooks/eval"));
+    const sb = sandbox();
+    sb.commit("0.15.46", {
+      "pstack/skills/poteto-mode/SKILL.md": skillMd("poteto-mode", "Eval playbook."),
+      "pstack/skills/arena/SKILL.md": skillMd("arena", "Candidate and judge phases."),
+      [path]: [
+        "### Eval",
+        "- Comparing two variants: one judge scores both sets in a single pass on one scale, blind to which set each came from.",
+        "1. **Frame.** State what variant is under test and what behavior counts as success. Write the rubric (3-6 concrete criteria) for the judge only. Hold it back from candidates.",
+        "2. **Set up sanitized environments.** Per-candidate working dir with the variant in place. Plant any context an organic task would have: a project skeleton, the skills the candidate would naturally read.",
+        "3. **Author one organic prompt.** What a user would type. No leakage of what's being measured.",
+        "4. **Spawn N parallel candidates** on different models per the **arena** skill's Phase B. Each works in its own sanitized dir. Same prompt to each. Pick each subagent's reasoning level for the job, per the Subagents section. An agent that only dispatches, polls, or packs results runs on `claude-opus-5-5-medium-fast`.",
+        "5. **Spawn one blinded judge** on a different model family per the **arena** skill's Phase C. Judge sees outputs by sanitized label and the rubric, never a model name.",
+        "6. **Verify the chain from transcripts, not self-report.** Read each candidate's local transcript under the active workspace's `agent-transcripts/` directory (the system prompt names this path). Do not glob across `~/.cursor/projects/*/`. That crosses workspace boundaries and reads private chats from unrelated projects.",
+        "**Reply:** variant under test, rubric, per-candidate notes, judge's verdict, your synthesis, and a recommendation for whether to promote the variant.",
+      ].join("\n\n"),
+    });
+    sb.pin();
+    rules(sb, evalRules);
+
+    const run = await sb.sync();
+
+    expect(run.stderr).toBe("");
+    expect(run.exitCode).toBe(0);
+    const generated = readGenerated(sb, path);
+    const check = guidanceBlock(generated, PREFLIGHT, /skill:\/\/arena/, /\bpreflight\b/i, /(?:stop|abort)[^.\n]*(?:spawn|launch|dispatch)/i);
+    const panel = guidanceBlock(generated, /`arena runners`/, /(?:once|one run)[^.\n]*(?:per|each) condition/i, /\b(?:every|all)\b[^.\n]*\bseats?\b/i, OMP_DEFAULTS);
+    expect(panel).toMatch(/(?:no|without|missing|absent)[^.\n]*runner line[^.\n]*(?:keep|retain|unchanged)[^.\n]*(?:count|number)/i);
+    const isolate = guidanceBlock(generated, /\b(?:distinct|separate|unique)\b[^.\n]*workspace[^.\n]*artifact path/i, /(?:each|every) run/i, /(?:within|same)[^.\n]*condition/i);
+    const dispatch = guidanceBlock(generated, /`task`/, /(?:before|prior to)[^.\n]*`task`/i, /(?:shared|duplicate|reused)[^.\n]*(?:do not|never|stop)[^.\n]*(?:dispatch|launch)/i);
+    const routed = guidanceBlock(generated, /\bconfigured\b[^.\n]*runners/i, /\bstem\b/i, /`r<ordinal>`/, /(?:fresh|unique|distinct)/i);
+    expectDefaultAgent(routed);
+    expect(routed).toMatch(/(?:neither|not|no)[^.\n]*\bcondition\b[^.\n]*\bmodel\b/i);
+    // The default branch needs an actual name template, not just private prompt labels.
+    const defaultName = guidanceBlock(generated, /(?:without|no|absent|missing)[^.\n]*(?:runner line|`arena runners`)/i, /`tasks\[\]\.name`/, /`r<ordinal>`/, /\b(?:unique|distinct|fresh)\b/i);
+    expect(defaultName).toMatch(/(?:just|only|bare|no stem)[^.\n]*`r<ordinal>`/i);
+    expect(defaultName).toMatch(/(?:without|avoid|never|no)[^.\n]*reserved[^.\n]*stem/i);
+    expect(defaultName).toMatch(/(?:each|every|per)[^.\n]*run[^.\n]*(?:all|across)[^.\n]*conditions/i);
+    expect(defaultName).toMatch(/(?:do not|never|no)[^.\n]*\brole\b[^.\n]*\bcondition\b[^.\n]*\bmodel\b/i);
+    const privacy = guidanceBlock(generated, /(?:private|confidential|hidden)/i, /(?:do not|never|withhold)[^.\n]*(?:preflight|routing) report/i, /\bcondition\b[^.\n]*\bmodel\b[^.\n]*labels/i, /`context`/);
+    const judge = guidanceBlock(generated, /`judge\.mode`/, /`selected`/, /`judge\.seat\.name`/, /`default`/, /`skipped`/, /`judge\.reason`/, /`blocked`/);
+    expect(judge).toMatch(/(?:at most one|only one|a single)[^.\n]*judge[^.\n]*all conditions/i);
+    expect(judge).toMatch(/(?:sanitized|opaque|anonymous)[^.\n]*labels?/i);
+    expect(judge).toMatch(/(?:skip|refus)[^.\n]*\bfail/i);
+    expect(judge).toMatch(/blind[^.\n]*(?:did not|not occur|unavailable)/i);
+    expect(judge).toMatch(/(?:do not|never)[^.\n]*(?:replace|substitut)[^.\n]*judge/i);
+    const report = guidanceBlock(generated, /candidate artifacts/i, /(?:own|parent)[^.\n]*(?:observations|notes|findings)/i, /\bmodel comparison\b/i);
+    expect(report).toMatch(/(?:no|without)[^.\n]*blinded verdict[^.\n]*(?:no|withhold|omit)[^.\n]*recommendation/i);
+    expectGuidanceOrder(generated, check, panel, isolate, dispatch, judge, report);
+    for (const names of [routed, defaultName, privacy]) expectGuidanceOrder(generated, isolate, names, judge);
+    expectCurrentPstackGuidance(generated);
+  });
+
+  test("生成した interrogate は関係する経路だけを点検し、返された全席を一度に起動し、今回のモデルと effort を席ごとに照合する", async () => {
     const path = "pstack/skills/interrogate/SKILL.md";
     const repo = Bun.YAML.parse(readFileSync(join(REPO_TRANSFORM, "rules.yml"), "utf8")) as { rules: Record<string, string>[] };
     const sb = sandbox();
     sb.commit("0.15.46", {
       "pstack/skills/arena/SKILL.md": skillMd("arena", "Phases A, B, and F."),
       [path]: skillMd("interrogate", [
+        "## Frame",
+        "",
+        "The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree.",
+        "",
         "## Fan out",
         "",
         "Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:",
@@ -1039,41 +1297,40 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
     const generated = readGenerated(sb, path);
-    const [fanOut, output] = generated.split("\n## Output\n");
-    const [preflight, dispatch] = fanOut!.split("\n### Dispatch (only after preflight passes)\n");
-    expect(preflight).toMatch(/### Required routing preflight[\s\S]+If `interrogate_check_routes` is not listed, do not attempt to call it\. Otherwise, call it with `\{\}` before inspecting or creating worktrees or calling `task`/);
-    expect(preflight).toMatch(/all three named routes \(`InterrogateFable`, `InterrogateOpus`, and `InterrogateAstra`\), each with `problem: null`/);
-    expect(preflight).toMatch(/stop immediately[\s\S]+Do not inspect or create worktrees or call `task`, even if one or two routes are valid/);
-    expect(preflight).toMatch(/tool is unavailable[\s\S]+routing extension is not loaded[\s\S]+`extensions`[\s\S]+`omp\/content`/);
-    expect(preflight).toMatch(/call fails or an expected route is missing[\s\S]+report the failure or missing route[\s\S]+end the run/);
-    expect(preflight).toMatch(/Before the model comparison table, copy each non-null `problem` verbatim, one bullet per problem/);
-    expect(preflight).toMatch(/affected name, the full literal `modelRoles\.<key>`, and any supplied values/);
-    expect(dispatch).toContain("Use one `task` call");
-    const batch = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(dispatch!)![1]!) as { context: string; tasks: Record<string, string>[] };
-    expect(batch.context).toBeString();
-    expect(batch).not.toHaveProperty("agent");
-    expect(batch.tasks).toMatchObject([
-      { name: "InterrogateFable", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
-      { name: "InterrogateOpus", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
-      { name: "InterrogateAstra", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) },
-    ]);
-    for (const item of batch.tasks) {
-      expect(item).not.toHaveProperty("model");
-      expect(item).not.toHaveProperty("effort");
-    }
-    expect(fanOut).toContain("the scope's uncommitted changes into each worktree");
-    expect(fanOut).toContain("Verify each finding per arena Phase F by rerunning its command.");
-    expect(fanOut).toMatch(/call `wait` with `\{\}`[\s\S]+exact agent ID from this launch[\s\S]+`-2`/);
-    expect(dispatch).toContain("After dispatch, continue with available reports only if a reviewer that passed preflight fails to start or complete");
-    expect(dispatch).toContain("A missing, unresolved, or invalid route is a preflight failure, never a dropout.");
-    expect(generated).not.toMatch(/Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
-    expect(output).toMatch(/- \*\*Dropped\*\*:[\s\S]+\*\*Model comparison\*\*/);
-    expect(output).toContain("| Adversary | Role | Specified | Actual | Comparison |");
-    expect(output).toMatch(/`specified`[\s\S]+this invocation[\s\S]+`<task-result>`[\s\S]+`model`[\s\S]+`provider\/model:effort`/);
-    expect(output).toMatch(/Match[\s\S]+Mismatch[\s\S]+Unverified/);
-    expect(output).toMatch(/`Task execution failed`[\s\S]+attribute or its effort is missing[\s\S]+do not fill gaps/);
-    expect(output).toContain("last turn that produced output");
-    expect(output).toContain("not proof that every turn used it");
+    const check = guidanceBlock(generated, PREFLIGHT, /`\{\}`/, /`roles\["interrogate reviewers"\]\.seats`/);
+    expect(check).toMatch(/(?:not listed|unavailable|missing)[^.\n]*(?:do not|never)[^.\n]*call/i);
+    expect(check).toMatch(/(?:before|prior to)[^.\n]*worktrees[^.\n]*`task`/i);
+    const gate = guidanceBlock(generated, /(?:top-level|global)[^.\n]*`problems`/, /reviewer group[^.\n]*`problems`/, /`problem\s*:\s*null`/);
+    expectPreflightResultContract(gate);
+    const globalStop = gate.split("\n").find((line) => /\bfirst\b/i.test(line) && /`problems`/.test(line));
+    expect(globalStop).toMatch(/(?:do not|never)[^.\n]*`task`[^.\n]*(?:even if|despite)[^.\n]*\bvalid\b/i);
+    expect(gate).toMatch(/(?:do not|never)[^.\n]*worktrees[^.\n]*`task`/i);
+    expect(gate).toMatch(/(?:unavailable|missing|not listed)[^.\n]*extension[^.\n]*(?:not loaded|missing)/i);
+    expect(gate).toContain("`extensions`");
+    expect(gate).toContain("`omp/content`");
+    const failureReport = guidanceBlock(generated, /(?:copy|quote)[^.\n]*(?:verbatim|unchanged)/i, /\bglobal\b/i, /\bgroup\b/i, /\bseat\b/i);
+    const dispatch = guidanceBlock(generated, /(?:one|single)[^.\n]*`task`/, /(?:one|an) item[^.\n]*per seat/i, /`context`/);
+    expect(dispatch).toMatch(/(?:copy|include|carry)[^.\n]*uncommitted changes[^.\n]*worktree/i);
+    const template = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(generated)![1]!);
+    expect(template).toEqual({
+      context: expect.any(String),
+      tasks: [{ name: "<seat.name>", agent: "interrogate-reviewer", task: expect.any(String), solutionSpace: expect.any(String) }],
+    });
+    const results = guidanceBlock(generated, /`wait`/, /`\{\}`/, /`id`/, /exact[^.\n]*agent ID/i, /`-2`/);
+    const dropout = guidanceBlock(generated, /(?:refus|reject)/i, /dropout/i, /seat[^.\n]*reason/i, /(?:continue|proceed)[^.\n]*(?:available|remaining)/i);
+    const verify = guidanceBlock(generated, /Phase F/i, /(?:rerun|re-run|reproduce)/i, /\bcommand\b/i);
+    const rows = guidanceBlock(generated, /(?:one|a) row[^.\n]*(?:per|each)[^.\n]*seat/i, /(?:always|every final reply)/i, /drop(?:ped|outs)/i);
+    const columns = /^[ \t]*\|([^\n]+)\|\s*\n[ \t]*\|[| :-]+\|/m.exec(generated)?.[1]?.toLowerCase().split("|").map((cell) => cell.trim());
+    expect(columns).toEqual([expect.stringMatching(/adversary|reviewer|seat/), "role", "specified", "actual", "comparison"]);
+    const comparison = guidanceBlock(generated, /`role`/, /`specified`/, /`<task-result>`/, /`model`/, /`provider\/model:effort`/, /\bMatch\b/, /\bMismatch\b/, /\bUnverified\b/);
+    expect(comparison).toMatch(/(?:only|exclusively)[^.\n]*(?:this invocation|this run|this dispatch)[^.\n]*`<task-result>`/i);
+    expect(comparison).toContain("`Task execution failed`");
+    expect(comparison).toMatch(/(?:attribute|model)[^.;\n]*(?:effort)[^.;\n]*(?:missing|absent)/i);
+    expect(comparison).toMatch(/(?:do not|never)[^.\n]*(?:fill|substitut|infer)/i);
+    guidanceBlock(generated, /(?:last|final)[^.\n]*turn[^.\n]*output/i, /(?:not|does not)[^.\n]*(?:every|all) turn/i);
+    expectGuidanceOrder(generated, check, gate, failureReport, dispatch, results, dropout, verify, rows, comparison);
+    expect(generated).not.toMatch(/Interrogate(?:Fable|Opus|Astra)|(?:three|3) (?:named )?(?:seats|adversaries|items)|Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
+    expectCurrentPstackGuidance(generated);
   });
 });
 
@@ -1099,25 +1356,45 @@ describe("リポジトリの forks.yml の setup-pstack", () => {
     return sb;
   }
 
-  test("宣言した本文に差し替え、リポジトリの拒否リストと参照の検査を通り、一覧に出る。本文は OMP では使わないこと・モデルは OMP の設定で決まること・実行を求められたら実行せずそう答えることを示す", async () => {
-    const fork = declared();
+  test("generated setup-pstack explains the four project lines, lookup precedence and read-only verification", async () => {
     const sb = forked({ [SETUP]: SETUP_UPSTREAM }, { upstreamSha256: sha256(SETUP_UPSTREAM) });
 
     const run = await sb.sync();
 
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain(`全文差し替え:\n  ${SETUP}（本文 ${fork.body}）\n`);
     const body = readGenerated(sb, SETUP);
-    expect(body).toBe(readFileSync(join(REPO_TRANSFORM, fork.body!), "utf8"));
-    // OMP がスキルとして読む frontmatter（name と、OMP では使わないことが分かる description）
+    expectCurrentPstackGuidance(body);
     const front = Bun.YAML.parse(/^---\n([\s\S]*?)\n---\n/.exec(body)![1]!) as Record<string, unknown>;
     expect(front.name).toBe("setup-pstack");
-    expect(front.description).toContain("Not used in this OMP setup");
-    expect(body).toContain("`modelRoles`");
-    expect(body).toContain("agent definition");
-    expect(body).toContain("Do not run any setup step");
-    expect(body).toContain("`~/.omp/agent/config.yml`");
+    const example = /^```[^\n]*\n((?:[a-z -]+:[^\n]+\n)+)```/m.exec(body)?.[1]?.trim();
+    expect(example).toBeDefined();
+    const lines = new Map(example!.split("\n").map((line) => {
+      const [role, keys] = line.split(/:\s*/);
+      return [role, keys!.split(/\s*,\s*/)];
+    }));
+    expect([...lines.keys()].sort()).toEqual(["arena cross-judge pool", "arena runners", "interrogate reviewers", "swarm workers"]);
+    for (const keys of lines.values()) {
+      expect(keys.every((key) => /^[\w-]+$/.test(key))).toBe(true);
+    }
+    const runners = lines.get("arena runners")!;
+    expect(runners.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(runners).size).toBeLessThan(runners.length);
+    expect(lines.get("swarm workers")).toHaveLength(1);
+    expect(body).toMatch(/`interrogate reviewers`[^\n]*(?:at least (?:one|1)|one or more)[^\n]*(?:last|final)[^\n]*diff re-review/i);
+    expect(body).toMatch(/`arena runners`[^\n]*(?:at least (?:two|2)|two or more)/i);
+    expect(body).toMatch(/`arena cross-judge pool`[^\n]*(?:at least (?:one|1)|one or more)[^\n]*(?:one|single) judge/i);
+    expect(body).toMatch(/`swarm workers`[^\n]*(?:exactly one|single)[^\n]*(?:all|every) workers?/i);
+    guidanceBlock(body, /`modelRoles`/, /`provider\/model:effort`/);
+    const lookup = guidanceBlock(body, /worktree root|root[^.\n]*worktree/i, /(?:missing|absent)[^.\n]+main checkout/i, /(?:outside Git|non-Git)/i);
+    expect(lookup).toMatch(/(?:worktree root|root[^.\n]*worktree)[\s\S]*main checkout[\s\S]*(?:outside Git|non-Git)/i);
+    guidanceBlock(body, /(?:do not|never)[^.\n]*(?:merge|combine)/i, /\bsymlinks?\b/i, /\bshared (?:target|file)\b/i, /(?:every|all) projects?/i);
+    guidanceBlock(body, /(?:do not|never)[^.\n]*(?:edit|write|create)[^.\n]*files?/i, /(?:do not|never)[^.\n]*ask[^.\n]*budget/i);
+    expect(body).toMatch(PREFLIGHT);
+    expect(body).toMatch(/\bbun\b[^\n]*scripts\/pstack-omp\/cli\.ts[^\n]*\bstatus\b/);
+    const answerScope = guidanceBlock(body, /(?:one|single) role/i, /(?:all|every)[^.\n]*sections/i);
+    const answerTopics = guidanceBlock(body, /(?:all four|all 4)[^.\n]*(?:lines?|roles?)/i, /\b(?:lookup|precedence)\b/i, /\bshared (?:target|file)\b/i, /`status`/, PREFLIGHT);
+    expectGuidanceOrder(body, answerScope, answerTopics, lookup);
   });
 
   test("上流の setup-pstack の指紋が宣言と違うと、宣言の指紋を報告して失敗する", async () => {
