@@ -627,13 +627,15 @@ rules:
 
       ## Frame
   - id: model-interrogate-reviewers
-    reason: "arena のモデル選択と起動に従う箇所を、事前点検で返された席を共通の定義で一括起動する手順にする"
+    reason: "arena のモデル選択と起動に従う箇所を、事前点検で返された席を共通の定義で一括起動する手順にする。arena と principle の全文を読まずに済むよう、担当ごとの置き場の分け方を本文に書く"
     files: "^pstack/skills/interrogate/SKILL\\.md$"
     literal: "Run Phase A steps 3 and 4 and Phase B of the **arena** skill (`read` `skill://arena`), with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:"
     replace: |-
       ### Dispatch (only after preflight passes)
 
-      Read `skill://arena` for Phase A step 4 (a separate output location per adversary) and Phase F (verification). Do not use its runner selection or dispatch. Copy only the scope's uncommitted changes into each worktree before dispatch. Use one `task` call with one item per seat, in the order returned, using the template below. Set each item's `name` to the seat's `name` exactly as returned and use `agent: "interrogate-reviewer"` for every item. Put shared scope, intent, grounding paths, and the full brief in `context`. In each item, give the reviewer its own absolute worktree or output path. Do not pass `model` or `effort`; the extension routes the item by name.
+      Give each adversary its own output location: a git worktree where possible, otherwise a separate directory such as `/tmp/interrogate-<slug>/<seat.name>/`. The adversaries run at the same time, so never let two of them share a worktree, directory, or file. Combine their results only when you read their reports. If one shared write target is unavoidable, enforce the order with structure, such as a lock file or a single writer. An instruction to take turns does not prevent collisions.
+
+      Copy only the scope's uncommitted changes into each worktree before dispatch. Use one `task` call with one item per seat, in the order returned, using the template below. Set each item's `name` to the seat's `name` exactly as returned and use `agent: "interrogate-reviewer"` for every item. Put shared scope, intent, grounding paths, and the full brief in `context`. In each item, give the reviewer its own absolute worktree or output path. Do not pass `model` or `effort`; the extension routes the item by name.
 
       ```json
       {
@@ -649,6 +651,16 @@ rules:
       If a reviewer is refused at spawn time, stops on its own preflight, or otherwise fails to start or complete after the parent's routing preflight passed, treat it as a dropout. Report the affected seat and reason and continue with available reports. If the whole batch failed to start, report the batch failure and mark the unstarted seats accordingly. Do not retry or substitute seats.
 
       Give every adversary this brief:
+  - id: verify-interrogate-findings
+    reason: "arena の Phase F と prove-it-works の全文を読まずに済むよう、指摘の確かめ方を本文に書く"
+    files: "^pstack/skills/interrogate/SKILL\\.md$"
+    literal: "Verify each finding per arena Phase F by rerunning its command."
+    replace: "Verify each finding by rerunning its exact command yourself against the real code in scope and reading the output. A reviewer's report, cached output, or a successful compile is not proof. If the rerun does not show the failure, first check how you ran it (directory, revision, uncommitted changes). Script the check when you can, so that it can be repeated."
+  - id: verify-interrogate-keep-all
+    reason: "arena の Phase を知らなくても、担当を採点したり1つの報告を土台に選んだりしないと分かる文にする"
+    files: "^pstack/skills/interrogate/SKILL\\.md$"
+    literal: "Skip arena Phases C, D, and E. Adversaries find different failures"
+    replace: "Do not score the adversaries against each other or pick one report as the base. Adversaries find different failures"
   - id: output-interrogate-model-comparison
     reason: "最終出力に、今回の起動で OMP が示した実際のモデルと effort を設定値と照合する欄を足す"
     files: "^pstack/skills/interrogate/SKILL\\.md$"

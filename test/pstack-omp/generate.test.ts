@@ -1280,7 +1280,9 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
         "",
         "## Verify",
         "",
-        "Verify each finding per arena Phase F by rerunning its command.",
+        "Verify each finding per arena Phase F by rerunning its command. Keep a finding when the output shows the failure and the failure breaks the intent. Drop the rest. Merge findings that share a root cause.",
+        "",
+        "Skip arena Phases C, D, and E. Adversaries find different failures, so the verdict keeps every verified finding, not one adversary's list.",
         "",
         "## Output",
         "",
@@ -1311,6 +1313,7 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     const failureReport = guidanceBlock(generated, /(?:copy|quote)[^.\n]*(?:verbatim|unchanged)/i, /\bglobal\b/i, /\bgroup\b/i, /\bseat\b/i);
     const dispatch = guidanceBlock(generated, /(?:one|single)[^.\n]*`task`/, /(?:one|an) item[^.\n]*per seat/i, /`context`/);
     expect(dispatch).toMatch(/(?:copy|include|carry)[^.\n]*uncommitted changes[^.\n]*worktree/i);
+    const isolate = guidanceBlock(generated, /(?:each|every) adversary[^.\n]*\bown\b[^.\n]*git worktree[^.\n]*otherwise[^.\n]*director/i, /(?:never|do not|no two)[^.\n]*share/i);
     const template = JSON.parse(/```json\n([\s\S]+?)\n```/.exec(generated)![1]!);
     expect(template).toEqual({
       context: expect.any(String),
@@ -1318,7 +1321,8 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     });
     const results = guidanceBlock(generated, /`wait`/, /`\{\}`/, /`id`/, /exact[^.\n]*agent ID/i, /`-2`/);
     const dropout = guidanceBlock(generated, /(?:refus|reject)/i, /dropout/i, /seat[^.\n]*reason/i, /(?:continue|proceed)[^.\n]*(?:available|remaining)/i);
-    const verify = guidanceBlock(generated, /Phase F/i, /(?:rerun|re-run|reproduce)/i, /\bcommand\b/i);
+    const verify = guidanceBlock(generated, /(?:rerun|re-run)[^.\n]*\bcommand\b[^.\n]*yourself/i, /report[^.\n]*(?:not proof|does not count|do not count)/i, /Keep a finding when/);
+    guidanceBlock(generated, /keeps every verified finding/);
     const rows = guidanceBlock(generated, /(?:one|a) row[^.\n]*(?:per|each)[^.\n]*seat/i, /(?:always|every final reply)/i, /drop(?:ped|outs)/i);
     const columns = /^[ \t]*\|([^\n]+)\|\s*\n[ \t]*\|[| :-]+\|/m.exec(generated)?.[1]?.toLowerCase().split("|").map((cell) => cell.trim());
     expect(columns).toEqual([expect.stringMatching(/adversary|reviewer|seat/), "role", "specified", "actual", "comparison"]);
@@ -1328,7 +1332,9 @@ describe("リポジトリの rules.yml の Cursor 固有の手順の規則", () 
     expect(comparison).toMatch(/(?:attribute|model)[^.;\n]*(?:effort)[^.;\n]*(?:missing|absent)/i);
     expect(comparison).toMatch(/(?:do not|never)[^.\n]*(?:fill|substitut|infer)/i);
     guidanceBlock(generated, /(?:last|final)[^.\n]*turn[^.\n]*output/i, /(?:not|does not)[^.\n]*(?:every|all) turn/i);
-    expectGuidanceOrder(generated, check, gate, failureReport, dispatch, results, dropout, verify, rows, comparison);
+    expectGuidanceOrder(generated, check, gate, failureReport, isolate, dispatch, results, dropout, verify, rows, comparison);
+    // interrogate だけで手順が分かること。arena と principle の全文は読ませない
+    expect(generated).not.toMatch(/\barena\b|\bPhases? [A-F]\b|skill:\/\/principle-/i);
     expect(generated).not.toMatch(/Interrogate(?:Fable|Opus|Astra)|(?:three|3) (?:named )?(?:seats|adversaries|items)|Phase A steps 3|arena runners|pstack-models\.mdc|no vendor check ran/);
     expectCurrentPstackGuidance(generated);
   });
