@@ -32,7 +32,8 @@ const SECRET_PATTERNS: [string, RegExp][] = [
   ["API キー（sk-）", /(?<![\w/~-])sk-[A-Za-z0-9_-]{20,}/],
   ["AWS のアクセスキー", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
   ["Slack のトークン", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ["秘密鍵", /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/],
+  // 伏せるときに鍵の中身も消えるよう、終わりの行か文の終わりまでを1つの一致にする
+  ["秘密鍵", /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/],
 ];
 
 export function detectSecret(text: string): string | null {
@@ -40,4 +41,9 @@ export function detectSecret(text: string): string | null {
     if (pattern.test(text)) return name;
   }
   return null;
+}
+
+/** detectSecret と同じ形の秘密値を、種類の名前に置き換える */
+export function maskSecrets(text: string): string {
+  return SECRET_PATTERNS.reduce((masked, [name, pattern]) => masked.replace(new RegExp(pattern, "g"), `［伏せ字: ${name}］`), text);
 }

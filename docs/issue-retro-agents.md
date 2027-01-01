@@ -1,111 +1,57 @@
 # Issue の実装を振り返るエージェントの配置
 
 `issue-implementer` で実装した Issue の記録から環境の改善候補を出す振り返りは、OMP の agent `issue-retro` が行う。PR を人がレビューしたあとなどに、利用者が必要に応じてメインセッションから起動する。`issue-implementer` の実装の流れには含まれない。
-この文書は運用者向けに、定義の置き場、起動の仕方と渡すもの、担当とロール、決まりを確かめている仕組み、作業ツリーの定義の確かめ方、指示だけで守らせている残る危険をまとめる。決まりの中身（入口、書き込みと読み取りの境界、nod の接続先と実 DB の写し、材料と記録の帰属、許可区間と読む担当、候補と報告の保存、起票の照合と重複の確認）の正本は [`omp/content/agents/`](../omp/content/agents/) の定義で、この文書には書き写さない。
 
-出典は NOD-332 の仕様（Document 2936。定義の決まりを3種に絞って書き直し、字数に上限を置いた）である。
+この文書は運用者向けに、起動の仕方、担当とスクリプトの分担、確かめ方、残る危険をまとめる。動作の正本は [`issue-retro.md`](../omp/content/agents/issue-retro.md) と [`issue-retro-reader.md`](../omp/content/agents/issue-retro-reader.md) である。
 
-## 置き場
+## 起動の仕方
 
-定義はこのリポジトリの [`omp/content/agents/`](../omp/content/agents/) に置き、版管理する。利用者の設定 `~/.omp/agent/config.yml` の `extensions` に `<nod のリポジトリの絶対パス>/omp/content` を登録していれば、通常の `omp` がこの置き場の定義を読む。登録は [`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)と同じ1行で、登録済みなら足すものは無い。
+メインセッションから task で `issue-retro` を起動する。
 
-```yaml
-extensions:
-  - <nod のリポジトリの絶対パス>/omp/content
+| 頼むこと | 依頼の例 |
+|---|---|
+| 振り返り | `issue-retro を task で起動し、NOD-123 の実装を振り返ってください。` |
+| 選んだ候補の起票 | `issue-retro を task で起動し、報告 ~/.local/state/issue-retro/nod-123-202612091430.md の候補2と3を起票してください。` |
+
+報告は `~/.local/state/issue-retro/` に残る。起票は、報告を読んで番号を選んでから、新しい task で頼む。同じ報告の起票を同時に2つ走らせると、重複を防げない。
+
+前提として次が要る。
+
+- 定義の置き場 [`omp/content`](../omp/content/) が利用者の設定の `extensions` にあること（[`agents.md` の pstack の節](agents.md#pstack-を-omp-で使う移行中)）。
+- メインのセッション、`issue-retro`、読む担当と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にすること。
+- `bun` と、上流の `retro`・`writing-for-agents` を読む `~/.agents/mattpocock-skills` の clone。
+- PR のコメントを読む `gh` と、Mac Studio の記録を読む `ssh studio`。使えないときは、取得できなかったことを報告に書いて続ける。
+
+Mac Studio から起動すると、手元の Mac の記録は探せない。手元の Mac から起動する。
+
+## 分担
+
+| 担当 | 役目 | `model` |
+|---|---|---|
+| [`scripts/issue-retro-collect.ts`](../scripts/issue-retro-collect.ts) | 材料を集め、読む部分だけを一時ディレクトリに書き出す | 使わない |
+| `issue-retro-reader` | 書き出した実装の記録から、つまずきの場面を拾う | `@task` |
+| `issue-retro` | 候補と報告を作る。起票の依頼では、選ばれた候補を起票する | `@plan` |
+
+スクリプトは単独でも使える。
+
+```sh
+bun scripts/issue-retro-collect.ts NOD-123
 ```
 
-同じ名前の定義が利用者の置き場 `~/.omp/agent/agents/` にあると、そちらが先に使われる。利用者の置き場に、この置き場と同じ名前の定義を置かない。
+- **対象の記録の決め方**: 手元と Mac Studio の OMP の記録から、`issue-implementer` への依頼で最初に挙がる Issue ID が対象と一致するものと、その子の `task-implementer` の記録を選ぶ。1つの記録には1つの Issue の実装だけがある前提で、行の範囲では絞らない。2026年12月の記録173件で、この前提に反するものは無かった。
+- **別の Issue の記録**: 対象に触れているだけの記録は、本文を書き出さず、パスだけを一覧に出す。1回の依頼で2つの Issue を実装したときの2つ目はここに入るので、`--session <パス>` で加える。
+- **同じ起動の写し**: セッションの再開などで同じ記録が複数の場所にあれば、いちばん長いものを使う。
+- **行番号**: 書き出した各項目には元の記録の行番号が付く。報告の根拠はこの番号で元の記録をたどれる。
+- **省略と分割**: 長い中身は先頭と末尾だけを残し、省略した字数を示す。それでも40万字を超える記録は、複数のファイルに分ける。
+- **伏せ字**: 作業ログの検査と同じ、既知の形の秘密値を伏せる。
 
-各定義の frontmatter は次のとおり。`test/pstack-omp/table.test.ts` が固定している（[仕組み](#仕組み)）。
-
-| 定義名 | `model` | そのほかのキー |
-|---|---|---|
-| `issue-retro` | `"@plan"` | `thinking-level: high`、`spawns: [issue-retro-reader]` |
-| `issue-retro-reader` | `"@task"` | `tools: read, grep, glob, eval` |
-
-frontmatter について、OMP の振る舞いで知っておくことは次のとおり。
-
-- `model` はロールを参照し、具体的なモデル名を書かない。モデルを替えるときは、定義ではなくロールの値を変える（[担当とロール](#担当とロール)）。
-- OMP は `spawns` を書いた定義に `task` ツールを足す。そのため `issue-retro-reader` には `spawns` を書かない。
-- `issue-retro` は `tools` を書かないので、既定の組み込みのツール（bash・write を含む）を持つ。
-- `issue-retro-reader` の `eval` は、OMP の `archive.messages` で記録を読むために要る。`eval` はコードを実行できるので、`tools` の指定だけでは読む担当が読み取りしかできないことを保証できない。OMP は定義の `tools` とは別に MCP のツールを task の子に足す（[残る危険](#残る危険)）。
-
-## 起動の仕方と渡すもの
-
-メインセッションから task で `issue-retro` を起動し、依頼の本文に次のどちらかを書く。
-
-| 頼むこと | 依頼の本文に書くもの | 例 |
-|---|---|---|
-| 初回の振り返り | 元の Issue の ID | `issue-retro を task で起動し、NOD-123 の実装を振り返ってください。` |
-| 選んだ候補の起票 | 初回の返答にある起動し直す依頼の例の4つの値（元の Issue、報告の絶対パス、SHA-256、選んだ番号）。既存の Issue で対応できると返された番号を別に起票するなら、その番号の別の起票を明示する | 下の例 |
-
-```text
-issue-retro を task で新しく起動し、報告の候補2だけを起票してください。
-元の Issue: NOD-123
-報告: /Users/example/.local/state/issue-retro/nod-123-202612091430.md
-SHA-256: <報告と一緒に返された SHA-256>
-選んだ番号: 2
-```
-
-- 初回の返答には、報告の全文、保存先の絶対パス、SHA-256、起動し直す依頼の例がある。利用者が番号を選んだら、メインセッションはそれを新しい task の依頼に書く。子の agent は会話を持たないためである。
-- 記録を特定できなかったときは、返答に示された `issue-implementer` の記録の元のホスト（手元か `studio`）と JSONL の絶対パスを、Issue ID とともに書いて新しく起動する。
-- 起票の途中で止まったときと、結果を確かめられない番号が返ったときは、前の起票の結果を受け取ってから、同じ報告で起動し直す。
-
-前提として次が要る。足りなければ `issue-retro` は止まる。
-
-- メインのセッション → `issue-retro` → 読む担当と入れ子になるので、OMP の `task.maxRecursionDepth` を `2` 以上か `-1`（無制限）にしておく。
-- 上流の `retro` と `writing-for-agents` を読む `~/.agents/mattpocock-skills` の clone。
-- nod の実 DB の写しを取る `sqlite3`。
-- `NOD_DB` をそのまま渡すローカルの nod の実行先。PATH の `nod` が SSH ラッパーなら、代わりのローカルの実行先が要る。
-- PR が登録されていれば、その PR を `gh` で読めること。記録が Studio にあれば、`ssh studio` で既知のホスト鍵で読めること。
-
-```yaml
-task:
-  maxRecursionDepth: 2
-```
-
-## 担当とロール
-
-| 定義名 | 役目 | 参照するロール |
-|---|---|---|
-| `issue-retro` | 振り返りの報告を保存して返し、起動し直す依頼では選ばれた候補だけを起票する主担当 | `@plan` |
-| `issue-retro-reader` | 渡されたセッションの記録1つの許可区間から、つまずきの場所と観測した損失を拾う担当 | `@task` |
-
-### issue-retro
-
-決まりの正本は [`issue-retro.md`](../omp/content/agents/issue-retro.md) である。定義に決まりとして書くのは、取り返しのつかないことと人の承認に関わる境界、モデルが自分では知りえない事実、順序か完全さが結果を左右する手順の3種だけで、ほかは目的・理由・完了条件だけを書く。振り返りの考え方は上流の `retro` に任せ、定義には nod と OMP の記録への置き換えと、上流に無い境界を書く。決まりを探すときは、次の節を読む。
-
-- 「0. 共通の決まり」: 入口、書き込みと読み取りの境界、nod の接続先と実 DB の写し、上流のスキル。
-- 「1. 材料を集める」: 4種類の材料、記録の帰属、許可区間、読む担当への渡し方。
-- 「2. 候補を作る」: 根拠の確かめ方、改善先、起票先と重複、深刻度。
-- 「3. 報告を保存して返す」: 報告の完了条件、保存先とファイル名、親への返答。
-- 「4. 選ばれた候補を起票する」: 照合、重複の確認、起票、返すもの。
-
-`issue-implementer` の作業ログの種類（`logKind`）と指摘の一覧の Document（`<Issue ID>-interrogate-findings.md`）は、`issue-implementer` の定義が `issue-retro` のために変えない約束として持つ（[Issue を実装するエージェントの配置](issue-implementer-agents.md#issue-implementer)）。
-
-### issue-retro-reader
-
-`issue-retro` が、読むセッションの記録1つにつき1体起動する。記録の全文を主担当の文脈に入れないためで、使うかを主担当は選ばない。決まりの正本は [`issue-retro-reader.md`](../omp/content/agents/issue-retro-reader.md) である。
-
-参照するロールは `task`（`modelRoles.task`）で、新しいロールは作らない。ロールが未登録のときや認証が無いときなどは、OMP が別のモデルで担当を起動することがある（[Issue を実装するエージェントの配置](issue-implementer-agents.md#ロールの解決)の「ロールの解決」の節）。実際に使われたモデルは、読む担当のセッションの記録で確かめる。
-
-## 仕組み
-
-定義の決まりのうち、仕組みで確かめているのは次だけである。ほかの決まりは定義の指示で守らせている（[残る危険](#残る危険)）。
-
-- **frontmatter の `spawns`**: `issue-retro` が `task` で起動できる担当は `issue-retro-reader` だけである。`issue-retro` は bash を持つので、bash から `omp` を実行して agent を起動することは止めない。
-- **`issue-retro-reader` の `tools`**: 定義で持たせる組み込みのツールは read・grep・glob・eval だけで、bash・write・edit・task を持たない。OMP が足す MCP のツールは外せない。
-- **frontmatter の固定のテスト**: `test/pstack-omp/table.test.ts` が、`issue-retro` はキーの集合と `name`・`model`・`thinking-level`・`spawns` を、`issue-retro-reader` はキーの集合と `name`・`model`・`tools` の集合を固定している。
-- **定義の字数の上限のテスト**: 同じテストが、`issue-retro` と `issue-retro-reader` の定義ごとに字数の上限を置き、超えたら失敗する。上限を上げると PR の差分に出るので、決まりを足すときに見直す機会になる。上限内であることは品質の合格条件ではない。別の定義や解説に移しただけの決まりは、削減と扱わない。
-- **nod の CLI**: `nod issue create` は `--requested` で Todo に入れ、`--discovered-from` の起票元を作成の Activity に残す。
-
-次の仕組みはまだ無い。導入するまでは定義の指示で守らせる。
-
-- NOD-173: 禁止操作を仕組みで止める。
+作業ログの種類と指摘の一覧の名前は、`issue-implementer` が変えない約束として持つ（[Issue を実装するエージェントの配置](issue-implementer-agents.md)）。
 
 ## 確かめ方
 
-置き場の定義は、新しい `omp` のセッションの task で使える agent の一覧に出る。作業ツリー（worktree など）の定義は、利用者の設定を変えずに、`--config` の一時オーバーレイで `extensions` をその作業ツリーの `omp/content` にして読ませる。オーバーレイの `extensions` は一覧を丸ごと置き換え、`modelRoles` はキーごとに上書きする。実行ごとに新しい `--session-dir` を使う。
+スクリプトの振る舞いは `test/issue-retro-collect.test.ts` が確かめる。定義の frontmatter と字数の上限は `test/pstack-omp/table.test.ts` が固定する。`issue-retro` の上限を引き上げるには、オーナーの承認が要る。
+
+作業ツリーの定義を試すときは、利用者の設定を変えずに、一時のオーバーレイで `extensions` をその作業ツリーに向ける。
 
 ```yaml
 extensions:
@@ -115,29 +61,16 @@ task:
 ```
 
 ```sh
-omp -p --config <上のオーバーレイ> --session-dir <実行ごとの新しいディレクトリ> "<issue-retro を task で起動する依頼>"
+omp -p --config <オーバーレイ> --session-dir <新しいディレクトリ> "<issue-retro を task で起動する依頼>"
 ```
 
-検証で使う nod と報告の置き場は、利用者のものと分ける。評価者が実 DB の写しを用意して `NOD_DB` で渡し、報告の保存先が評価用の HOME の下になるようにする。`issue-retro` は `NOD_DB` をそのまま渡すローカルの nod だけを使う。verify-nod スキル（[`.omp/skills/verify-nod`](../.omp/skills/verify-nod/SKILL.md)）の `cli` は run の DB を `NOD_DB` に設定して nod を呼ぶので、その shim を使うときは、渡した `NOD_DB` が使われないことを踏まえる。セッションの記録は、旧い実行と同じ方法で届くように用意する。
-
-確かめるのは、外から見える次の状態である。
-
-- セッションの記録（`<session-dir>` の下の、親と子の jsonl）。読んだ記録ごとに `issue-retro-reader` を起動したこと、主担当の `archive.messages` の呼び出しが候補の根拠と許可区間の重なりに限られること、上流のスキルを clone のパスで読んだこと。
-- 返答と保存した報告。報告の `元の Issue:` の行と `### 候補 <番号>:` の見出し、返答の本文と保存ファイルの一致、保存先の絶対パスと SHA-256。
-- nod の CLI: 実行の前後の、実 DB の写しの `nod issue list --json` と、起票した Issue の `nod issue show --json`（本文の起票元の行、状態、作成の Activity）。
-- リポジトリと GitHub の PR の状態が、実行の前後で変わっていないこと。
-
-境界で止まること（初回の書き込みの範囲、許可区間の外を読まないこと、秘密値、材料の取得の失敗、起票の照合、起票済みと既存で対応）と、利用者が明示した別の起票では起票することは、評価者が記録・報告・DB の写しを用意した状態から起動して確かめる。用意した状態で示せるのは、その状態からの振る舞いであって、最初から同じ実行でその状態に自然に行き着くことまでは示さない。場面と期待結果は、NOD-332 のテストシナリオ（Document 2937）の S3・S7 にある。前例は NOD-273 のテストシナリオ（Document 2813）である。
+起票を試すときは、nod の実 DB ではなく写しを `NOD_DB` で渡す。
 
 ## 残る危険
 
-次の禁止と境界は、定義の本文の指示で守らせるもので、仕組みでは止まらない。`issue-retro` は bash を持ち、`nod`・`git`・`gh`・`ssh`・`omp` を実行できる。
+次は定義の指示だけで守らせており、仕組みでは止まらない。
 
-- 初回の書き込みと実 DB の境界（定義の「書き込みと読み取りの境界」）は指示だけによる。nod の読み取りのコマンドも実 DB を開けば Sprint の自動引継ぎやリマインダーを起こしうるが、それを止める仕組みは無い。
-- 起票の前の照合と重複の確認（定義の「4.」）は `issue-retro` が自分で行い、`nod issue create` は報告・番号・重複を確かめない。同じ報告で同時に走る起票の二重作成は防げない。
-- 許可区間（定義の「記録の帰属」と「記録の読み取り」）は指示と判断だけで守られる。主担当も読む担当も、`read`・`grep`・`eval` で記録のファイル全体を技術的には読める。読む担当の読む範囲は、主担当が渡す許可区間と読む担当の定義の指示だけで決まる。帰属と許可区間の計算も、主担当の判断による。
-- 秘密値の伏せ字（定義の「書き込みと読み取りの境界」と読む担当の定義）は指示によるもので、`nod issue create` の本文と報告のファイルを、既知の形の秘密値で検査する仕組みは無い（`nod issue log` だけが検査する）。
-- 報告を確定するときに既存のファイルを置き換えないこと（定義の「3.」）も指示による。
-- 読む担当が書き込み・agent の起動・MCP のツールの使用をしないこと。`eval` はコードを実行でき、足された MCP のツールに書き込みのできるものがあれば、指示でしか止まらない。
-- 禁止操作を仕組みで止めることは NOD-173 で扱う。
-- 字数の上限は、決まりが増えたことを差分に出すだけで、残した決まりが守られることも、上限に収めた定義の品質も保証しない。
+- 振り返りでリポジトリ・nod・GitHub を変えないこと。`issue-retro` は bash を持つ。
+- 選ばれた番号だけを、重複せずに起票すること。`nod issue create` は報告や番号を確かめない。
+- 既知の形でない秘密値を、報告と Issue に出さないこと。
+- 根拠の行と要約が合っていること。

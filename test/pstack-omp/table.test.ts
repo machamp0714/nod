@@ -118,7 +118,7 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
     expect(frontmatter).toMatchObject({ name: "issue-retro", model: "@plan", "thinking-level": "high", spawns: ["issue-retro-reader"] });
   });
 
-  test("issue-retro-reader は役割 task のモデルで動き、read・grep・glob・eval だけを持つ", () => {
+  test("issue-retro-reader は役割 task のモデルで動き、read・grep・glob だけを持つ", () => {
     const text = readFileSync(join(REPO_CONTENT, "agents", "issue-retro-reader.md"), "utf8");
     const [, head] = /^---\n([\s\S]*?)\n---\n/.exec(text)!;
     const frontmatter = Bun.YAML.parse(head!) as Record<string, unknown>;
@@ -126,7 +126,7 @@ describe("リポジトリの OMP 向けのディレクトリ", () => {
 
     expect(Object.keys(frontmatter).sort()).toEqual(["description", "model", "name", "tools"]);
     expect(frontmatter).toMatchObject({ name: "issue-retro-reader", model: "@task" });
-    expect(tools.sort()).toEqual(["eval", "glob", "grep", "read"]);
+    expect(tools.sort()).toEqual(["glob", "grep", "read"]);
   });
 });
 
@@ -145,8 +145,9 @@ const SIZE_LIMITS: Record<string, number> = {
   "spec-consultant": 1426,
   wayfinder: 14782,
   "wayfinder-researcher": 1219,
-  "issue-retro": 12234,
-  "issue-retro-reader": 1842,
+  // issue-retro の上限を引き上げるにはオーナーの承認が要る。
+  "issue-retro": 3000,
+  "issue-retro-reader": 1200,
 };
 
 describe("エージェント定義の字数の上限", () => {
