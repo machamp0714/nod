@@ -123,8 +123,6 @@ Claude Code・Codex向けに配布していたnodプラグイン（`nod@nod`）�
 3つの定義はリポジトリには無く、利用者の置き場にあるので、利用者が下のOmpの手順で消します。
 
 Issueの実装は、Ompのagentの`issue-implementer`が行います。
-エージェント定義やスキルの側だけを変えるPRでは、仕上げに`best-practice-reviewer`がベストプラクティスへの準拠を1回確認します。
-コードの変更には、`/interrogate`と`spec-conformance-reviewer`による仕様の照合を使います。
 配置は[Issueを実装するエージェントの配置](docs/issue-implementer-agents.md)を参照してください。
 プラグインを外すと、Mac Studioなどのほかの機械でも、旧`nod:implement`は使えなくなります。
 実装はOmpの`issue-implementer`から始めてください。
