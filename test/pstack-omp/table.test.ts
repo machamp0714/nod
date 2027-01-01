@@ -140,7 +140,8 @@ const SIZE_LIMITS: Record<string, number> = {
   "spec-conformance-reviewer": 2431,
   "best-practice-reviewer": 2973,
   "interrogate-reviewer": 1978,
-  "spec-planner": 19880,
+  // spec-planner の上限を引き上げるにはオーナーの承認が要る。
+  "spec-planner": 4000,
   "spec-consultant": 1426,
   wayfinder: 14782,
   "wayfinder-researcher": 1219,
