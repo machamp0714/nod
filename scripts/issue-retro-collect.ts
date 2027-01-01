@@ -215,7 +215,7 @@ function collect(issueId: string, extra: Set<string>): string {
   });
 
   attempt("指摘の一覧", () => {
-    const docs = (issue.documents as { id: number; path: string }[]).filter((doc) => doc.path.toLowerCase().endsWith("-interrogate-findings.md"));
+    const docs = (issue.documents as { id: number; path: string }[]).filter((doc) => /-interrogate-findings\b.*\.md$/i.test(doc.path));
     if (docs.length === 0) return "なし";
     return docs.map((doc) => {
       const name = `findings-${doc.id}.md`;

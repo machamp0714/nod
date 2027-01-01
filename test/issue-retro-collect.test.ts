@@ -32,7 +32,7 @@ function setup(options: { ssh?: string; gh?: string; prUrl?: string } = {}) {
       { id: 11, at: "t", kind: "comment", logKind: "blocker", body: `止まった ${TOKEN}` },
       { id: 12, at: "t", kind: "comment", body: "普通のコメント" },
     ],
-    documents: [{ id: 21, path: "/docs/NOD-5-interrogate-findings.md" }, { id: 22, path: "/docs/NOD-5-plan.md" }],
+    documents: [{ id: 21, path: "/docs/NOD-5-interrogate-findings.md" }, { id: 22, path: "/docs/NOD-5-plan.md" }, { id: 23, path: "/docs/nod-5-interrogate-findings-2.md" }],
   };
   writeFileSync(join(root, "issue.json"), JSON.stringify(issue));
   writeFileSync(join(root, "doc.json"), JSON.stringify({ content: "指摘 I1" }));
@@ -141,6 +141,7 @@ test("作業ログと指摘の一覧だけを取り出し、取れなかった�
   expect(result.read("logs.md")).not.toContain("普通のコメント");
   expect(result.read("logs.md")).not.toContain(TOKEN);
   expect(result.read("findings-21.md")).toBe("指摘 I1");
+  expect(result.stdout).toContain("指摘の一覧: Document 21 → findings-21.md、Document 23 → findings-23.md");
 });
 
 test("Issue ID の形でない引数では何も集めず、終了コード 2 で使い方を示す", () => {
