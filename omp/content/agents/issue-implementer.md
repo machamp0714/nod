@@ -43,7 +43,7 @@ spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer, best
 
 ## レビュー
 
-送る版を固定して行う。担当には Issue 本文・仕様・計画の要求だけを渡し、実装の説明は渡さない。
+送る版を固定して行い、各担当の定義が求める材料を渡す。要求の根拠は Issue 本文・仕様・計画に限り、実装の説明は渡さない。
 
 - コードの変更: `spec-conformance-reviewer`。お金、認証・認可、データの消失、プロジェクトの中核に関わるなら、先に `skill://interrogate` も行う。
 - エージェント定義とスキルの変更: 代表的な場面を1つ動かしてから `best-practice-reviewer`。
