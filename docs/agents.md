@@ -16,16 +16,7 @@ nodはスプリントやIssue、仕様、人の判断、振り返りの記録を
 Ompでは、**agent**に役割ごとの指示と使用できるツールを定義し、**role**に使用するモデルを定義します。
 agentからroleを参照する仕組みになっているため、作業手順や指示を保ったまま、割り当てるモデルだけを切り替えることができます。
 たとえば、Issueを実装するagentは`@task`を、Taskごとに実装する担当のagentは`@implement-task`を、仕様の充足を照合する担当のagentは`@review-spec`を参照して、それぞれの特性に合ったモデルをあらかじめ割り当てて運用します。
-仕上げのレビューの `/interrogate` は、プロジェクトの `interrogate reviewers` の行で担当を決めます（[pstack を OMP で使う](#pstack-を-omp-で使う移行中)）。
-コードの変更がある PR の初回のレビューは、変更が重要な箇所（お金、認証や認可、プロジェクトのコア、既存のデータの消失や破壊）に触れれば、行の全席で行います。
-触れなければ `/interrogate` を省き、`spec-conformance-reviewer` の照合だけで行います。
-要求が変わって PR 全体を再レビューするときも、同じ判定をやり直します。
-要求が変わらない往復や CI 修正後の差分の再レビューは、行の最後の1席が担当します。
-行が無ければ、全席でのレビューは従来の3体、差分の再レビューは InterrogateAstra の1体です。
-
-プロジェクトのコアは、リポジトリの `CLAUDE.md` か `AGENTS.md` の「レビューで重要な箇所」の節で宣言できます。
-宣言があれば、そこに書いた範囲だけがコアになります。
-この節を変える PR は、初回のレビューも、要求が変わったときの PR 全体の再レビューも全席で行います（[interrogate-reviewer](issue-implementer-agents.md#interrogate-reviewer)）。
+`/interrogate` のレビュー担当は、プロジェクトの `interrogate reviewers` の行で設定します（[pstack を OMP で使う](#pstack-を-omp-で使う移行中)）。
 ロールの値がどう解決されるかは、[ロールの解決](issue-implementer-agents.md#ロールの解決)を参照してください。
 仕様と計画を作るagent（`spec-planner`）と照会役のagent（`spec-consultant`）、照会用のrole（`@spec-consult`）の配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)を参照してください。
 決定のマップを作るagent（`wayfinder`）の配置は[決定のマップを作るエージェントの配置](wayfinder-agents.md)を参照してください。
@@ -43,10 +34,6 @@ CLIの基本的な操作手引きは、nodスキル（[`skills/nod`](../skills/n
 バックログの起票の手順は、`backlog`スキル（[`skills/backlog`](../skills/backlog/SKILL.md)）にまとまっています。
 どちらのスキルも、利用者のスキルの置き場からsymlinkで読ませます（READMEの[スキルの入れ方](../README.md#スキルの入れ方)）。
 仕様と計画はagentの`spec-planner`が、決定のマップはagentの`wayfinder`が、実装はagentの`issue-implementer`が作ります。
-エージェント定義やスキルの側の変更は、`best-practice-reviewer`が提出前に1回確認します。
-コードの変更と混ざっていてもPRは分けず、コードの側だけを`/interrogate`と`spec-conformance-reviewer`でレビューします。
-混ざったPR、または差分にコードがなくてもコードの変更が明示されているPRでは、本文や仕様、計画を削らずにSpecの担当へ渡し、コードの側の要求だけを照合します。
-差分にコードが無い場合は、`/interrogate`や自動の往復は行いません。
 これらのagentはリポジトリのOmpのagents（[`omp/content/agents`](../omp/content/agents)）にあり、配置は[仕様と計画を作るエージェントの配置](spec-planner-agents.md)、[決定のマップを作るエージェントの配置](wayfinder-agents.md)、[Issueを実装するエージェントの配置](issue-implementer-agents.md)を参照してください。
 nodスキルと`backlog`スキルをOmpの各agentの指示やスキルに組み込むことで、すべてのエージェントが共通の手順でnodを操作できるようになります。
 role に対応するモデルは OMP で管理し、pstack の各席でどの role を使うかはプロジェクトごとに指定できます。
@@ -157,7 +144,7 @@ swarm workers: task
 
 | 行 | キーの数 | 使い方 |
 |---|---|---|
-| `interrogate reviewers` | 1つ以上 | キーごとにレビュー役を1席起動します。`issue-implementer` で要求が変わらない差分の再レビューを行うときは、最後の席が担当します。 |
+| `interrogate reviewers` | 1つ以上 | キーごとにレビュー役を1席設定します。 |
 | `arena runners` | 2つ以上 | キーごとに候補を1席起動します。`eval` は条件ごとに同じ席を起動します。 |
 | `arena cross-judge pool` | 1つ以上 | 審査役1体の候補を優先順に並べます。親と作り手が異なると確認できた最初のキーを使い、該当するキーが無ければ審査を省きます。親のモデルか作り手が不明なら先頭のキーを使い、作り手を確認できなかったと報告します。 |
 | `swarm workers` | ちょうど1つ | 全ワーカーが同じキーを使います。ワーカーの人数は作業の分け方で決まります。 |
