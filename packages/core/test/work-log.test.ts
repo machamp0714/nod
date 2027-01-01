@@ -4,7 +4,7 @@ import { openDb } from "../src/db";
 import { findIssueRow, loadActivity } from "../src/issue-query";
 import { commentIssue, createIssue, logWork } from "../src/ops/issues";
 import { MIGRATIONS } from "../src/schema";
-import { detectSecret, WORK_LOG_KINDS, WORK_LOG_MAX_LENGTH } from "../src/work-log";
+import { detectSecret, maskSecrets, WORK_LOG_KINDS, WORK_LOG_MAX_LENGTH } from "../src/work-log";
 import { codeOf, setup, tempDbPath } from "./helpers";
 
 function issue() {
@@ -185,4 +185,14 @@ describe("作業ログの移行", () => {
       { body: "旧ログ", logKind: null },
     ]);
   });
+});
+
+test("maskSecrets は既知の形の秘密値をすべて伏せ、秘密鍵は中身ごと消し、前後の文を残す", () => {
+  const github = `ghp_${"a".repeat(36)}`;
+  const key = "-----BEGIN RSA PRIVATE KEY-----\nMIIsecret\n-----END RSA PRIVATE KEY-----";
+
+  expect(maskSecrets(`前 ${github} 中 ${github} 後`)).toBe("前 ［伏せ字: GitHub のトークン］ 中 ［伏せ字: GitHub のトークン］ 後");
+  expect(maskSecrets(`前\n${key}\n後`)).toBe("前\n［伏せ字: 秘密鍵］\n後");
+  expect(maskSecrets("途中で切れた -----BEGIN PRIVATE KEY-----\nMIIsecret")).toBe("途中で切れた ［伏せ字: 秘密鍵］");
+  expect(maskSecrets("~/sk-aaaaaaaaaaaaaaaaaaaaaaaa は対象外")).toBe("~/sk-aaaaaaaaaaaaaaaaaaaaaaaa は対象外");
 });
