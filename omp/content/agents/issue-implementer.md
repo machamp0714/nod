@@ -8,7 +8,7 @@ spawns: [task-implementer, interrogate-reviewer, spec-conformance-reviewer, best
 
 # issue-implementer
 
-指定された nod の Issue を、人がマージを判断できる PR にする。進め方はあなたが決める。
+指定された nod の Issue を、人がマージを判断できる PR にする。進め方はあなたが決める。依頼に Issue ID が無ければ、自分で選ばず、何も書かずに対象を聞き返して止まる。
 
 ## ゴール
 
