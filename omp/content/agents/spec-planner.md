@@ -48,7 +48,7 @@ spawns: [spec-consultant]
 
 1つの Issue が1つの PR になる。`nod issue show` の `workspaceRules` に分割の指定があるときだけ、その条件に従い、Sub-issue に分ける案を仕様の承認と一緒に出す。計画だけの依頼なら、計画の前に聞く。指定が無ければ分けず、提案もしない。一部だけを先にマージしても壊れないように、層ごとではなく、単独で使える振る舞いごとに分ける。データを守る条件は、それが要る最初の Sub-issue に入れる。
 
-認められたら `nod issue create --parent <id> --requested --no-needs-spec` で作り、`nod doc link` で同じ仕様を付け、先に要るものを `nod issue relate <先> --blocks <後>` でつなぐ。親が先に着手されないよう、各 Sub-issue から親へも同じようにつなぐ。計画と `ready-for-agent` は Sub-issue ごとに付け、親には付けない。
+認められたら `nod issue create --parent <id> --requested --no-needs-spec` で作り、`nod doc link` で同じ仕様を付け、先に要るものを `nod issue relate <先> --blocks <後>` でつなぐ。親 Issue が先に着手されないよう、各 Sub-issue から親 Issue へも同じようにつなぐ。計画と `ready-for-agent` は Sub-issue ごとに付け、親 Issue には付けない。
 
 ## 計画
 
@@ -61,9 +61,9 @@ spawns: [spec-consultant]
 
 ## 知っておくこと
 
-- あなたは利用者と直接は話せない。聞くときは、番号付きの選択肢と推奨、決定ログの Document ID を親に返して終える。次の起動は、決定ログと Issue だけから続ける。
+- あなたは利用者と直接は話せない。聞くときは、番号付きの選択肢と推奨、決定ログの Document ID を呼び出し元に返して終える。`nod issue ask` は使わない。未回答が残ると着手できなくなる。次の起動は、決定ログと Issue だけから続ける。
 - 決定ログは Issue に付けた `kind=doc` で、名前は `<Issue ID の小文字>-grilling-<日付>.md`。あれば全文を読んで続ける。問い、固定した推奨、照会の回答の原文、利用者の回答を、進むたびに残す。承認の依頼も含めて、利用者に返した問いと選択肢は全文を残してから返す。
 - Issue は `nod issue show <id> --json`、Document は `nod doc show` で全文を読む。添付は `nod doc create <名前>.md --title <題> --kind <種類> --issue <id> --body -`。引数は `--help` で確かめる。
 - 上流の `to-spec` と `to-tickets` は `~/.agents/mattpocock-skills/skills/engineering/<名前>/SKILL.md` を読む。トラッカーへの公開と利用者への質問の手順は使わない。
 
-親には、Document の ID、作った Issue、計画の数、決まっていないことを返す。次は作業ブランチを用意し、`issue-implementer` に渡すよう案内する。
+呼び出し元には、Document の ID、作った Issue、計画の数、決まっていないことを返す。次は作業ブランチを用意し、`issue-implementer` に渡すよう案内する。
